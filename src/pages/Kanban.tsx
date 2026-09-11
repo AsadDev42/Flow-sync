@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Plus, MoreHorizontal, Search, Filter, Calendar as CalendarIcon, Trash, Copy, CheckSquare, AlertCircle } from "lucide-react";
@@ -412,7 +413,7 @@ export default function Kanban() {
                     ))}
                   </select>
                   {workspaceProjects.length === 0 && (
-                    <p className="text-xs text-amber-500">No projects found. <a href="/projects" className="underline">Create a project first.</a></p>
+                    <p className="text-xs text-amber-500">No projects found. <Link to="/projects" className="underline">Create a project first.</Link></p>
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
