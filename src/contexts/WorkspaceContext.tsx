@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
+import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/mockBackend';
 
 export type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Manager' | 'Team Lead' | 'Member' | 'Client';
 
@@ -214,25 +215,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     const saved = localStorage.getItem('oneflow_userProfile');
-    return saved ? JSON.parse(saved) : {
-      name: '',
-      email: '',
-      notifications: {
-        email: true, push: true, inApp: true, tasks: true,
-        projects: true, meetings: true, messages: true, mentions: true,
-        fileActivity: true, workspaceUpdates: true
-      }
-    };
+    return saved ? JSON.parse(saved) : DEFAULT_USER_PROFILE;
   });
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>(() => {
     const saved = localStorage.getItem('oneflow_workspaces');
-    return saved ? JSON.parse(saved) : [];
+    return (saved && JSON.parse(saved).length > 0) ? JSON.parse(saved) : [DEFAULT_WORKSPACE];
   });
-  const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
+  const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(false);
 
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
-    return localStorage.getItem('oneflow_activeWorkspaceId') || '';
+    return localStorage.getItem('oneflow_activeWorkspaceId') || DEFAULT_WORKSPACE.id;
   });
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
@@ -250,7 +243,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => {
     const saved = localStorage.getItem('oneflow_teamMembers');
-    return saved ? JSON.parse(saved) : [];
+    return (saved && JSON.parse(saved).length > 0) ? JSON.parse(saved) : DEFAULT_TEAM_MEMBERS;
   });
 
   const [rolePermissions, setRolePermissions] = useState<RolePermissions>(() => {
@@ -325,13 +318,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           localStorage.setItem('oneflow_activeWorkspaceId', formatted[0].id);
         }
       } else {
-        setWorkspaces([]);
-        if (window.location.pathname !== '/onboarding' && window.location.pathname !== '/') {
-          window.location.href = '/onboarding';
-        }
+        setWorkspaces(prev => (prev && prev.length > 0) ? prev : [DEFAULT_WORKSPACE]);
       }
     } catch (err) {
       console.error('Error fetching workspaces:', err);
+      setWorkspaces(prev => (prev && prev.length > 0) ? prev : [DEFAULT_WORKSPACE]);
     } finally {
       setIsLoadingWorkspaces(false);
     }
@@ -360,7 +351,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }));
         fetchWorkspaces(session.user.id);
       } else {
-        setWorkspaces([]);
         setIsLoadingWorkspaces(false);
       }
     });
@@ -450,7 +440,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     fetchTeamMembers();
   }, [activeWorkspaceId]);
 
-  const activeWorkspace: Workspace | null = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0] || null;
+  const activeWorkspace: Workspace = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0] || (DEFAULT_WORKSPACE as any);
 
   // Persist to localStorage
   useEffect(() => { localStorage.setItem('oneflow_userRole', userRole); }, [userRole]);

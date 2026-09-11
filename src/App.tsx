@@ -39,7 +39,9 @@ const App = () => (
         <Sonner />
         <Router>
           <Routes>
-            <Route path="/" element={<Auth />} />
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/login" element={<Auth />} />
+            <Route path="/auth" element={<Auth />} />
             <Route path="/onboarding" element={<Onboarding />} />
             <Route element={<Layout />}>
               <Route path="/dashboard" element={<Dashboard />} />
