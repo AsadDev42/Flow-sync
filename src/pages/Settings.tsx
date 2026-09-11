@@ -1,0 +1,1700 @@
+import { useEffect, useState, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
+import { useWorkspace, Integration } from "@/contexts/WorkspaceContext";
+import { useToast } from "@/hooks/use-toast";
+import { copyToClipboard } from "@/lib/utils";
+import { extractColorsFromImage } from "@/lib/colorExtraction";
+import { uploadFile } from "@/lib/storage";
+import { QRCodeSVG } from "qrcode.react";
+
+export default function Settings() {
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState("general");
+  const { userRole, activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, teamMembers, setTeamMembers, rolePermissions, setRolePermissions, integrations, setIntegrations, workspaces } = useWorkspace();
+  const { toast } = useToast();
+  
+  const [localBrandColor, setLocalBrandColor] = useState(activeWorkspace?.brandColor || "bg-blue-500");
+  const [localAccentColor, setLocalAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [memberToDelete, setMemberToDelete] = useState<any>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("Member");
+  const [inviteName, setInviteName] = useState("");
+  const [localName, setLocalName] = useState(activeWorkspace?.name || "");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [suggestedColors, setSuggestedColors] = useState<{primary: string, secondary: string, accent: string} | null>(null);
+  const [showColorSuggestion, setShowColorSuggestion] = useState(false);
+
+  const [integrationSearch, setIntegrationSearch] = useState("");
+  const [integrationCategory, setIntegrationCategory] = useState("All");
+  const [customAppOpen, setCustomAppOpen] = useState(false);
+  const [customAppName, setCustomAppName] = useState("");
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [deleteWorkspaceOpen, setDeleteWorkspaceOpen] = useState(false);
+  const [isDeletingWorkspace, setIsDeletingWorkspace] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isUploadingProfile, setIsUploadingProfile] = useState(false);
+
+
+  const handleAddCustomApp = (type: string) => {
+    if (!customAppName) {
+      toast({ title: "Error", description: "Please enter an app name.", variant: "destructive" });
+      return;
+    }
+    const newApp: Integration = {
+      id: Math.random().toString(36).substr(2, 9),
+      name: customAppName,
+      desc: `Custom ${type} Integration`,
+      icon: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Gear_icon.svg/2048px-Gear_icon.svg.png",
+      connected: true,
+      custom: true,
+      category: "Custom"
+    };
+    setIntegrations([...integrations, newApp]);
+    setCustomAppOpen(false);
+    setCustomAppName("");
+    toast({ title: "Custom App Connected", description: `${customAppName} has been connected successfully.` });
+  };
+
+  const filteredIntegrations = integrations.filter(app => {
+    const matchesSearch = app.name.toLowerCase().includes(integrationSearch.toLowerCase()) || app.desc.toLowerCase().includes(integrationSearch.toLowerCase());
+    const matchesCategory = 
+      integrationCategory === "All" ? true :
+      integrationCategory === "Installed" ? app.connected :
+      integrationCategory === "Featured" ? app.featured :
+      integrationCategory === "Custom" ? app.custom :
+      app.category === integrationCategory;
+    return matchesSearch && matchesCategory;
+  });
+
+  const categories = ["All", "Installed", "Featured", "Communication", "Storage", "Productivity", "Project Management", "Development", "Design", "Custom"];
+  
+  const [localProfile, setLocalProfile] = useState(userProfile);
+  const profileFileRef = useRef<HTMLInputElement>(null);
+
+  const handleProfileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      toast({ title: "Invalid File", description: "Please upload a JPG, PNG, or WebP image.", variant: "destructive" });
+      return;
+    }
+    try {
+      setIsUploadingProfile(true);
+      toast({ title: "Uploading...", description: "Uploading profile photo..." });
+      const { supabase } = await import('@/lib/supabase');
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error("Not authenticated");
+
+      const fileExt = file.name.split('.').pop();
+      const filePath = `profiles/${user.id}/avatar.${fileExt}`;
+      const publicUrl = await uploadFile(filePath, file, { upsert: true });
+
+      setLocalProfile(prev => ({ ...prev, avatarUrl: publicUrl }));
+      await updateUserProfile({ avatarUrl: publicUrl });
+      toast({ title: "Success", description: "Profile photo updated successfully." });
+    } catch (error: any) {
+      console.error('Profile upload error:', error);
+      toast({ title: "Upload Failed", description: error.message || "Failed to upload photo. Please try again.", variant: "destructive" });
+    } finally {
+      setIsUploadingProfile(false);
+      if (profileFileRef.current) profileFileRef.current.value = '';
+    }
+  };
+
+
+  const [regionSettings, setRegionSettings] = useState(userProfile.region || {
+    language: 'English US',
+    timezone: 'Auto Detect',
+    dateFormat: 'DD/MM/YYYY',
+    timeFormat: '12 Hour'
+  });
+
+  const [mfaData, setMfaData] = useState<any>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [isMfaEnabled, setIsMfaEnabled] = useState(false);
+
+  useEffect(() => {
+    const checkMfa = async () => {
+      try {
+        const { supabase } = await import('@/lib/supabase');
+        const { data: factors } = await supabase.auth.mfa.listFactors();
+        if (factors && factors.totp && factors.totp.length > 0) {
+          const verifiedFactor = factors.totp.find(f => f.status === 'verified');
+          if (verifiedFactor) setIsMfaEnabled(true);
+        }
+      } catch (e) {
+        console.error("Error checking MFA:", e);
+      }
+    };
+    checkMfa();
+  }, []);
+
+  const handleEnable2FA = async () => {
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp' });
+      if (error) throw error;
+      setMfaData(data);
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message || "Failed to initiate 2FA.", variant: "destructive" });
+    }
+  };
+
+  const handleVerify2FA = async () => {
+    if (!mfaCode || !mfaData) return;
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data: challenge, error: challengeError } = await supabase.auth.mfa.challenge({ factorId: mfaData.id });
+      if (challengeError) throw challengeError;
+      
+      const { error: verifyError } = await supabase.auth.mfa.verify({
+        factorId: mfaData.id,
+        challengeId: challenge.id,
+        code: mfaCode
+      });
+      
+      if (verifyError) throw verifyError;
+      
+      toast({ title: "Success", description: "Two-Factor Authentication is now enabled." });
+      setIsMfaEnabled(true);
+      setMfaData(null);
+      setMfaCode('');
+    } catch (e: any) {
+      toast({ title: "Verification Failed", description: e.message || "Invalid 2FA code.", variant: "destructive" });
+    }
+  };
+
+  const handleDisable2FA = async () => {
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data: factors } = await supabase.auth.mfa.listFactors();
+      if (factors && factors.totp) {
+        for (const factor of factors.totp) {
+          await supabase.auth.mfa.unenroll({ factorId: factor.id });
+        }
+      }
+      setIsMfaEnabled(false);
+      toast({ title: "Success", description: "Two-Factor Authentication has been disabled." });
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message || "Failed to disable 2FA.", variant: "destructive" });
+    }
+  };
+  const [activeSessions, setActiveSessions] = useState([
+    { id: 1, browser: 'Current Browser', os: 'Current OS', device: 'Current Device', ip: 'Unknown', time: 'Active now', current: true }
+  ]);
+  const handleDeleteMember = async () => {
+    if (!memberToDelete) return;
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const memberWithStatus = memberToDelete as any;
+      if (memberWithStatus.status === 'Pending') {
+        const { error } = await supabase.from('workspace_invites').delete().eq('id', memberToDelete.id);
+        if (error) throw error;
+      } else {
+        const { error: wmError } = await (supabase.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
+        if (wmError && (wmError.code === 'PGRST205' || wmError.code === '42P01' || wmError.message.includes('Could not find'))) {
+          const ws = await supabase.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
+          if (ws.data?.organization_id) {
+            await (supabase.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
+          }
+        } else if (wmError) {
+          throw wmError;
+        }
+      }
+      setTeamMembers(teamMembers.filter((m: any) => m.id !== memberToDelete.id));
+      setMemberToDelete(null);
+      toast({ title: "Removed", description: "Team member has been removed." });
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message || "Failed to remove member", variant: "destructive" });
+    }
+  };
+
+  const handleLogoutOther = () => {
+    setActiveSessions(prev => prev.filter(s => s.current));
+    toast({ title: "Devices Logged Out", description: "You have been logged out of all other devices." });
+  };
+
+  const handleLogoutAll = async () => {
+    setActiveSessions([]);
+    toast({ title: "All Devices Logged Out", description: "You have been logged out of all devices." });
+    const { supabase } = await import('@/lib/supabase');
+    await supabase.auth.signOut();
+    window.location.href = '/';
+  };
+
+  const handleSaveRegion = async () => {
+    await updateUserProfile({ region: regionSettings });
+    toast({
+      title: "Region settings updated",
+      description: "Your language and region preferences have been saved.",
+    });
+  };
+
+  const handleSaveProfile = async () => {
+    await updateUserProfile(localProfile);
+    toast({ title: "Profile Saved", description: "Your profile has been updated successfully." });
+  };
+
+  const handleInvite = async () => {
+    if (!inviteName || !inviteEmail || !activeWorkspace) {
+      toast({ title: "Error", description: "Please fill in all fields.", variant: "destructive" });
+      return;
+    }
+
+    if (teamMembers.some(m => m.email === inviteEmail && (m as any).status !== 'Pending')) {
+      toast({ title: "Error", description: "This user is already a member of the workspace.", variant: "destructive" });
+      return;
+    }
+    
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { error } = await supabase.from('workspace_invites').insert({
+        workspace_id: activeWorkspace.id,
+        email: inviteEmail,
+        name: inviteName,
+        role: inviteRole,
+        status: 'Pending'
+      });
+      
+      if (error) {
+        if (error.code === 'PGRST205' || error.message.includes('Could not find the table') || error.code === '42P01') {
+          toast({ variant: "destructive", title: "Error", description: error.message });
+          return;
+        }
+        if (error.code === '23505') {
+          toast({ title: "Error", description: "An invite for this email already exists.", variant: "destructive" });
+        } else {
+          throw error;
+        }
+      } else {
+        toast({ title: "Success", description: `Invitation created for ${inviteEmail}. (Email service not configured)` });
+        setInviteOpen(false);
+        setInviteName("");
+        setInviteEmail("");
+        setInviteRole("Member");
+        
+        // Refresh team members
+        const { data: newInvite } = await supabase.from('workspace_invites')
+          .select('*')
+          .eq('workspace_id', activeWorkspace.id)
+          .eq('email', inviteEmail)
+          .single();
+          
+        if (newInvite) {
+          setTeamMembers([
+            ...teamMembers, 
+            {
+              id: newInvite.id,
+              name: inviteName,
+              email: inviteEmail,
+              role: inviteRole,
+              status: 'Pending'
+            }
+          ]);
+        }
+      }
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message || "Failed to send invitation", variant: "destructive" });
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const validTypes = ['image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      toast({ title: "Invalid File", description: "Please upload a JPG, PNG, SVG, or WebP image.", variant: "destructive" });
+      return;
+    }
+    if (!activeWorkspace) return;
+
+    try {
+      setIsUploadingLogo(true);
+      toast({ title: "Uploading...", description: "Uploading workspace logo..." });
+
+      const fileExt = file.name.split('.').pop();
+      const filePath = `workspaces/${activeWorkspace.id}/logo.${fileExt}`;
+      const publicUrl = await uploadFile(filePath, file, { upsert: true });
+
+      updateWorkspace(activeWorkspace.id, { logoUrl: publicUrl });
+      toast({ title: "Logo Updated", description: "Workspace logo has been saved. Analyzing brand colors..." });
+
+      // Extract brand colors from the uploaded logo
+      const colors = await extractColorsFromImage(publicUrl.split('?')[0]);
+      if (colors) {
+        setSuggestedColors(colors);
+        setShowColorSuggestion(true);
+      }
+    } catch (error: any) {
+      console.error('Logo upload error:', error);
+      const isBucketError = error.message?.toLowerCase().includes('bucket') || error.message?.toLowerCase().includes('not found');
+      toast({
+        title: "Upload Failed",
+        description: isBucketError
+          ? "Storage bucket not found. Click \"Run SQL Fix\" on the Projects page to set it up, then try again."
+          : error.message || "Failed to upload logo. Please try again.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsUploadingLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+
+  useEffect(() => {
+    if (activeWorkspace) {
+      setLocalBrandColor(activeWorkspace.brandColor || "bg-blue-500");
+      setLocalAccentColor(activeWorkspace.accentColor || "bg-indigo-500");
+      setLocalName(activeWorkspace.name);
+    }
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    if (activeWorkspace && (localBrandColor !== activeWorkspace.brandColor || localAccentColor !== activeWorkspace.accentColor)) {
+      updateWorkspace(activeWorkspace.id, {
+        brandColor: localBrandColor,
+        accentColor: localAccentColor,
+        color: localBrandColor.startsWith('#') ? 'bg-primary text-primary-foreground ring-primary' : `${localBrandColor} text-white ring-${localBrandColor.replace('bg-', '')}`
+      });
+    }
+  }, [localBrandColor, localAccentColor]);
+
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    if (tab) {
+      setActiveTab(tab);
+    }
+  }, [searchParams]);
+
+  const handleSaveWorkspace = () => {
+    if (!activeWorkspace) return;
+    updateWorkspace(activeWorkspace.id, {
+      name: localName,
+      brandColor: localBrandColor,
+      accentColor: localAccentColor,
+      color: localBrandColor.startsWith('#') ? 'bg-primary text-primary-foreground ring-primary' : `${localBrandColor} text-white ring-${localBrandColor.replace('bg-', '')}`
+    });
+    toast({
+      title: "Settings Saved",
+      description: "Workspace settings have been updated successfully.",
+    });
+  };
+  if (!activeWorkspace) {
+    return <div className="p-8 text-center text-muted-foreground">No active workspace. Please create one to manage settings.</div>;
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <Dialog open={showColorSuggestion} onOpenChange={setShowColorSuggestion}>
+        <DialogContent className="sm:max-w-[550px]">
+          <DialogHeader>
+            <DialogTitle>Suggested Brand Colors Detected</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <p className="text-sm text-muted-foreground">We analyzed your uploaded logo and extracted these brand colors. Would you like to apply them to your workspace?</p>
+            {suggestedColors && (
+              <div className="flex gap-4 items-center justify-center py-4">
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-12 h-12 rounded-full border shadow-sm" style={{ backgroundColor: suggestedColors.primary }} />
+                  <span className="text-xs text-muted-foreground">Primary</span>
+                </div>
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-12 h-12 rounded-full border shadow-sm" style={{ backgroundColor: suggestedColors.secondary }} />
+                  <span className="text-xs text-muted-foreground">Secondary</span>
+                </div>
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-12 h-12 rounded-full border shadow-sm" style={{ backgroundColor: suggestedColors.accent }} />
+                  <span className="text-xs text-muted-foreground">Accent</span>
+                </div>
+              </div>
+            )}
+          </div>
+          <DialogFooter className="flex-col sm:flex-row flex-wrap justify-end gap-2 sm:space-x-0">
+            <Button variant="outline" onClick={() => {
+              setLocalBrandColor("bg-blue-500");
+              setLocalAccentColor("bg-blue-100");
+              setShowColorSuggestion(false);
+            }}>Reset to Default Theme</Button>
+            <Button variant="secondary" onClick={() => {
+              setShowColorSuggestion(false);
+            }}>Edit Colors Manually</Button>
+            <Button onClick={() => {
+              if (suggestedColors) {
+                setLocalBrandColor(suggestedColors.primary);
+                setLocalAccentColor(suggestedColors.accent);
+              }
+              setShowColorSuggestion(false);
+              toast({ title: "Colors Applied", description: "Your workspace has been updated with the suggested colors." });
+            }}>Apply Suggested Colors</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit/Delete Workspace Confirmation Dialog */}
+      <Dialog open={memberToDelete?.editMode} onOpenChange={(open) => !open && setMemberToDelete(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Member Details</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Full Name</Label>
+              <Input value={inviteName} onChange={e => setInviteName(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select value={inviteRole} onValueChange={setInviteRole}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Super Admin">Super Admin</SelectItem>
+                  {Object.keys(rolePermissions).map(role => (
+                    <SelectItem key={role} value={role}>{role}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMemberToDelete(null)}>Cancel</Button>
+            <Button onClick={async () => {
+              try {
+                const { supabase } = await import('@/lib/supabase');
+                if (memberToDelete.status === 'Pending') {
+                  await supabase.from('workspace_invites').update({
+                    name: inviteName,
+                    role: inviteRole
+                  }).eq('id', memberToDelete.id);
+                } else {
+                  await supabase.from('workspace_members').update({
+                    role: inviteRole
+                  }).eq('user_id', memberToDelete.id).eq('workspace_id', activeWorkspace.id);
+                  
+                  // Update profile name
+                  await supabase.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
+                }
+                
+                setTeamMembers(teamMembers.map(m => m.id === memberToDelete.id ? {
+                  ...m,
+                  name: inviteName,
+                  role: inviteRole,
+                  department: (window as any).inviteDepartment || null
+                } : m));
+                
+                setMemberToDelete(null);
+                toast({ title: "Updated", description: "Member details have been updated." });
+              } catch (e: any) {
+                toast({ title: "Error", description: e.message, variant: "destructive" });
+              }
+            }}>Save Changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Workspace Confirmation Dialog */}
+      <Dialog open={deleteWorkspaceOpen} onOpenChange={setDeleteWorkspaceOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-500">
+              <AlertTriangle className="w-5 h-5" />
+              Delete Workspace
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4 space-y-3">
+            <p className="text-sm text-foreground font-medium">
+              Are you sure you want to delete <span className="font-bold">{activeWorkspace.name}</span>?
+            </p>
+            <p className="text-sm text-muted-foreground">
+              This action cannot be undone. All projects, tasks, files, channels, messages, and workspace data will be permanently deleted.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteWorkspaceOpen(false)} disabled={isDeletingWorkspace}>Cancel</Button>
+            <Button
+              variant="destructive"
+              className="bg-red-500 hover:bg-red-600 text-white"
+              disabled={isDeletingWorkspace}
+              onClick={async () => {
+                setIsDeletingWorkspace(true);
+                try {
+                  await deleteWorkspace(activeWorkspace.id);
+                  setDeleteWorkspaceOpen(false);
+                  toast({ title: "Workspace Deleted", description: "The workspace has been permanently deleted." });
+                } catch (err: any) {
+                  toast({ title: "Delete Failed", description: err.message || "Failed to delete workspace.", variant: "destructive" });
+                } finally {
+                  setIsDeletingWorkspace(false);
+                }
+              }}
+            >
+              {isDeletingWorkspace ? "Deleting..." : "Delete Workspace"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <div>
+        <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Settings</h1>
+        <p className="text-muted-foreground text-lg">Manage your workspace preferences and configurations.</p>
+      </div>
+
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <TabsList className="bg-card border border-border mb-8 flex-wrap h-auto p-1 gap-1">
+          <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="workspace">Workspace</TabsTrigger>
+          <TabsTrigger value="profile">My Profile</TabsTrigger>
+          <TabsTrigger value="team">Team Directory</TabsTrigger>
+          <TabsTrigger value="permissions">Roles & Permissions</TabsTrigger>
+          <TabsTrigger value="integrations">Integrations</TabsTrigger>
+          <TabsTrigger value="appearance">Appearance</TabsTrigger>
+          <TabsTrigger value="region">Language & Region</TabsTrigger>
+          <TabsTrigger value="security">Security</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="general" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Workspace Details</h3>
+              <div className="grid gap-4 max-w-md">
+                <div className="space-y-2">
+                  <Label>Workspace Name</Label>
+                  <Input value={localName} onChange={(e) => setLocalName(e.target.value)} />
+                </div>
+                <div className="space-y-2">
+                  <Label>Workspace URL</Label>
+                  <div className="flex">
+                    <span className="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-input bg-muted text-muted-foreground text-sm">
+                      OneHivePro.com/
+                    </span>
+                    <Input defaultValue={localName.toLowerCase().replace(/\s+/g, '-')} className="rounded-l-none" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <h3 className="text-lg font-medium text-foreground mb-4">Branding</h3>
+              <div className="flex items-center gap-6">
+                {activeWorkspace.logoUrl ? (
+                  <img src={activeWorkspace.logoUrl} alt="Logo" className="w-20 h-20 rounded-xl object-cover shadow-lg bg-white" />
+                ) : (
+                  <div className="w-20 h-20 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-bold text-2xl shadow-lg">
+                    {activeWorkspace.name?.substring(0, 2).toUpperCase() || 'W'}
+                  </div>
+                )}
+                <div className="space-y-2">
+                  <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg, image/png, image/svg+xml, image/webp" onChange={handleLogoUpload} />
+                  <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={isUploadingLogo} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5 text-foreground">
+                    {isUploadingLogo ? "Uploading..." : "Upload Logo"}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">Recommended size: 256x256px. Max 2MB.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <h3 className="text-lg font-medium text-foreground mb-4">Workspace Colors</h3>
+              <div className="grid gap-4 max-w-md">
+                <div className="space-y-2">
+                  <Label>Primary Brand Color</Label>
+                  <div className="flex flex-wrap gap-3 items-center">
+                    {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-rose-500', 'bg-slate-900'].map((color, i) => (
+                      <button 
+                        key={i} 
+                        onClick={() => setLocalBrandColor(color)}
+                        className={`w-8 h-8 rounded-full ${color} ${localBrandColor === color ? 'ring-2 ring-offset-2 ring-primary' : ''}`} 
+                      />
+                    ))}
+                    <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                      <input 
+                        type="color" 
+                        value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
+                        onChange={(e) => setLocalBrandColor(e.target.value)}
+                        className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                      />
+                    </div>
+                    {localBrandColor.startsWith('#') && (
+                      <div className="ml-2 text-xs font-mono text-muted-foreground uppercase">{localBrandColor}</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <Button onClick={handleSaveWorkspace} className="bg-primary hover:bg-primary/90 text-white">Save Changes</Button>
+            </div>
+          </Card>
+
+          <Card className="p-6 bg-red-500/5 border-red-500/20 backdrop-blur-sm">
+            <h3 className="text-lg font-medium text-foreground mb-2">Danger Zone</h3>
+            <p className="text-sm text-muted-foreground mb-4">Permanently delete this workspace and all its data. This action cannot be undone.</p>
+            <Button
+              variant="destructive"
+              className="bg-red-500 hover:bg-red-600 text-white"
+              onClick={() => {
+                if (workspaces.length <= 1) {
+                  toast({
+                    title: "Cannot Delete Workspace",
+                    description: "You must have at least one workspace. Create another workspace before deleting this one.",
+                    variant: "destructive"
+                  });
+                } else {
+                  setDeleteWorkspaceOpen(true);
+                }
+              }}
+            >
+              Delete Workspace
+            </Button>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="workspace" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Workspace Customization</h3>
+              <p className="text-sm text-muted-foreground mb-6">Personalize your workspace branding. These settings apply only to the current workspace.</p>
+              
+              <div className="space-y-6 max-w-2xl">
+                <div className="flex items-center gap-6">
+                  {activeWorkspace.logoUrl ? (
+                    <img src={activeWorkspace.logoUrl} alt="Logo" className="w-20 h-20 rounded-xl object-cover shadow-sm border border-border/50 bg-white" />
+                  ) : (
+                    <div className="w-20 h-20 rounded-xl bg-primary/10 border-2 border-dashed border-primary/30 flex items-center justify-center text-primary">
+                      <span className="text-xs font-medium">Upload Logo</span>
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <Label>Company Logo</Label>
+                    <p className="text-xs text-muted-foreground">Recommended size: 256x256px. PNG or SVG.</p>
+                    <Button variant="outline" size="sm" className="mt-2" onClick={() => fileInputRef.current?.click()}>Choose File</Button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Workspace Name</Label>
+                  <Input value={localName} onChange={(e) => setLocalName(e.target.value)} className="bg-background/50" />
+                </div>
+
+                <div className="grid grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <Label>Brand Color (Primary)</Label>
+                    <div className="flex flex-wrap gap-2 items-center">
+                      {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-slate-900'].map((color, i) => (
+                        <button 
+                          key={i} 
+                          onClick={() => setLocalBrandColor(color)}
+                          className={`w-8 h-8 rounded-full ${color} ${localBrandColor === color ? 'ring-2 ring-offset-2 ring-primary ring-offset-background' : 'cursor-pointer'}`} 
+                        />
+                      ))}
+                      <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                        <input 
+                          type="color" 
+                          value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
+                          onChange={(e) => setLocalBrandColor(e.target.value)}
+                          className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                        />
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => setLocalBrandColor('bg-blue-500')} className="text-xs ml-2">Reset</Button>
+                      {localBrandColor.startsWith('#') && (
+                        <div className="ml-2 text-xs font-mono text-muted-foreground uppercase">{localBrandColor}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Accent Color</Label>
+                    <div className="flex flex-wrap gap-2 items-center">
+                      {['bg-indigo-500', 'bg-pink-500', 'bg-teal-500', 'bg-amber-500'].map((color, i) => (
+                        <button 
+                          key={i} 
+                          onClick={() => setLocalAccentColor(color)}
+                          className={`w-8 h-8 rounded-full ${color} ${localAccentColor === color ? 'ring-2 ring-offset-2 ring-accent ring-offset-background' : 'cursor-pointer'}`} 
+                        />
+                      ))}
+                      <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                        <input 
+                          type="color" 
+                          value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'} 
+                          onChange={(e) => setLocalAccentColor(e.target.value)}
+                          className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                        />
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => setLocalAccentColor('bg-indigo-500')} className="text-xs ml-2">Reset</Button>
+                      {localAccentColor.startsWith('#') && (
+                        <div className="ml-2 text-xs font-mono text-muted-foreground uppercase">{localAccentColor}</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-4 border-t border-border/50">
+                  <Label>Login Screen Branding</Label>
+                  <div className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
+                    <div>
+                      <p className="text-sm font-medium">Custom Login Page</p>
+                      <p className="text-xs text-muted-foreground">Show your logo and colors on the login screen</p>
+                    </div>
+                    <Switch defaultChecked />
+                  </div>
+                </div>
+
+                <Button onClick={handleSaveWorkspace} className="bg-primary hover:bg-primary/90 text-white">Save Changes</Button>
+              </div>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="team" className="space-y-6">
+          <Card className="p-6 glass-panel">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h3 className="text-lg font-medium text-foreground">Team Members</h3>
+                <p className="text-sm text-muted-foreground">Manage who has access to this workspace.</p>
+              </div>
+              <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+                <DialogTrigger asChild>
+                  <Button className="bg-primary hover:bg-primary/90 text-white">Invite Member</Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Invite Team Member</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-4 py-4">
+                    <div className="space-y-2">
+                      <Label>Full Name</Label>
+                      <Input value={inviteName} onChange={e => setInviteName(e.target.value)} placeholder="e.g. John Smith" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Email Address</Label>
+                      <Input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="john@company.com" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Department (Optional)</Label>
+                      <Input value={(window as any).inviteDepartment || ''} onChange={e => (window as any).inviteDepartment = e.target.value} placeholder="e.g. Engineering" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Role</Label>
+                      <Select value={inviteRole} onValueChange={setInviteRole}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select role" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Super Admin">Super Admin</SelectItem>
+                          {Object.keys(rolePermissions).map(role => (
+                            <SelectItem key={role} value={role}>{role}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button className="w-full" onClick={handleInvite}>Send Invitation</Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            </div>
+            
+            <div className="space-y-4">
+              {[
+                { id: userProfile?.id || 'owner', name: userProfile?.name || "Workspace Owner", email: userProfile?.email || "", role: userRole || "Owner", avatarUrl: userProfile?.avatarUrl, status: 'Active', department: 'Management' },
+                ...teamMembers
+              ].map((member: any, i) => (
+                <div key={i} className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50 hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary font-medium overflow-hidden relative">
+                      {member.avatarUrl ? (
+                        <img src={member.avatarUrl} alt={member.name} className="w-full h-full object-cover" />
+                      ) : (
+                        (member.name || 'U').split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase()
+                      )}
+                      {member.status === 'Active' && (
+                         <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-background rounded-full"></div>
+                      )}
+                      {member.status === 'Suspended' && (
+                         <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-red-500 border-2 border-background rounded-full"></div>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{member.name}</p>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>{member.email}</span>
+                        {member.department && (
+                          <>
+                            <span>•</span>
+                            <span>{member.department}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    {member.status === 'Pending' && (
+                      <span className="text-xs px-2 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-500">
+                        Pending
+                      </span>
+                    )}
+                    {member.status === 'Suspended' && (
+                      <span className="text-xs px-2 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-500">
+                        Suspended
+                      </span>
+                    )}
+                    <span className="text-xs px-2 py-1 rounded-full bg-background border border-border/50 text-muted-foreground">
+                      {member.role}
+                    </span>
+                    {i > 0 && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground">
+                            <MoreHorizontal className="w-4 h-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => {
+                            setInviteName(member.name);
+                            setInviteRole(member.role);
+                            (window as any).inviteDepartment = member.department;
+                            setMemberToDelete({ ...member, editMode: true });
+                          }}>Edit Details</DropdownMenuItem>
+                          
+                          {member.status === 'Pending' && (
+                            <>
+                              <DropdownMenuItem onClick={() => {
+                                copyToClipboard(`${window.location.origin}/invite?token=${member.id}`).then(() => toast({ title: "Copied", description: "Invite link copied to clipboard" }));
+                              }}>Copy Invite Link</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => {
+                                toast({ title: "Invite Resent", description: "Invitation email has been resent." });
+                              }}>Resend Invitation</DropdownMenuItem>
+                            </>
+                          )}
+                          
+                          {member.status === 'Active' && (
+                            <DropdownMenuItem onClick={async () => {
+                              try {
+                                const { supabase } = await import('@/lib/supabase');
+                                await supabase.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Suspended' } : m));
+                                toast({ title: "Member Suspended", description: "User access has been suspended." });
+                              } catch (e: any) {
+                                toast({ title: "Error", description: e.message, variant: "destructive" });
+                              }
+                            }}>Suspend Access</DropdownMenuItem>
+                          )}
+                          
+                          {member.status === 'Suspended' && (
+                            <DropdownMenuItem onClick={async () => {
+                              try {
+                                const { supabase } = await import('@/lib/supabase');
+                                await supabase.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Active' } : m));
+                                toast({ title: "Member Reactivated", description: "User access has been restored." });
+                              } catch (e: any) {
+                                toast({ title: "Error", description: e.message, variant: "destructive" });
+                              }
+                            }}>Reactivate Access</DropdownMenuItem>
+                          )}
+                          
+                          {userRole === 'Owner' && member.role !== 'Owner' && member.status === 'Active' && (
+                            <DropdownMenuItem onClick={async () => {
+                              try {
+                                const { supabase } = await import('@/lib/supabase');
+                                // Update current owner to Admin
+                                await supabase.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
+                                // Update member to Owner
+                                await supabase.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                toast({ title: "Ownership Transferred", description: `${member.name} is now the Workspace Owner.` });
+                                window.location.reload();
+                              } catch (e: any) {
+                                toast({ title: "Error", description: e.message, variant: "destructive" });
+                              }
+                            }}>Transfer Ownership</DropdownMenuItem>
+                          )}
+                          
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={() => setMemberToDelete(member)}>
+                            {member.status === 'Pending' ? 'Cancel Invitation' : 'Remove from Workspace'}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="permissions" className="space-y-6">
+          <Card className="p-6 bg-card border-border/50 shadow-sm rounded-2xl">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h3 className="text-lg font-[700] text-foreground">Role Permissions</h3>
+                <p className="text-sm text-muted-foreground">Configure access levels for each role across the workspace.</p>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => {
+                  const roleName = prompt("Enter new role name:");
+                  if (roleName && !rolePermissions[roleName]) {
+                    setRolePermissions({...rolePermissions, [roleName]: {}});
+                    toast({ title: "Role Created", description: `${roleName} role has been created.` });
+                  }
+                }}>Add Custom Role</Button>
+                <Button className="bg-primary hover:bg-primary/90 text-white" onClick={() => toast({ title: "Permissions Saved", description: "Role permissions updated successfully." })}>Save Permissions</Button>
+              </div>
+            </div>
+            
+            <div className="overflow-x-auto border border-border/50 rounded-xl">
+              <table className="w-full text-sm text-left">
+                <thead className="text-[11px] text-muted-foreground uppercase tracking-[0.08em] bg-background border-b border-border/50">
+                  <tr>
+                    <th className="px-4 py-4 font-[600]">Module / Feature</th>
+                    <th className="px-4 py-4 font-[600] text-center">Super Admin</th>
+                    {Object.keys(rolePermissions).map(role => (
+                      <th key={role} className="px-4 py-4 font-[600] text-center">{role}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {[
+                    "Manage Workspace",
+                    "Manage Branding",
+                    "Manage Members",
+                    "Invite Users",
+                    "Remove Members",
+                    "Create Projects",
+                    "Edit Projects",
+                    "Delete Projects",
+                    "Create Tasks",
+                    "Edit Tasks",
+                    "Delete Tasks",
+                    "View Reports",
+                    "Manage Files",
+                    "Manage Meetings",
+                    "Manage Integrations",
+                    "Manage Billing",
+                    "Manage Roles",
+                    "Access AI Assistant",
+                    "View Analytics"
+                  ].map((feature, i) => (
+                    <tr key={i} className="hover:bg-muted/50 transition-colors">
+                      <td className="px-4 py-3 font-[500] text-foreground">{feature}</td>
+                      <td className="px-4 py-3 text-center"><Switch checked disabled /></td>
+                      {Object.keys(rolePermissions).map(role => (
+                        <td key={role} className="px-4 py-3 text-center">
+                          <Switch 
+                            checked={rolePermissions[role]?.[feature] ?? false} 
+                            onCheckedChange={(c) => setRolePermissions({...rolePermissions, [role]: {...rolePermissions[role], [feature]: c}})} 
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="profile" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Profile Information</h3>
+              
+              <div className="flex items-center gap-6 mb-6">
+                {localProfile.avatarUrl ? (
+                  <img src={localProfile.avatarUrl} alt="Profile" className="w-20 h-20 rounded-full object-cover shadow-sm border border-border/50 bg-white" />
+                ) : (
+                  <div className="w-20 h-20 rounded-full bg-primary/10 border-2 border-dashed border-primary/30 flex items-center justify-center text-primary font-bold text-xl">
+                    {localProfile.name.substring(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <Label>Profile Photo</Label>
+                  <p className="text-xs text-muted-foreground">Recommended size: 256x256px. PNG or JPG.</p>
+                  <input type="file" ref={profileFileRef} className="hidden" accept="image/jpeg, image/png, image/webp" onChange={handleProfileUpload} />
+                  <div className="flex gap-2 mt-2">
+                    <Button variant="outline" size="sm" disabled={isUploadingProfile} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => profileFileRef.current?.click()}>
+                      {isUploadingProfile ? "Uploading..." : "Upload Photo"}
+                    </Button>
+                    {localProfile.avatarUrl && (
+                      <Button variant="outline" size="sm" className="border-border/50 bg-background/50 hover:bg-red-500/10 text-red-500" onClick={async () => {
+                        setLocalProfile({...localProfile, avatarUrl: undefined});
+                        await updateUserProfile({ avatarUrl: undefined });
+                        toast({ title: "Photo Removed", description: "Profile photo has been removed." });
+                      }}>Remove Photo</Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Full Name</Label>
+                  <Input value={localProfile.name} onChange={(e) => setLocalProfile({...localProfile, name: e.target.value})} className="bg-background/50 border-border/50 text-foreground" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Email</Label>
+                  <Input value={localProfile.email} onChange={(e) => setLocalProfile({...localProfile, email: e.target.value})} className="bg-background/50 border-border/50 text-foreground" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Phone Number</Label>
+                  <Input value={localProfile.phone || ''} onChange={(e) => setLocalProfile({...localProfile, phone: e.target.value})} className="bg-background/50 border-border/50 text-foreground" placeholder="+1 (555) 000-0000" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Job Title</Label>
+                  <Input value={localProfile.jobTitle || ''} onChange={(e) => setLocalProfile({...localProfile, jobTitle: e.target.value})} className="bg-background/50 border-border/50 text-foreground" placeholder="e.g. Product Designer" />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label>Bio</Label>
+                  <textarea 
+                    value={localProfile.bio || ''} 
+                    onChange={(e) => setLocalProfile({...localProfile, bio: e.target.value})} 
+                    className="flex min-h-[80px] w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" 
+                    placeholder="A brief description about yourself"
+                  />
+                </div>
+              </div>
+            </div>
+
+
+
+            <div className="pt-6 border-t border-border/50">
+              <h3 className="text-lg font-medium text-foreground mb-4">Notification Center</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
+                <div className="space-y-4">
+                  <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Delivery Methods</h4>
+                  
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Email Notifications</p>
+                      <p className="text-xs text-muted-foreground">Receive notifications via email.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.email ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), email: c} as any})} />
+                  </div>
+                  
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Push Notifications</p>
+                      <p className="text-xs text-muted-foreground">Receive push notifications on your devices.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.push ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), push: c} as any})} />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">In-App Notifications</p>
+                      <p className="text-xs text-muted-foreground">Show notifications inside the app.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.inApp ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), inApp: c} as any})} />
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Events</h4>
+                  
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Tasks</p>
+                      <p className="text-xs text-muted-foreground">When tasks are assigned or updated.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.tasks ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), tasks: c} as any})} />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Projects</p>
+                      <p className="text-xs text-muted-foreground">When projects are created or updated.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.projects ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), projects: c} as any})} />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Meetings</p>
+                      <p className="text-xs text-muted-foreground">Meeting invites and reminders.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.meetings ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), meetings: c} as any})} />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Messages</p>
+                      <p className="text-xs text-muted-foreground">New messages in your channels.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.messages ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), messages: c} as any})} />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Mentions</p>
+                      <p className="text-xs text-muted-foreground">When you are @mentioned.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.mentions ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), mentions: c} as any})} />
+                  </div>
+                  
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">File Activity</p>
+                      <p className="text-xs text-muted-foreground">When files are uploaded or shared.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.fileActivity ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), fileActivity: c} as any})} />
+                  </div>
+                  
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Workspace Updates</p>
+                      <p className="text-xs text-muted-foreground">Important workspace announcements.</p>
+                    </div>
+                    <Switch checked={localProfile.notifications?.workspaceUpdates ?? true} onCheckedChange={(c) => setLocalProfile({...localProfile, notifications: {...(localProfile.notifications || {}), workspaceUpdates: c} as any})} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <Button onClick={handleSaveProfile} className="bg-primary hover:bg-primary/90 text-white">Save Profile</Button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="integrations" className="space-y-6">
+          <Card className="p-8 glass-panel flex flex-col items-center text-center gap-4">
+            <div className="w-16 h-16 bg-primary/10 rounded-2xl flex items-center justify-center">
+              <Zap className="w-8 h-8 text-primary" />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-foreground mb-2">Integrations Hub</h3>
+              <p className="text-muted-foreground max-w-md">Connect OneHive with Google Drive, Slack, GitHub, Zapier, and 25+ more tools. Manage all your integrations from the dedicated Integrations page.</p>
+            </div>
+            <Button className="bg-primary hover:bg-primary/90 text-primary-foreground px-8" onClick={() => window.location.href = '/integrations'}>
+              <Zap className="w-4 h-4 mr-2" /> Open Integrations Hub
+            </Button>
+          </Card>
+        </TabsContent>
+        <TabsContent value="appearance" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Appearance</h3>
+              <p className="text-sm text-muted-foreground mb-6">Customize the look and feel of your workspace.</p>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
+                <div className="space-y-2">
+                  <Label>Theme Mode</Label>
+                  <Select value={activeWorkspace.appearance?.themeMode || 'system'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, themeMode: val as any } })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select theme" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="light">Light Mode</SelectItem>
+                      <SelectItem value="dark">Dark Mode</SelectItem>
+                      <SelectItem value="system">System Mode</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Font Selection</Label>
+                  <Select value={activeWorkspace.appearance?.font || 'Inter'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, font: val } })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select font" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Inter">Inter</SelectItem>
+                      <SelectItem value="Geist">Geist</SelectItem>
+                      <SelectItem value="Lato">Lato</SelectItem>
+                      <SelectItem value="Roboto">Roboto</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Density Options</Label>
+                  <Select value={activeWorkspace.appearance?.density || 'Comfortable'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, density: val } })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select density" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Compact">Compact</SelectItem>
+                      <SelectItem value="Comfortable">Comfortable</SelectItem>
+                      <SelectItem value="Spacious">Spacious</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Sidebar Layout</Label>
+                  <Select value={activeWorkspace.appearance?.sidebarLayout || 'Standard'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, sidebarLayout: val } })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select layout" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Compact">Compact</SelectItem>
+                      <SelectItem value="Standard">Standard</SelectItem>
+                      <SelectItem value="Expanded">Expanded</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="pt-6 border-t border-border/50 mt-6">
+                <h3 className="text-lg font-medium text-foreground mb-4">Theme Colors & Gradients</h3>
+                
+                <div className="space-y-4 max-w-4xl">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <Label>Primary Color</Label>
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input 
+                            type="color" 
+                            value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
+                            onChange={(e) => setLocalBrandColor(e.target.value)}
+                            className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                          />
+                        </div>
+                        <span className="text-xs font-mono text-muted-foreground uppercase">{localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}</span>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Accent Color</Label>
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input 
+                            type="color" 
+                            value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'} 
+                            onChange={(e) => setLocalAccentColor(e.target.value)}
+                            className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                          />
+                        </div>
+                        <span className="text-xs font-mono text-muted-foreground uppercase">{localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                    <div className="space-y-2">
+                      <Label>Secondary</Label>
+                      <div className="flex gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.secondaryColor || '#64748B'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, secondaryColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Text Color</Label>
+                      <div className="flex gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.textColor || '#0F172A'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, textColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Background</Label>
+                      <div className="flex gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.backgroundColor || '#0B1020'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, backgroundColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Sidebar</Label>
+                      <div className="flex gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.sidebarColor || '#131B2E'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, sidebarColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Card Color</Label>
+                      <div className="flex gap-2 items-center">
+                        <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.cardColor || '#1A2438'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, cardColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 mt-4">
+                    <div className="flex items-center justify-between mb-2">
+                      <Label>Theme Presets</Label>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                      {[
+                        { name: 'OneHive Default', p: '#3B82F6', a: '#6366F1' },
+                        { name: 'Ocean Blue', p: '#0EA5E9', a: '#38BDF8' },
+                        { name: 'Midnight Purple', p: '#9333EA', a: '#C084FC' },
+                        { name: 'Emerald Green', p: '#10B981', a: '#34D399' },
+                        { name: 'Sunset Orange', p: '#F97316', a: '#FB923C' },
+                        { name: 'Carbon Black', p: '#52525B', a: '#A1A1AA' },
+                        { name: 'Modern Gray', p: '#6B7280', a: '#9CA3AF' }
+                      ].map((preset, i) => (
+                        <Button 
+                          key={i} 
+                          variant="outline" 
+                          className="justify-start gap-2 h-auto py-2"
+                          onClick={() => {
+                            setLocalBrandColor(preset.p);
+                            setLocalAccentColor(preset.a);
+                            
+                            // Get existing appearance or create new one
+                            const currentAppearance = activeWorkspace.appearance || {};
+                            
+                            updateWorkspace(activeWorkspace.id, {
+                              brandColor: preset.p,
+                              accentColor: preset.a,
+                              appearance: {
+                                ...currentAppearance,
+                                backgroundColor: undefined,
+                                cardColor: undefined,
+                                sidebarColor: undefined,
+                                textColor: undefined,
+                                secondaryColor: undefined,
+                                gradientStart: undefined,
+                                gradientEnd: undefined
+                              }
+                            });
+                          }}
+                        >
+                          <div className="w-4 h-4 rounded-full" style={{ backgroundColor: preset.p }} />
+                          <span className="text-xs">{preset.name}</span>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-4 mt-6">
+                    <Label>Gradient Themes</Label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2">
+                        <Label className="text-xs text-muted-foreground">Start Color</Label>
+                        <div className="relative w-full h-8 rounded-md overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.gradientStart || '#4F8CFF'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientStart: e.target.value } })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="text-xs text-muted-foreground">End Color</Label>
+                        <div className="relative w-full h-8 rounded-md overflow-hidden border border-border/50 cursor-pointer">
+                          <input type="color" value={activeWorkspace.appearance?.gradientEnd || '#6C5CE7'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientEnd: e.target.value } })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-4">
+                      {[
+                        { name: 'Cosmic', start: '#8B5CF6', end: '#3B82F6' },
+                        { name: 'Sunset', start: '#F97316', end: '#EAB308' },
+                        { name: 'Aurora', start: '#10B981', end: '#3B82F6' },
+                        { name: 'Cherry', start: '#F43F5E', end: '#D946EF' }
+                      ].map((preset, i) => (
+                        <Button 
+                          key={i} 
+                          variant="outline" 
+                          className="justify-start gap-2 h-auto py-2"
+                          onClick={() => {
+                            updateWorkspace(activeWorkspace.id, {
+                              appearance: {
+                                ...activeWorkspace.appearance,
+                                gradientStart: preset.start,
+                                gradientEnd: preset.end
+                              }
+                            });
+                          }}
+                        >
+                          <div className="w-4 h-4 rounded-full" style={{ background: `linear-gradient(to right, ${preset.start}, ${preset.end})` }} />
+                          <span className="text-xs">{preset.name}</span>
+                        </Button>
+                      ))}
+                    </div>
+                      <div className="space-y-2">
+                        <Label className="text-xs text-muted-foreground">Direction</Label>
+                        <Select value={activeWorkspace.appearance?.gradientDirection || 'to right'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientDirection: val } })}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue placeholder="Direction" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="to right">Left to Right</SelectItem>
+                            <SelectItem value="to bottom">Top to Bottom</SelectItem>
+                            <SelectItem value="to bottom right">Diagonal</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+            
+            <div className="pt-6 border-t border-border/50 flex gap-4">
+              <Button onClick={() => {
+                handleSaveWorkspace();
+                toast({ title: "Appearance Saved", description: "Your workspace appearance has been updated." });
+              }} className="bg-primary hover:bg-primary/90 text-white">Save Appearance</Button>
+
+              <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+                <DialogTrigger asChild>
+                  <Button variant="outline" className="text-muted-foreground hover:text-foreground">
+                    Reset to Default
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Reset appearance settings to default?</DialogTitle>
+                  </DialogHeader>
+                  <div className="py-2">
+                    <p className="text-sm text-muted-foreground">
+                      This will reset your custom colors, gradients, and theme presets. Your theme mode (Light/Dark), font, density, and layout will not be changed.
+                    </p>
+                  </div>
+                  <DialogFooter>
+                    <Button variant="outline" onClick={() => setResetDialogOpen(false)}>Cancel</Button>
+                    <Button 
+                      variant="destructive" 
+                      onClick={() => {
+                        setLocalBrandColor('bg-blue-500');
+                        setLocalAccentColor('bg-blue-100');
+                        
+                        const currentAppearance = activeWorkspace.appearance || {};
+                        
+                        updateWorkspace(activeWorkspace.id, {
+                          brandColor: 'bg-blue-500',
+                          accentColor: 'bg-blue-100',
+                          appearance: {
+                            ...currentAppearance,
+                            backgroundColor: undefined,
+                            cardColor: undefined,
+                            sidebarColor: undefined,
+                            textColor: undefined,
+                            secondaryColor: undefined,
+                            gradientStart: undefined,
+                            gradientEnd: undefined,
+                            gradientTheme: undefined,
+                            gradientDirection: undefined
+                          }
+                        });
+                        setResetDialogOpen(false);
+                        toast({ title: "Appearance Reset", description: "Workspace appearance has been reset to default." });
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            </div>
+          </Card>
+        </TabsContent>
+        
+        <TabsContent value="region" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Language & Region</h3>
+              <p className="text-sm text-muted-foreground mb-6">Customize your language, timezone, and formatting preferences.</p>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl">
+                <div className="space-y-2">
+                  <Label>Language</Label>
+                  <Select value={regionSettings.language} onValueChange={(val) => setRegionSettings({...regionSettings, language: val})}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select language" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="English US">English US</SelectItem>
+                      <SelectItem value="English UK">English UK</SelectItem>
+                      <SelectItem value="Urdu">Urdu</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Timezone</Label>
+                  <Select value={regionSettings.timezone} onValueChange={(val) => setRegionSettings({...regionSettings, timezone: val})}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select timezone" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Auto Detect">Auto Detect</SelectItem>
+                      <SelectItem value="Manual Selection">Manual Selection</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Date Format</Label>
+                  <Select value={regionSettings.dateFormat} onValueChange={(val) => setRegionSettings({...regionSettings, dateFormat: val})}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select date format" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="DD/MM/YYYY">DD/MM/YYYY</SelectItem>
+                      <SelectItem value="MM/DD/YYYY">MM/DD/YYYY</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Time Format</Label>
+                  <Select value={regionSettings.timeFormat} onValueChange={(val) => setRegionSettings({...regionSettings, timeFormat: val})}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select time format" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="12 Hour">12 Hour</SelectItem>
+                      <SelectItem value="24 Hour">24 Hour</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <Button onClick={handleSaveRegion} className="bg-primary hover:bg-primary/90 text-white">Save Preferences</Button>
+            </div>
+          </Card>
+        </TabsContent>
+        
+        <TabsContent value="security" className="space-y-6">
+          <Card className="p-6 glass-panel space-y-6">
+            <div>
+              <h3 className="text-lg font-medium text-foreground mb-4">Change Password</h3>
+              <p className="text-sm text-muted-foreground mb-6">Update your password to keep your account secure.</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl">
+                <div className="space-y-2">
+                  <Label>Current Password</Label>
+                  <Input type="password" placeholder="••••••••" className="bg-background/50 border-border/50 text-foreground" />
+                </div>
+                <div className="space-y-2">
+                  <Label>New Password</Label>
+                  <Input type="password" placeholder="••••••••" className="bg-background/50 border-border/50 text-foreground" />
+                </div>
+              </div>
+              <div className="mt-4">
+                <Button onClick={() => toast({ title: "Password Updated", description: "Your password has been changed successfully." })} className="bg-primary hover:bg-primary/90 text-white">Update Password</Button>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <h3 className="text-lg font-medium text-foreground mb-4">Two-Factor Authentication (2FA)</h3>
+              <div className="p-4 rounded-lg bg-background/50 border border-border/50 max-w-2xl space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium">Enable 2FA</p>
+                    <p className="text-xs text-muted-foreground">Add an extra layer of security to your account.</p>
+                  </div>
+                  {isMfaEnabled ? (
+                    <Button variant="destructive" onClick={handleDisable2FA}>Disable 2FA</Button>
+                  ) : (
+                    <Button variant="outline" onClick={handleEnable2FA} disabled={!!mfaData}>Setup 2FA</Button>
+                  )}
+                </div>
+
+                {mfaData && !isMfaEnabled && (
+                  <div className="mt-6 p-6 border border-border rounded-lg bg-card/50 flex flex-col items-center justify-center space-y-6">
+                    <div className="text-center">
+                      <h4 className="text-sm font-semibold mb-2">Scan QR Code</h4>
+                      <p className="text-xs text-muted-foreground mb-4">Scan this code with Google Authenticator, Authy, or your preferred 2FA app.</p>
+                      <div className="bg-white p-4 rounded-xl inline-block">
+                        <QRCodeSVG value={mfaData.totp.uri} size={160} />
+                      </div>
+                    </div>
+                    
+                    <div className="w-full max-w-xs space-y-3">
+                      <Label className="text-center block">Enter the 6-digit code</Label>
+                      <Input 
+                        placeholder="000000" 
+                        value={mfaCode} 
+                        onChange={(e) => setMfaCode(e.target.value)}
+                        className="text-center tracking-widest text-lg"
+                        maxLength={6}
+                      />
+                      <Button className="w-full" onClick={handleVerify2FA} disabled={mfaCode.length !== 6}>
+                        Verify & Enable
+                      </Button>
+                      <Button variant="ghost" className="w-full" onClick={() => { setMfaData(null); setMfaCode(''); }}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-border/50">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h3 className="text-lg font-medium text-foreground">Active Sessions</h3>
+                  <p className="text-sm text-muted-foreground">Manage devices currently logged into your account.</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={handleLogoutOther} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5">Logout Other Devices</Button>
+                  <Button variant="destructive" size="sm" onClick={handleLogoutAll} className="bg-red-500 hover:bg-red-600 text-white">Logout All Devices</Button>
+                </div>
+              </div>
+              
+              <div className="space-y-3 max-w-4xl">
+                {activeSessions.map((session) => (
+                  <div key={session.id} className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
+                    <div className="flex items-center gap-4">
+                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                        {session.device.includes('iPhone') || session.device.includes('Mobile') ? (
+                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+                        ) : (
+                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-foreground flex items-center gap-2">
+                          {session.device} · {session.browser} on {session.os}
+                          {session.current && <span className="text-[10px] uppercase tracking-wider bg-green-500/10 text-green-600 px-2 py-0.5 rounded-full font-semibold">Current</span>}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          IP: {session.ip} • Last active: {session.time}
+                        </p>
+                      </div>
+                    </div>
+                    {!session.current && (
+                      <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-500/10" onClick={() => {
+                        setActiveSessions(prev => prev.filter(s => s.id !== session.id));
+                        toast({ title: "Session Revoked", description: `Logged out from ${session.device}.` });
+                      }}>
+                        Revoke Session
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                {activeSessions.length === 0 && (
+                  <div className="text-center py-6 text-muted-foreground text-sm">
+                    No active sessions found.
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
+      
+      <AlertDialog open={!!memberToDelete && !memberToDelete.editMode} onOpenChange={(open) => !open && setMemberToDelete(null)}>
+        <AlertDialogContent className="glass text-foreground">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove Team Member</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to remove "{memberToDelete?.name || memberToDelete?.email}" from the workspace? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDeleteMember} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

@@ -1,0 +1,358 @@
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export interface Database {
+  public: {
+    Tables: {
+      profiles: { Row: Profile; Insert: Partial<Profile>; Update: Partial<Profile>; Relationships: [] };
+      organizations: { Row: Organization; Insert: Partial<Organization>; Update: Partial<Organization>; Relationships: [] };
+      organization_members: { Row: OrganizationMember; Insert: Partial<OrganizationMember>; Update: Partial<OrganizationMember>; Relationships: [] };
+      workspaces: { Row: WorkspaceRow; Insert: Partial<WorkspaceRow>; Update: Partial<WorkspaceRow>; Relationships: [] };
+      workspace_members: { Row: WorkspaceMember; Insert: Partial<WorkspaceMember>; Update: Partial<WorkspaceMember>; Relationships: [] };
+      workspace_settings: { Row: WorkspaceSettings; Insert: Partial<WorkspaceSettings>; Update: Partial<WorkspaceSettings>; Relationships: [] };
+      projects: { Row: Project; Insert: Partial<Project>; Update: Partial<Project>; Relationships: [] };
+      project_members: { Row: ProjectMember; Insert: Partial<ProjectMember>; Update: Partial<ProjectMember>; Relationships: [] };
+      tasks: { Row: Task; Insert: Partial<Task>; Update: Partial<Task>; Relationships: [] };
+      subtasks: { Row: Subtask; Insert: Partial<Subtask>; Update: Partial<Subtask>; Relationships: [] };
+      task_comments: { Row: TaskComment; Insert: Partial<TaskComment>; Update: Partial<TaskComment>; Relationships: [] };
+      task_attachments: { Row: any; Insert: any; Update: any; Relationships: [] };
+      channels: { Row: Channel; Insert: Partial<Channel>; Update: Partial<Channel>; Relationships: [] };
+      channel_members: { Row: ChannelMember; Insert: Partial<ChannelMember>; Update: Partial<ChannelMember>; Relationships: [] };
+      messages: { Row: Message; Insert: Partial<Message>; Update: Partial<Message>; Relationships: [] };
+      message_reactions: { Row: MessageReaction; Insert: Partial<MessageReaction>; Update: Partial<MessageReaction>; Relationships: [] };
+      folders: { Row: Folder; Insert: Partial<Folder>; Update: Partial<Folder>; Relationships: [] };
+      files: { Row: FileRecord; Insert: Partial<FileRecord>; Update: Partial<FileRecord>; Relationships: [] };
+      calendar_events: { Row: CalendarEvent; Insert: Partial<CalendarEvent>; Update: Partial<CalendarEvent>; Relationships: [] };
+      calendar_event_participants: { Row: CalendarEventParticipant; Insert: Partial<CalendarEventParticipant>; Update: Partial<CalendarEventParticipant>; Relationships: [] };
+      notifications: { Row: Notification; Insert: Partial<Notification>; Update: Partial<Notification>; Relationships: [] };
+      activity_logs: { Row: ActivityLog; Insert: Partial<ActivityLog>; Update: Partial<ActivityLog>; Relationships: [] };
+      ai_conversations: { Row: AIConversation; Insert: Partial<AIConversation>; Update: Partial<AIConversation>; Relationships: [] };
+      ai_messages: { Row: AIMessage; Insert: Partial<AIMessage>; Update: Partial<AIMessage>; Relationships: [] };
+      screen_recordings: { Row: ScreenRecording; Insert: Partial<ScreenRecording>; Update: Partial<ScreenRecording>; Relationships: [] };
+      sop_documents: { Row: SopDocument; Insert: Partial<SopDocument>; Update: Partial<SopDocument>; Relationships: [] };
+      time_entries: { Row: any; Insert: any; Update: any; Relationships: [] };
+      integrations: { Row: IntegrationRecord; Insert: Partial<IntegrationRecord>; Update: Partial<IntegrationRecord>; Relationships: [] };
+    };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+}
+
+// ── Named entity interfaces for use in components ───────────────────────────
+
+export interface Profile {
+  id: string;
+  email: string;
+  name?: string;
+  full_name?: string;
+  avatar_url?: string;
+  job_title?: string;
+  phone?: string;
+  bio?: string;
+  status?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug?: string;
+  logo_url?: string;
+  industry?: string;
+  size?: string;
+  created_by?: string;
+  created_at?: string;
+}
+
+export interface OrganizationMember {
+  id: string;
+  organization_id: string;
+  profile_id: string;
+  role: string;
+  created_at?: string;
+  profiles?: Profile;
+}
+
+export interface WorkspaceRow {
+  id: string;
+  organization_id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  is_private?: boolean;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkspaceMember {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  role: string;
+  status?: string;
+  department?: string;
+  joined_at?: string;
+  profiles?: Profile;
+}
+
+export interface WorkspaceSettings {
+  id: string;
+  workspace_id: string;
+  settings: Record<string, any>;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Project {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description?: string;
+  status?: string;
+  priority?: string;
+  start_date?: string;
+  due_date?: string;
+  created_by: string;
+  is_archived?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  project_members?: ProjectMember[];
+}
+
+export interface ProjectMember {
+  id: string;
+  project_id: string;
+  user_id: string;
+  role?: string;
+  profiles?: Profile;
+}
+
+export interface Task {
+  id: string;
+  project_id: string;
+  title: string;
+  description?: string;
+  status?: string;
+  priority?: string;
+  assignee_id?: string;
+  created_by?: string;
+  due_date?: string;
+  start_date?: string;
+  estimated_hours?: number;
+  is_archived?: boolean;
+  position?: number;
+  created_at?: string;
+  updated_at?: string;
+  profiles?: Profile;
+  projects?: { name: string };
+}
+
+export interface Subtask {
+  id: string;
+  task_id: string;
+  title: string;
+  is_done?: boolean;
+  position?: number;
+  created_at?: string;
+}
+
+export interface TaskComment {
+  id: string;
+  task_id: string;
+  user_id: string;
+  content: string;
+  created_at?: string;
+  updated_at?: string;
+  profiles?: Profile;
+}
+
+export interface Channel {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description?: string;
+  is_private?: boolean;
+  is_direct?: boolean;
+  is_archived?: boolean;
+  created_by?: string;
+  created_at?: string;
+  channel_members?: ChannelMember[];
+  messages?: Message[];
+}
+
+export interface ChannelMember {
+  id: string;
+  channel_id: string;
+  user_id: string;
+
+  joined_at?: string;
+  profiles?: Profile;
+}
+
+export interface Message {
+  id: string;
+  channel_id: string;
+  user_id: string;
+  content?: string;
+  message_type?: string;
+  file_url?: string;
+  file_name?: string;
+  file_size?: number;
+  mime_type?: string;
+  parent_id?: string;
+  is_pinned?: boolean;
+  is_edited?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  profiles?: Profile;
+  message_reactions?: MessageReaction[];
+  parent?: Message;
+}
+
+export interface MessageReaction {
+  id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string;
+  created_at?: string;
+  profiles?: Profile;
+}
+
+export interface Folder {
+  id: string;
+  workspace_id: string;
+  parent_id?: string;
+  name: string;
+  created_by?: string;
+  created_at?: string;
+}
+
+export interface FileRecord {
+  id: string;
+  workspace_id: string;
+  folder_id?: string;
+  name: string;
+  url: string;
+  storage_path?: string;
+  size?: number;
+  mime_type?: string;
+  uploaded_by?: string;
+  created_at?: string;
+  profiles?: Profile;
+}
+
+export interface CalendarEvent {
+  id: string;
+  workspace_id: string;
+  title: string;
+  description?: string;
+  type?: string;
+  status?: string;
+  start_time: string;
+  end_time?: string;
+  timezone?: string;
+  location?: string;
+  meeting_link?: string;
+  is_recurring?: boolean;
+  recurrence?: Record<string, any>;
+  created_by?: string;
+  project_id?: string;
+  channel_id?: string;
+  created_at?: string;
+  updated_at?: string;
+  calendar_event_participants?: CalendarEventParticipant[];
+}
+
+export interface CalendarEventParticipant {
+  id: string;
+  event_id: string;
+  user_id: string;
+  status?: string;
+  profiles?: Profile;
+}
+
+export interface Notification {
+  id: string;
+  workspace_id?: string;
+  user_id: string;
+  title: string;
+  content?: string;
+  type?: string;
+  link?: string;
+  is_read?: boolean;
+  created_at?: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  workspace_id?: string;
+  user_id?: string;
+  action: string;
+  entity_type?: string;
+  entity_id?: string;
+  details?: Record<string, any>;
+  created_at?: string;
+  profiles?: Profile;
+}
+
+export interface AIConversation {
+  id: string;
+  workspace_id?: string;
+  user_id: string;
+  title?: string;
+  model?: string;
+  is_pinned?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AIMessage {
+  id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  created_at?: string;
+}
+
+export interface ScreenRecording {
+  id: string;
+  workspace_id: string;
+  user_id?: string;
+  name: string;
+  url: string;
+  storage_path?: string;
+  duration?: number;
+  size?: number;
+  thumbnail_url?: string;
+  created_at?: string;
+}
+
+export interface SopDocument {
+  id: string;
+  workspace_id: string;
+  title: string;
+  content?: string;
+  category?: string;
+  is_published?: boolean;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+  profiles?: Profile;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  workspace_id: string;
+  name: string;
+  provider: string;
+  status?: string;
+  config?: Record<string, any>;
+  last_synced?: string;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}

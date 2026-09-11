@@ -1,0 +1,74 @@
+import { Toaster } from "@/components/ui/toaster";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { ThemeProvider } from "next-themes";
+import { WorkspaceProvider } from "./contexts/WorkspaceContext";
+import Layout from "./components/Layout";
+import Auth from "./pages/Auth";
+import Onboarding from "./pages/Onboarding";
+import Dashboard from "./pages/Dashboard";
+import Projects from "./pages/Projects";
+import Tasks from "./pages/Tasks";
+import Kanban from "./pages/Kanban";
+import Messages from "./pages/Messages";
+import Channels from "./pages/Channels";
+import Files from "./pages/Files";
+import Calendar from "./pages/Calendar";
+import VideoRecording from "./pages/VideoRecording";
+import AIAssistant from "./pages/AIAssistant";
+import Reminders from "./pages/Reminders";
+import Notifications from "./pages/Notifications";
+import Settings from "./pages/Settings";
+import Billing from "./pages/Billing";
+import SOPs from "./pages/SOPs";
+import Integrations from "./pages/Integrations";
+import Reports from "./pages/Reports";
+
+import NotFound from "./pages/NotFound";
+
+const queryClient = new QueryClient();
+
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+      <WorkspaceProvider>
+        <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Auth />} />
+            <Route path="/onboarding" element={<Onboarding />} />
+            <Route element={<Layout />}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/projects" element={<Projects />} />
+              <Route path="/tasks" element={<Tasks />} />
+              <Route path="/kanban" element={<Kanban />} />
+              <Route path="/channels" element={<Channels />} />
+              <Route path="/messages" element={<Messages />} />
+              <Route path="/calendar" element={<Calendar />} />
+              <Route path="/video-recording" element={<VideoRecording />} />
+              <Route path="/files" element={<Files />} />
+              <Route path="/ai" element={<AIAssistant />} />
+              <Route path="/reminders" element={<Reminders />} />
+              <Route path="/notifications" element={<Notifications />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/integrations" element={<Integrations />} />
+              <Route path="/billing" element={<Billing />} />
+              <Route path="/sops" element={<SOPs />} />
+              <Route path="/reports" element={<Reports />} />
+              <Route path="/time-tracker" element={<Navigate to="/reports" replace />} />
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BrowserRouter>
+        </TooltipProvider>
+      </WorkspaceProvider>
+    </ThemeProvider>
+  </QueryClientProvider>
+);
+
+export default App;
+

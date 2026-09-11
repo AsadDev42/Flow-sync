@@ -1,0 +1,755 @@
+import { useState, useEffect } from "react";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { 
+  AlertCircle, Clock, CheckCircle2, Video, FileText, MessageSquare, 
+  Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, MoreHorizontal, AlertTriangle,
+  PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing,
+  FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
+  TrendingUp, Check
+} from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
+
+import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
+import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/db";
+
+// Widget Definitions
+type WidgetId = 'kpis' | 'ai' | 'action_center' | 'my_work' | 'schedule' | 'project_health' | 'team_capacity' | 'recent_activity' | 'recent_files' | 'recent_messages' | 'time_tracker' | 'db_health' | 'reminders';
+type WidgetSize = 'sm' | 'md' | 'lg' | 'xl';
+
+interface WidgetConfig {
+  id: WidgetId;
+  visible: boolean;
+  size: WidgetSize;
+  order: number;
+}
+
+const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize; allowedRoles: UserRole[] }> = {
+  kpis: { title: "Executive Overview", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin'] },
+  ai: { title: "AI Workspace Summary", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
+  action_center: { title: "Action Center", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  my_work: { title: "My Work Today", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  schedule: { title: "Upcoming Schedule", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  project_health: { title: "Project Health", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
+  team_capacity: { title: "Team Capacity", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager'] },
+  recent_activity: { title: "Recent Activity", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
+  recent_files: { title: "Recent Files", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  recent_messages: { title: "Recent Messages", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
+  time_tracker: { title: "Active Timers", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
+  db_health: { title: "Database Health", defaultSize: "xl", allowedRoles: ['Super Admin'] },
+  reminders: { title: "Upcoming Reminders", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+};
+
+const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
+  const isExec = ['Super Admin', 'Owner'].includes(role);
+  const isManager = ['Manager', 'Team Lead'].includes(role);
+  const isClient = role === 'Client';
+  
+  const layout: WidgetConfig[] = [];
+  let order = 0;
+
+  const add = (id: WidgetId, size?: WidgetSize) => {
+    layout.push({ id, visible: true, size: size || WIDGET_REGISTRY[id].defaultSize, order: order++ });
+  };
+
+  if (isExec) {
+    add('kpis', 'xl');
+    add('ai', 'xl');
+    add('action_center', 'xl');
+    add('project_health', 'lg');
+    add('team_capacity', 'md');
+    add('my_work', 'lg');
+    add('schedule', 'md');
+    add('reminders', 'md');
+    add('recent_activity', 'xl');
+    if (role === 'Super Admin') add('db_health', 'xl');
+  } else if (isManager) {
+    add('action_center', 'xl');
+    add('my_work', 'lg');
+    add('schedule', 'md');
+    add('reminders', 'md');
+    add('project_health', 'lg');
+    add('team_capacity', 'md');
+    add('recent_activity', 'xl');
+  } else if (isClient) {
+    add('action_center', 'xl');
+    add('my_work', 'lg');
+    add('schedule', 'md');
+    add('recent_files', 'xl');
+  } else {
+    add('my_work', 'lg');
+    add('schedule', 'md');
+    add('reminders', 'md');
+    add('time_tracker', 'md');
+    add('recent_messages', 'md');
+    add('recent_files', 'md');
+    add('recent_activity', 'md');
+  }
+
+  (Object.keys(WIDGET_REGISTRY) as WidgetId[]).forEach(id => {
+    if (!layout.find(w => w.id === id) && WIDGET_REGISTRY[id].allowedRoles.includes(role)) {
+      layout.push({ id, visible: false, size: WIDGET_REGISTRY[id].defaultSize, order: order++ });
+    }
+  });
+
+  return layout.sort((a, b) => a.order - b.order);
+};
+
+export default function Dashboard() {
+  const navigate = useNavigate();
+  const { activeWorkspace, userProfile, userRole } = useWorkspace();
+  const [layout, setLayout] = useState<WidgetConfig[]>([]);
+  const [isEditMode, setIsEditMode] = useState(false);
+  const [data, setData] = useState({
+    tasks: [] as any[],
+    projects: [] as any[],
+    meetings: [] as any[],
+    activity: [] as any[],
+    files: [] as any[],
+    messages: [] as any[],
+    team: [] as any[],
+    timers: [] as any[],
+    reminders: [] as any[],
+    kpis: { completedTasks: 0, activeProjects: 0, onlineTeam: 0, hoursTracked: 0 }
+  });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!activeWorkspace || !userRole) return;
+    const savedLayout = localStorage.getItem(`oneflow_dash_layout_${activeWorkspace.id}_${userProfile?.id}`);
+    if (savedLayout) {
+      try {
+        const parsed = JSON.parse(savedLayout);
+        const defaultL = getDefaultLayout(userRole);
+        const merged = parsed.filter((w: any) => WIDGET_REGISTRY[w.id as WidgetId]?.allowedRoles.includes(userRole));
+        defaultL.forEach(dw => {
+          if (!merged.find((mw: any) => mw.id === dw.id)) merged.push({...dw, visible: false});
+        });
+        setLayout(merged.sort((a: any, b: any) => a.order - b.order));
+      } catch (e) {
+        setLayout(getDefaultLayout(userRole));
+      }
+    } else {
+      setLayout(getDefaultLayout(userRole));
+    }
+  }, [activeWorkspace, userRole, userProfile?.id]);
+
+  const saveLayout = (newLayout: WidgetConfig[]) => {
+    setLayout(newLayout);
+    if (activeWorkspace && userProfile?.id) {
+      localStorage.setItem(`oneflow_dash_layout_${activeWorkspace.id}_${userProfile.id}`, JSON.stringify(newLayout));
+    }
+  };
+
+  useEffect(() => {
+    if (!activeWorkspace || !userProfile?.id) return;
+
+    const fetchData = async () => {
+      setLoading(true);
+      try {
+        const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes] = await Promise.all([
+          supabase.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
+          supabase.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
+          supabase.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          supabase.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          supabase.from('workspace_members').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id),
+          supabase.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
+          supabase.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
+        ]);
+        
+        const meetingsData = await db.calendar.list(activeWorkspace.id).catch(() => []);
+        let allTasks = tasksRes.data || [];
+        if (['Super Admin', 'Owner', 'Admin', 'Manager'].includes(userRole)) {
+            const allTasksRes = await supabase.from('tasks').select('id, status').limit(100);
+            allTasks = allTasksRes.data || [];
+        }
+
+        setData({
+          projects: projectsRes.data || [],
+          activity: activityRes.data || [],
+          files: filesRes.data || [],
+          messages: messagesRes.data || [],
+          team: teamRes.data || [],
+          tasks: tasksRes.data || [],
+          meetings: meetingsData || [],
+          reminders: remindersRes.data || [],
+          timers: [],
+          kpis: {
+            completedTasks: allTasks.filter((t: any) => t.status === 'Completed').length,
+            activeProjects: projectsRes.data?.filter(p => p.status === 'Active').length || 0,
+            onlineTeam: teamRes.data?.filter((m: any) => m.status === 'Online').length || 0,
+            hoursTracked: 124
+          }
+        });
+      } catch (error) {
+        console.error('Error fetching dashboard data:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, [activeWorkspace, userProfile?.id, userRole]);
+
+  const [draggedWidget, setDraggedWidget] = useState<WidgetId | null>(null);
+
+  const handleDragStart = (e: React.DragEvent, id: WidgetId) => {
+    setDraggedWidget(id);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+    setTimeout(() => {
+      if (e.target instanceof HTMLElement) e.target.style.opacity = '0.4';
+    }, 0);
+  };
+
+  const handleDragEnd = (e: React.DragEvent) => {
+    setDraggedWidget(null);
+    if (e.target instanceof HTMLElement) e.target.style.opacity = '1';
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDrop = (e: React.DragEvent, targetId: WidgetId) => {
+    e.preventDefault();
+    if (!draggedWidget || draggedWidget === targetId) return;
+    const newLayout = [...layout];
+    const draggedIndex = newLayout.findIndex(w => w.id === draggedWidget);
+    const targetIndex = newLayout.findIndex(w => w.id === targetId);
+    if (draggedIndex === -1 || targetIndex === -1) return;
+    const [removed] = newLayout.splice(draggedIndex, 1);
+    newLayout.splice(targetIndex, 0, removed);
+    newLayout.forEach((w, i) => w.order = i);
+    saveLayout(newLayout);
+  };
+
+  const toggleWidgetVisibility = (id: WidgetId) => {
+    const newLayout = layout.map(w => w.id === id ? { ...w, visible: !w.visible } : w);
+    saveLayout(newLayout);
+  };
+
+  const changeWidgetSize = (id: WidgetId, newSize: WidgetSize) => {
+    const newLayout = layout.map(w => w.id === id ? { ...w, size: newSize } : w);
+    saveLayout(newLayout);
+  };
+
+  const resetLayout = () => {
+    saveLayout(getDefaultLayout(userRole));
+    toast.success("Layout reset to defaults");
+  };
+
+  const getColSpan = (size: WidgetSize) => {
+    switch(size) {
+      case 'sm': return 'col-span-12 md:col-span-4 lg:col-span-3';
+      case 'md': return 'col-span-12 md:col-span-6 lg:col-span-4';
+      case 'lg': return 'col-span-12 lg:col-span-8';
+      case 'xl': return 'col-span-12';
+      default: return 'col-span-12';
+    }
+  };
+
+  const renderWidgetContent = (id: WidgetId) => {
+    switch(id) {
+      case 'kpis': return <KPIWidget data={data.kpis} />;
+      case 'ai': return <AIWidget data={data} workspaceId={activeWorkspace?.id} />;
+      case 'action_center': return <ActionCenterWidget projects={data.projects} navigate={navigate} />;
+      case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
+      case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
+      case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.tasks} navigate={navigate} />;
+      case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
+      case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
+      case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
+      case 'time_tracker': return <TimeTrackerWidget timers={data.timers} navigate={navigate} />;
+      case 'reminders': return <RemindersWidget reminders={data.reminders} navigate={navigate} setReminders={(t: any) => setData(p => ({...p, reminders: typeof t === 'function' ? t(p.reminders) : t}))} />;
+      case 'db_health': return <DatabaseHealthPanel />;
+      default: return null;
+    }
+  };
+
+  return (
+    <div className="space-y-6 pb-24 max-w-[1600px] mx-auto">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
+        <div>
+          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">
+            {isEditMode ? "Customize Dashboard" : `Good Morning, ${userProfile?.name?.split(' ')[0] || 'User'} 👋`}
+          </h1>
+          {!isEditMode && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <span>Here's what needs your attention:</span>
+              <Badge variant="destructive" className="bg-red-500/10 text-red-500 border-red-500/20 rounded-md px-2 font-medium">
+                {data.tasks.filter(t => t.status === 'Overdue').length} overdue tasks
+              </Badge>
+              <Badge variant="outline" className="bg-blue-500/10 text-blue-500 border-blue-500/20 rounded-md px-2 font-medium">
+                {data.meetings.filter(m => new Date(m.start_time) >= new Date()).length} upcoming meetings
+              </Badge>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {isEditMode ? (
+            <>
+              <Button variant="outline" onClick={resetLayout}>Reset to Default</Button>
+              <Button onClick={() => setIsEditMode(false)}>Done Editing</Button>
+            </>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="rounded-full">
+                  <Settings2 className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>Dashboard Layout</DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => setIsEditMode(true)}>
+                  <LayoutDashboard className="w-4 h-4 mr-2" /> Customize Widgets
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Toggle Widgets</DropdownMenuLabel>
+                {layout.map(w => (
+                  <DropdownMenuCheckboxItem 
+                    key={w.id} 
+                    checked={w.visible} 
+                    onCheckedChange={() => toggleWidgetVisibility(w.id)}
+                  >
+                    {WIDGET_REGISTRY[w.id].title}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center h-64">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-12 gap-6">
+          <AnimatePresence>
+            {layout.filter(w => w.visible).map(widget => (
+              <motion.div
+                key={widget.id}
+                layout
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ duration: 0.2 }}
+                className={`${getColSpan(widget.size)} relative group`}
+                draggable={isEditMode}
+                onDragStartCapture={(e: any) => handleDragStart(e, widget.id)}
+                onDragEndCapture={handleDragEnd}
+                onDragOverCapture={handleDragOver}
+                onDropCapture={(e: any) => handleDrop(e, widget.id)}
+              >
+                {isEditMode && (
+                  <div className="absolute inset-0 z-50 bg-background/50 backdrop-blur-[2px] border-2 border-dashed border-primary/50 rounded-2xl flex flex-col items-center justify-center gap-4 opacity-0 group-hover:opacity-100 transition-opacity cursor-move">
+                    <GripHorizontal className="w-8 h-8 text-primary" />
+                    <div className="flex items-center gap-2 bg-background shadow-md rounded-lg p-1 border border-border">
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'md')}>
+                        <Minimize2 className="w-4 h-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'lg')}>
+                        <LayoutDashboard className="w-4 h-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'xl')}>
+                        <Maximize2 className="w-4 h-4" />
+                      </Button>
+                      <div className="w-px h-4 bg-border mx-1" />
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:bg-destructive/10" onClick={() => toggleWidgetVisibility(widget.id)}>
+                        <EyeOff className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <div className={`h-full ${draggedWidget === widget.id ? 'opacity-50' : ''}`}>
+                  {renderWidgetContent(widget.id)}
+                </div>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+
+          {layout.filter(w => w.visible).length === 0 && (
+            <div className="col-span-12 p-12 text-center border-2 border-dashed border-border rounded-2xl">
+              <LayoutDashboard className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+              <h3 className="text-xl font-semibold mb-2">Your dashboard is empty</h3>
+              <Button onClick={() => setIsEditMode(true)}>Customize Dashboard</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KPIWidget({ data }: { data: any }) {
+  const kpis = [
+    { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-blue-500", bg: "bg-blue-500/10", trend: "+2 this week" },
+    { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-green-500", bg: "bg-green-500/10", trend: "+14 this week" },
+    { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-purple-500", bg: "bg-purple-500/10", trend: "Active now" },
+    { title: "Hours Tracked", value: data.hoursTracked, icon: Clock, color: "text-orange-500", bg: "bg-orange-500/10", trend: "This week" },
+  ];
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 h-full">
+      {kpis.map((kpi, i) => (
+        <Card key={i} className="p-5 glass-panel rounded-2xl flex flex-col justify-between">
+          <div className="flex items-start justify-between mb-2">
+            <div className={`p-2.5 rounded-xl ${kpi.bg}`}>
+              <kpi.icon className={`w-5 h-5 ${kpi.color}`} />
+            </div>
+            <span className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+              <TrendingUp className="w-3 h-3" /> {kpi.trend}
+            </span>
+          </div>
+          <div>
+            <h3 className="text-3xl font-bold text-foreground mb-1">{kpi.value}</h3>
+            <p className="text-sm text-muted-foreground font-medium">{kpi.title}</p>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
+  const [insight, setInsight] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const generate = async () => {
+    setLoading(true);
+    try {
+      const { generateAIResponse } = await import('@/lib/ai');
+      const res = await generateAIResponse(`Based on my workspace context, give me a 2-sentence executive summary of what needs attention today. Focus on overdue tasks and upcoming meetings.`, workspaceId || '');
+      setInsight(res);
+    } catch(e) {
+      setInsight("AI is currently unavailable.");
+    }
+    setLoading(false);
+  };
+  useEffect(() => {
+    if (workspaceId && !insight && !loading) generate();
+  }, [workspaceId]);
+  return (
+    <Card className="p-6 glass-panel rounded-2xl h-full flex flex-col relative overflow-hidden border-primary/20 bg-gradient-to-br from-background to-primary/5">
+      <div className="absolute top-0 right-0 p-6 opacity-10 pointer-events-none"><Bot className="w-32 h-32" /></div>
+      <div className="flex items-center justify-between mb-4 relative z-10">
+        <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
+        <Button variant="ghost" size="icon" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
+          <Activity className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </Button>
+      </div>
+      <div className="flex-1 flex items-center relative z-10">
+        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-lg text-foreground/90 font-medium leading-relaxed">{insight || "Click refresh to generate AI insights."}</p>}
+      </div>
+    </Card>
+  );
+}
+
+function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase">Action Center</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">View All</Button>
+      </div>
+      <ScrollArea className="flex-1 p-5">
+        {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No active projects.</div> : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {projects.slice(0, 6).map((item) => (
+              <div key={item.id} className="p-4 rounded-xl bg-background/50 border border-border/50 hover:border-primary/50 transition-colors cursor-pointer group" onClick={() => navigate('/projects')}>
+                <div className="flex items-start justify-between mb-3">
+                  <div className="p-2 rounded-lg bg-blue-500/10"><AlertCircle className="w-4 h-4 text-blue-500" /></div>
+                  <Badge variant="outline" className="text-[10px] uppercase">{item.status}</Badge>
+                </div>
+                <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-1">{item.name}</h3>
+                <div className="w-full h-1.5 bg-muted rounded-full mt-3 overflow-hidden">
+                  <div className="h-full bg-primary" style={{ width: `${item.progress || 0}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function MyWorkWidget({ tasks, navigate, setTasks }: { tasks: any[], navigate: any, setTasks: any }) {
+  const handleComplete = async (e: React.MouseEvent, task: any) => {
+    e.stopPropagation();
+    try {
+      await supabase.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
+      setTasks((prev: any[]) => prev.filter(t => t.id !== task.id));
+      toast.success("Task completed");
+    } catch (err) {}
+  };
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><CheckSquare className="w-4 h-4" /> My Work Today</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/tasks')} className="text-xs h-8">View Tasks</Button>
+      </div>
+      <ScrollArea className="flex-1">
+        <div className="divide-y divide-border/50">
+          {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">All caught up!</div> : tasks.slice(0, 10).map((task) => (
+            <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/tasks')}>
+              <div className="flex items-center gap-3">
+                <Button variant="outline" size="icon" className="w-6 h-6 rounded-md border-border text-transparent hover:text-primary hover:border-primary shrink-0" onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
+                <div>
+                  <h4 className="font-medium text-sm text-foreground group-hover:text-primary transition-colors">{task.title}</h4>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${task.priority === 'High' ? 'bg-red-500/10 text-red-500' : 'bg-blue-500/10 text-blue-500'}`}>{task.priority || 'Medium'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function ScheduleWidget({ meetings, navigate }: { meetings: any[], navigate: any }) {
+  const upcoming = meetings.filter(m => new Date(m.start_time) >= new Date()).slice(0, 5);
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><CalendarIcon className="w-4 h-4" /> Schedule</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/calendar')} className="text-xs h-8">Calendar</Button>
+      </div>
+      <ScrollArea className="flex-1 p-5">
+        <div className="space-y-4">
+          {upcoming.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No upcoming meetings.</div> : upcoming.map((event, i) => (
+            <div key={i} className="flex items-start gap-4 group cursor-pointer" onClick={() => navigate('/calendar')}>
+              <div className="w-5 h-5 rounded-full border-[3px] border-background shrink-0 bg-primary mt-1" />
+              <div className="flex-1 p-3 rounded-xl border bg-background/50 border-border/50 transition-colors">
+                <p className="text-[11px] font-bold tracking-wider uppercase mb-1 text-primary">{new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                <p className="text-sm font-semibold text-foreground leading-tight">{event.title}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Activity className="w-4 h-4" /> Project Health</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">View All</Button>
+      </div>
+      <ScrollArea className="flex-1 p-5">
+        <div className="space-y-4">
+          {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No projects.</div> : projects.slice(0, 5).map((project, i) => (
+            <div key={i} className="p-4 rounded-xl bg-background/50 border border-border/50 hover:border-primary/30 transition-colors cursor-pointer" onClick={() => navigate('/projects')}>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="font-semibold text-sm text-foreground truncate">{project.name}</h3>
+                <Badge variant="outline" className="text-[10px]">{project.status || 'Active'}</Badge>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden"><div className="h-full bg-primary" style={{ width: `${project.progress || 0}%` }} /></div>
+                <span className="text-xs font-medium text-muted-foreground">{project.progress || 0}%</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function TeamCapacityWidget({ team, tasks, navigate }: { team: any[], tasks: any[], navigate: any }) {
+  const getWorkload = (memberId: string) => {
+    const count = tasks.filter(t => t.assignee_id === memberId && t.status !== 'Completed').length;
+    if (count > 10) return { label: 'Overloaded', color: 'bg-red-500', width: '90%' };
+    if (count > 5) return { label: 'At Capacity', color: 'bg-yellow-500', width: '70%' };
+    return { label: 'Available', color: 'bg-green-500', width: '30%' };
+  };
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Users className="w-4 h-4" /> Team Workload</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/settings?tab=team')} className="text-xs h-8">Manage</Button>
+      </div>
+      <ScrollArea className="flex-1 p-5">
+        <div className="space-y-4">
+          {team.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No team members.</div> : team.slice(0, 6).map((member, i) => {
+            const workload = getWorkload(member.profile_id);
+            return (
+              <div key={i} className="flex items-center gap-3">
+                <Avatar className="w-8 h-8"><AvatarImage src={member.profiles?.avatar_url} /><AvatarFallback>{member.profiles?.name?.substring(0, 2).toUpperCase()}</AvatarFallback></Avatar>
+                <div className="flex-1 min-w-0">
+                  <div className="flex justify-between items-center mb-1"><p className="text-sm font-medium truncate">{member.profiles?.name || 'User'}</p><span className="text-[10px] text-muted-foreground">{workload.label}</span></div>
+                  <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden"><div className={`h-full ${workload.color}`} style={{ width: workload.width }} /></div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function RecentActivityWidget({ activity, navigate }: { activity: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Activity className="w-4 h-4" /> Recent Activity</h2></div>
+      <ScrollArea className="flex-1">
+        <div className="divide-y divide-border/50">
+          {activity.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No recent activity.</div> : activity.map((item, i) => (
+            <div key={i} className="flex items-start gap-3 p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+              <div className="p-2 rounded-full bg-primary/10 text-primary shrink-0 mt-0.5"><Activity className="w-3.5 h-3.5" /></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-foreground"><span className="font-medium">{item.user_name || 'User'}</span> {item.action} <span className="font-medium">{item.target_name}</span></p>
+                <p className="text-[10px] text-muted-foreground mt-1 uppercase">{new Date(item.created_at).toLocaleString()}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function RecentFilesWidget({ files, navigate }: { files: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><FileText className="w-4 h-4" /> Recent Files</h2><Button variant="ghost" size="sm" onClick={() => navigate('/files')} className="text-xs h-8">All Files</Button></div>
+      <ScrollArea className="flex-1 p-3">
+        <div className="grid grid-cols-2 gap-3">
+          {files.length === 0 ? <div className="col-span-2 text-center py-8 text-sm text-muted-foreground">No files.</div> : files.map((file, i) => (
+            <div key={i} className="p-3 rounded-xl bg-background/50 border border-border/50 hover:border-primary/30 transition-colors cursor-pointer flex items-center gap-3" onClick={() => navigate('/files')}>
+              <div className="p-2 bg-blue-500/10 text-blue-500 rounded-lg shrink-0"><FileText className="w-4 h-4" /></div>
+              <div className="min-w-0 flex-1"><p className="text-xs font-medium truncate">{file.name}</p><p className="text-[10px] text-muted-foreground mt-0.5">{(file.size / 1024 / 1024).toFixed(1)} MB</p></div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function RecentMessagesWidget({ messages, navigate }: { messages: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><MessageSquare className="w-4 h-4" /> Recent Messages</h2><Button variant="ghost" size="sm" onClick={() => navigate('/messages')} className="text-xs h-8">Open Chat</Button></div>
+      <ScrollArea className="flex-1">
+        <div className="divide-y divide-border/50">
+          {messages.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No messages.</div> : messages.map((msg, i) => (
+            <div key={i} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer" onClick={() => navigate('/messages')}>
+              <div className="flex items-center gap-3 mb-1"><Avatar className="w-6 h-6"><AvatarImage src={msg.profiles?.avatar_url} /><AvatarFallback className="text-[10px]">{msg.profiles?.name?.substring(0,2).toUpperCase()}</AvatarFallback></Avatar><span className="text-xs font-semibold">{msg.profiles?.name || 'User'}</span></div>
+              <p className="text-sm text-muted-foreground line-clamp-2 pl-9">{msg.content}</p>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function TimeTrackerWidget({ timers, navigate }: { timers: any[], navigate: any }) {
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Clock className="w-4 h-4" /> Active Timers</h2><Button variant="ghost" size="sm" onClick={() => navigate('/reports')} className="text-xs h-8">Reports</Button></div>
+      <div className="flex-1 p-5 flex flex-col items-center justify-center">
+        <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><Button size="sm" onClick={() => navigate('/reports')}>View Reports</Button></div>
+      </div>
+    </Card>
+  );
+}
+
+function DatabaseHealthPanel() {
+  const [healthStatus, setHealthStatus] = useState<Record<string, { status: 'checking' | 'ok' | 'error', message?: string }>>({});
+  const [isChecking, setIsChecking] = useState(false);
+  const tablesToCheck = ['profiles', 'organizations', 'organization_members', 'workspaces', 'projects', 'tasks', 'kanban_columns', 'channels', 'messages', 'folders', 'files', 'calendar_events'];
+  const checkHealth = async () => {
+    setIsChecking(true);
+    const newStatus: Record<string, { status: 'checking' | 'ok' | 'error', message?: string }> = {};
+    tablesToCheck.forEach(t => newStatus[t] = { status: 'checking' });
+    setHealthStatus({ ...newStatus });
+    for (const table of tablesToCheck) {
+      try {
+        const { error } = await supabase.from(table as any).select('id').limit(1);
+        newStatus[table] = error ? { status: 'error', message: error.message } : { status: 'ok' };
+      } catch (err: any) { newStatus[table] = { status: 'error', message: err.message }; }
+      setHealthStatus({ ...newStatus });
+    }
+    setIsChecking(false);
+  };
+  useEffect(() => { checkHealth(); }, []);
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col border-red-500/20">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-red-500 uppercase flex items-center gap-2"><Database className="w-4 h-4" /> Database Health (Admin)</h2><Button variant="outline" size="sm" onClick={checkHealth} disabled={isChecking} className="text-xs h-8 border-red-500/20 text-red-500">Refresh</Button></div>
+      <ScrollArea className="flex-1 p-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          {tablesToCheck.map((table) => {
+            const status = healthStatus[table];
+            return (
+              <div key={table} className="p-3 rounded-xl bg-background/80 border border-border/50">
+                <div className="flex items-center gap-2 mb-2">{status?.status === 'ok' ? <ShieldCheck className="w-4 h-4 text-green-500" /> : status?.status === 'error' ? <ShieldAlert className="w-4 h-4 text-red-500" /> : <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />}<span className="text-xs font-semibold truncate">{table}</span></div>
+                <span className={`text-[10px] font-medium ${status?.status === 'ok' ? 'text-green-500' : 'text-red-500'}`}>{status?.status === 'ok' ? 'Healthy' : status?.message}</span>
+              </div>
+            );
+          })}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any[], navigate: any, setReminders: any }) {
+  const handleComplete = async (e: React.MouseEvent, reminder: any) => {
+    e.stopPropagation();
+    try {
+      await supabase.from('reminders').update({ status: 'Completed' }).eq('id', reminder.id);
+      setReminders((prev: any[]) => prev.filter(r => r.id !== reminder.id));
+      toast.success("Reminder completed");
+    } catch (err) {}
+  };
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2">
+          <BellRing className="w-4 h-4" /> Upcoming Reminders
+        </h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/reminders')} className="text-xs h-8">View All</Button>
+      </div>
+      <ScrollArea className="flex-1">
+        <div className="divide-y divide-border/50">
+          {reminders.length === 0 ? (
+            <div className="p-8 text-center text-sm text-muted-foreground">No upcoming reminders.</div>
+          ) : reminders.map((reminder) => (
+            <div key={reminder.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/reminders')}>
+              <div className="flex items-center gap-3">
+                <Button variant="outline" size="icon" className="w-6 h-6 rounded-md border-border text-transparent hover:text-primary hover:border-primary shrink-0" onClick={(e) => handleComplete(e, reminder)}>
+                  <Check className="w-4 h-4" />
+                </Button>
+                <div>
+                  <h4 className="font-medium text-sm text-foreground group-hover:text-primary transition-colors">{reminder.title}</h4>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500">
+                      {new Date(reminder.due_date).toLocaleDateString()}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </Card>
+  );
+}

@@ -1,0 +1,565 @@
+import { useState, useEffect } from "react";
+import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
+import { LayoutDashboard, FolderKanban, CheckSquare, Users, MessageSquare, Video, FileText, Calendar, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing } from "lucide-react";
+import { useTheme } from "next-themes";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
+import { useToast } from "@/hooks/use-toast";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import ScreenRecorder from "./ScreenRecorder";
+import GlobalReminders from "./GlobalReminders";
+
+const workspaceItems = [
+  { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { title: "Projects", href: "/projects", icon: FolderKanban },
+  { title: "Task Board", href: "/kanban", icon: CheckSquare },
+];
+
+const collaborationItems = [
+  { title: "Channels", href: "/channels", icon: Hash },
+  { title: "Messages", href: "/messages", icon: MessageSquare },
+  { title: "Calendar", href: "/calendar", icon: Calendar },
+  { title: "Reminders", href: "/reminders", icon: BellRing },
+  { title: "Files", href: "/files", icon: FileText },
+  { title: "Video Recording", href: "/video-recording", icon: Video },
+];
+
+const systemItems = [
+  { title: "Reports", href: "/reports", icon: BarChart2 },
+  { title: "AI Assistant", href: "/ai", icon: Bot },
+  { title: "Team", href: "/settings?tab=team", icon: Users },
+  { title: "Integrations", href: "/integrations", icon: Zap },
+  { title: "Settings", href: "/settings", icon: Settings },
+];
+
+import { supabase } from "@/lib/supabase";
+export default function Layout() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { theme, setTheme } = useTheme();
+  const { userRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
+  const { toast } = useToast();
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!session) {
+        navigate('/');
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        navigate('/');
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [navigate]);
+  
+  const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
+  const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
+
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [remindersCount, setRemindersCount] = useState(0);
+  const [currentUser, setCurrentUser] = useState<any>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (user) setCurrentUser(user);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!activeWorkspace || !currentUser) return;
+    
+    const fetchNotifications = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('*')
+          .eq('workspace_id', activeWorkspace.id)
+          .eq('user_id', currentUser.id)
+          .eq('is_read', false)
+          .order('created_at', { ascending: false });
+          
+        if (error) throw error;
+        setNotifications(data || []);
+      } catch (err) {
+        console.error("Failed to fetch notifications", err);
+      }
+    };
+    
+    fetchNotifications();
+    
+    const subscription = supabase
+      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
+        setNotifications(prev => [payload.new, ...prev]);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
+        if (payload.new.is_read) {
+          setNotifications(prev => prev.filter(n => n.id !== payload.new.id));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(subscription);
+    };
+  }, [activeWorkspace, currentUser]);
+
+  useEffect(() => {
+    if (!activeWorkspace || !currentUser) return;
+    
+    const fetchRemindersCount = async () => {
+      try {
+        const { count, error } = await supabase
+          .from('reminders')
+          .select('*', { count: 'exact', head: true })
+          .eq('workspace_id', activeWorkspace.id)
+          .eq('user_id', currentUser.id)
+          .in('status', ['Upcoming', 'Overdue']);
+          
+        if (!error && count !== null) {
+          setRemindersCount(count);
+        }
+      } catch (err) {
+        console.error("Failed to fetch reminders count", err);
+      }
+    };
+    
+    fetchRemindersCount();
+    
+    const remindersSub = supabase
+      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reminders', filter: `user_id=eq.${currentUser.id}` }, () => {
+        fetchRemindersCount();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(remindersSub);
+    };
+  }, [activeWorkspace, currentUser]);
+
+  const handleMarkAllRead = async () => {
+    if (!activeWorkspace || !currentUser) return;
+    try {
+      await supabase.from('notifications').update({ is_read: true }).eq('workspace_id', activeWorkspace.id).eq('user_id', currentUser.id);
+      setNotifications([]);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleMarkRead = async (id: string, link?: string) => {
+    try {
+      await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+      setNotifications(prev => prev.filter(n => n.id !== id));
+      if (link) navigate(link);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeWorkspace?.appearance?.themeMode) {
+      setTheme(activeWorkspace.appearance.themeMode);
+    }
+  }, [activeWorkspace?.appearance?.themeMode, setTheme]);
+
+  const isClient = userRole === 'Client';
+
+  const filteredWorkspaceItems = workspaceItems.filter(item => {
+    if (isClient) return ['Projects', 'Task Board'].includes(item.title);
+    return true;
+  });
+
+  const filteredCollaborationItems = collaborationItems.filter(item => {
+    if (isClient) return ['Messages', 'Calendar', 'Files'].includes(item.title);
+    return true;
+  });
+
+  const filteredSystemItems = systemItems.filter(item => {
+    if (isClient) return false;
+    return true;
+  });
+
+  const NavGroup = ({ title, items }: { title: string, items: any[] }) => (
+    <div className="mb-8">
+      <h4 className="px-4 text-[12px] font-bold text-foreground/70 tracking-widest uppercase mb-4">{title}</h4>
+      <div className="space-y-1.5 px-2">
+        {items.map((item) => {
+          const isActive = location.pathname === item.href || 
+            (item.href.includes('?') && location.pathname === item.href.split('?')[0] && location.search === `?${item.href.split('?')[1]}`);
+          return (
+            <Link
+              key={item.href}
+              to={item.href}
+              onClick={() => {
+                if (item.title === 'Projects') {
+                  setSelectedProjectId(null);
+                }
+              }}
+              className={`group flex items-center gap-3 rounded-md px-3 py-2.5 text-[15px] transition-all relative ${
+                isActive 
+                  ? "active-nav-item bg-primary/10 text-primary font-bold shadow-sm" 
+                  : "text-foreground/70 font-semibold hover:bg-secondary/80 hover:text-foreground"
+              }`}
+            >
+              <item.icon className={`h-5 w-5 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
+              <span className="flex-1">{item.title}</span>
+              {item.title === 'Reminders' && remindersCount > 0 && (
+                <Badge variant="secondary" className="bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center">{remindersCount}</Badge>
+              )}
+              {isActive && (
+                <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-full" />
+              )}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const handleWorkspaceSwitch = (ws: any) => {
+    setActiveWorkspace(ws);
+    toast({
+      title: "Workspace Switched",
+      description: `You are now viewing ${ws.name}`,
+    });
+  };
+
+  const handleCreateWorkspace = async () => {
+    if (!newWorkspaceName) return;
+    try {
+      await addWorkspace({
+        name: newWorkspaceName,
+      });
+      setIsCreateWorkspaceOpen(false);
+      setNewWorkspaceName("");
+      toast({
+        title: "Workspace Created",
+        description: `${newWorkspaceName} has been created successfully.`,
+      });
+    } catch (e: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to Create Workspace",
+        description: e.message || "An unexpected error occurred.",
+      });
+    }
+  };
+
+  const WorkspaceRail = () => (
+    <div className="sidebar-container w-[72px] flex flex-col items-center py-4 bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border h-full">
+      <TooltipProvider delayDuration={0}>
+        <div className="space-y-4 flex-1 flex flex-col items-center w-full">
+          {workspaces.map((ws) => (
+            <Tooltip key={ws.id}>
+              <TooltipTrigger asChild>
+                <button 
+                  onClick={() => handleWorkspaceSwitch(ws)}
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-sm transition-all overflow-hidden ${activeWorkspace?.id === ws.id ? "bg-primary text-primary-foreground shadow-lg ring-2 ring-offset-2 ring-offset-background" : "bg-slate-300 dark:bg-slate-800 hover:bg-slate-400 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"}`}
+                >
+                  {ws.logoUrl ? (
+                    <img src={ws.logoUrl} alt={ws.name} className="w-full h-full object-cover bg-white" />
+                  ) : (
+                    ws.initials
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{ws.name}</TooltipContent>
+            </Tooltip>
+          ))}
+
+          <div className="w-8 h-px bg-border my-2" />
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button 
+                onClick={() => setIsCreateWorkspaceOpen(true)}
+                className="w-12 h-12 rounded-2xl border-2 border-dashed border-border flex items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Add Workspace</TooltipContent>
+          </Tooltip>
+        </div>
+      </TooltipProvider>
+
+      <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Create Workspace</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <Label htmlFor="name">Workspace Name</Label>
+              <Input 
+                id="name" 
+                placeholder="e.g. Acme Corp" 
+                value={newWorkspaceName}
+                onChange={(e) => {
+                  setNewWorkspaceName(e.target.value);
+                }}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
+            <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+
+  const NavigationSidebar = () => (
+    <div className="sidebar-container flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
+      <div className="h-16 flex items-center px-6 border-b border-border gap-3">
+        {activeWorkspace?.logoUrl && (
+          <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
+        )}
+        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'OneHive'}</h2>
+      </div>
+      <ScrollArea className="flex-1 py-6">
+        {filteredWorkspaceItems.length > 0 && <NavGroup title="WORKSPACE" items={filteredWorkspaceItems} />}
+        {filteredCollaborationItems.length > 0 && <NavGroup title="COLLABORATION" items={filteredCollaborationItems} />}
+        {filteredSystemItems.length > 0 && <NavGroup title="SYSTEM" items={filteredSystemItems} />}
+      </ScrollArea>
+    </div>
+  );
+
+  if (isLoadingWorkspaces) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center space-y-4">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <p className="text-muted-foreground">Loading workspaces...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeWorkspace) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center space-y-4">
+          <h2 className="text-2xl font-bold">No Workspaces Found</h2>
+          <p className="text-muted-foreground">Please create a workspace to continue.</p>
+          <Button onClick={() => setIsCreateWorkspaceOpen(true)}>Create Workspace</Button>
+        </div>
+        <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
+          <DialogContent className="sm:max-w-[425px]">
+            <DialogHeader>
+              <DialogTitle>Create Workspace</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+              <div className="grid gap-2">
+                <Label htmlFor="name">Workspace Name</Label>
+                <Input 
+                  id="name" 
+                  placeholder="e.g. Acme Corp" 
+                  value={newWorkspaceName}
+                  onChange={(e) => {
+                    setNewWorkspaceName(e.target.value);
+                  }}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
+              <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen overflow-hidden w-full bg-background">
+      {/* Mobile Sidebar */}
+      <Sheet>
+        <SheetTrigger asChild>
+          <Button variant="ghost" size="icon" className="md:hidden absolute top-4 left-4 z-50">
+            <Menu className="h-5 w-5" />
+          </Button>
+        </SheetTrigger>
+        <SheetContent side="left" className="w-[320px] p-0 flex">
+          <WorkspaceRail />
+          <NavigationSidebar />
+        </SheetContent>
+      </Sheet>
+
+      {/* Desktop Sidebar */}
+      <div className={`hidden md:flex h-full ${
+        activeWorkspace?.appearance?.sidebarLayout === 'Compact' ? 'w-[240px]' : 
+        activeWorkspace?.appearance?.sidebarLayout === 'Expanded' ? 'w-[380px]' : 
+        'w-[320px]'
+      }`}>
+        <WorkspaceRail />
+        <NavigationSidebar />
+      </div>
+
+      {/* Main Content */}
+      <main className="flex-1 flex flex-col overflow-hidden relative">
+<header className="header-container h-16 flex items-center justify-end px-4 md:px-8 gap-3 bg-background border-b border-border shadow-sm z-40">
+          <GlobalReminders />
+          
+          <ScreenRecorder onSave={(file) => {
+            const saved = localStorage.getItem('oneflow_files');
+            const items = saved ? JSON.parse(saved) : [];
+            const screenRecFolder = items.find((i: any) => i.name === "Screen Recordings" && i.type === "folder" && i.parentId === null);
+            const newItems = [{
+              id: Date.now(),
+              name: file.name,
+              type: "file",
+              fileType: "video",
+              size: file.size,
+              date: file.date,
+              owner: "You",
+              url: file.url,
+              parentId: screenRecFolder ? screenRecFolder.id : null
+            }, ...items];
+            localStorage.setItem('oneflow_files', JSON.stringify(newItems));
+            window.dispatchEvent(new CustomEvent('onScreenRecordingSaved', { detail: file }));
+          }} />
+
+          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} className="text-muted-foreground hover:text-accent hover:bg-accent/10">
+            <Bot className="w-5 h-5" />
+          </Button>
+          
+          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="text-muted-foreground hover:text-accent hover:bg-accent/10">
+            {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+          </Button>
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon" className="relative hover:text-accent hover:bg-accent/10">
+                <Bell className="w-5 h-5 text-muted-foreground" />
+                {notifications.length > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-accent rounded-full border-2 border-background"></span>
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 p-0">
+              <div className="p-4 border-b border-border/50 flex items-center justify-between">
+                <h3 className="font-semibold text-foreground">Notifications</h3>
+                {notifications.length > 0 && (
+                  <Badge variant="secondary" className="bg-accent/10 text-accent">{notifications.length} New</Badge>
+                )}
+              </div>
+              <ScrollArea className="h-80">
+                <div className="p-2 space-y-1">
+                  {notifications.length > 0 ? notifications.map((notif) => (
+                    <div 
+                      key={notif.id} 
+                      onClick={() => handleMarkRead(notif.id, notif.link)}
+                      className="flex gap-3 p-3 rounded-lg hover:bg-slate-50 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <div className={`mt-0.5 text-accent`}>
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-foreground">{notif.title}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-1">{notif.content}</p>
+                        <p className="text-[10px] text-muted-foreground mt-1">{new Date(notif.created_at).toLocaleString()}</p>
+                      </div>
+                    </div>
+                  )) : (
+                    <div className="p-8 text-center text-muted-foreground text-sm">
+                      No new notifications
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+              <div className="p-2 border-t border-border/50 flex flex-col gap-1">
+                {notifications.length > 0 && (
+                  <Button variant="ghost" className="w-full text-xs text-muted-foreground" onClick={handleMarkAllRead}>Mark all as read</Button>
+                )}
+                <Button variant="ghost" className="w-full text-sm text-accent" onClick={() => navigate('/notifications')}>
+                  View All Notifications
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+          
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <div className="relative cursor-pointer ml-2">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary/20 to-secondary/20 flex items-center justify-center text-primary font-bold text-sm border border-primary/20 overflow-hidden">
+                  {userProfile?.avatarUrl ? (
+                    <img src={userProfile.avatarUrl} alt="Profile" className="w-full h-full object-cover" />
+                  ) : (
+                    userProfile?.name?.substring(0, 2).toUpperCase() || "ME"
+                  )}
+                </div>
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-background rounded-full"></span>
+              </div>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <div className="flex items-center justify-start gap-2 p-2">
+                <div className="flex flex-col space-y-1 leading-none">
+                  <p className="font-medium">{userProfile?.name || "User"}</p>
+                  <p className="w-[200px] truncate text-sm text-muted-foreground">
+                    {userProfile?.email || "user@oneflow.ai"}
+                  </p>
+                </div>
+              </div>
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1.5">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Shift Status</p>
+                <div className="grid grid-cols-2 gap-1">
+                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-green-500 mr-2"></span>Working</Button>
+                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-yellow-500 mr-2"></span>Away</Button>
+                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-red-500 mr-2"></span>In Meeting</Button>
+                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-gray-400 mr-2"></span>Offline</Button>
+                </div>
+              </div>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => navigate('/settings?tab=profile')}>
+                <User className="mr-2 h-4 w-4" />
+                <span>My Profile</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => navigate('/billing')}>
+                <CreditCard className="mr-2 h-4 w-4" />
+                <span>Billing</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => navigate('/sops')}>
+                <FileText className="mr-2 h-4 w-4" />
+                <span>SOPs</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={async () => {
+                await supabase.auth.signOut();
+                navigate('/');
+              }}>
+                <LogOut className="mr-2 h-4 w-4" />
+                <span>Log out</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+        <div className={`flex-1 overflow-y-auto ${
+          activeWorkspace.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
+          activeWorkspace.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 
+          'p-4 md:p-8'
+        }`}>
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+}
