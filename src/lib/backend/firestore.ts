@@ -1,0 +1,191 @@
+/**
+ * FIRESTORE backend implementation — the real Google Cloud data layer.
+ *
+ * Active only when a Firebase project is configured (VITE_FIREBASE_* set and
+ * VITE_BACKEND_MODE=firebase). Exposes the same query-builder surface as the
+ * local fallback (local.ts) so src/lib/db.ts and the pages never change:
+ * collections are top-level and named after the repository's tables.
+ *
+ * Known, deliberate limitations for this foundation phase (Phase 4 work):
+ * - PostgREST-style embedded selects ("*, project_members(...)") are parsed
+ *   for the base collection only; joins are resolved by the repository layer
+ *   with follow-up queries where needed.
+ * - Realtime channels are stubs here; Firestore onSnapshot listeners wire
+ *   into Layout/Channels/Messages in the messaging phase.
+ * - Auth is still the demo identity (product decision for this phase);
+ *   firebaseAuth is initialised in src/lib/firebase.ts and replaces the
+ *   demo auth object in the auth phase.
+ */
+import {
+  collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, getDoc,
+  query, where, orderBy, limit as fsLimit, type Firestore,
+} from 'firebase/firestore';
+import {
+  ref, uploadBytes, getDownloadURL, listAll, deleteObject, type FirebaseStorage,
+} from 'firebase/storage';
+
+type Row = Record<string, any>;
+interface Filter { col: string; val: any; op: string }
+
+export class FirestoreQueryBuilder {
+  private table: string;
+  private fs: Firestore;
+  private action: 'select' | 'insert' | 'update' | 'delete' | 'upsert' = 'select';
+  private payload: any = null;
+  private filters: Filter[] = [];
+  private orderByClause?: { col: string; ascending: boolean };
+  private limitCount?: number;
+  private isSingle = false;
+  private isMaybeSingle = false;
+
+  constructor(fs: Firestore, table: string) { this.fs = fs; this.table = table; }
+
+  select(_cols?: string) { return this; }
+  insert(rows: any) { this.action = 'insert'; this.payload = rows; return this; }
+  update(values: any) { this.action = 'update'; this.payload = values; return this; }
+  delete() { this.action = 'delete'; return this; }
+  upsert(row: any) { this.action = 'upsert'; this.payload = row; return this; }
+  eq(col: string, val: any) { this.filters.push({ col, val, op: '==' }); return this; }
+  neq(col: string, val: any) { this.filters.push({ col, val, op: '!=' }); return this; }
+  in(col: string, val: any[]) { this.filters.push({ col, val, op: 'in' }); return this; }
+  is(col: string, val: any) { this.filters.push({ col, val, op: val === null ? 'is-null' : '==' }); return this; }
+  filter(col: string, op: string, val: any) {
+    const map: Record<string, string> = { eq: '==', neq: '!=', gt: '>', gte: '>=', lt: '<', lte: '<=' };
+    this.filters.push({ col, val, op: map[op] ?? '==' });
+    return this;
+  }
+  order(col: string, opts?: { ascending?: boolean }) { this.orderByClause = { col, ascending: opts?.ascending !== false }; return this; }
+  limit(n: number) { this.limitCount = n; return this; }
+  range(from: number, to: number) { this.limitCount = to - from + 1; return this; }
+  single() { this.isSingle = true; return this; }
+  maybeSingle() { this.isMaybeSingle = true; return this; }
+
+  private buildQuery() {
+    const constraints: any[] = [];
+    for (const f of this.filters) {
+      if (f.op === 'is-null') constraints.push(where(f.col, '==', null));
+      else constraints.push(where(f.col, f.op as any, f.val));
+    }
+    if (this.orderByClause) constraints.push(orderBy(this.orderByClause.col, this.orderByClause.ascending ? 'asc' : 'desc'));
+    if (this.limitCount) constraints.push(fsLimit(this.limitCount));
+    return query(collection(this.fs, this.table), ...constraints);
+  }
+
+  private async execute() {
+    try {
+      const colRef = collection(this.fs, this.table);
+
+      if (this.action === 'insert' || this.action === 'upsert') {
+        const incoming = (Array.isArray(this.payload) ? this.payload : [this.payload]) as Row[];
+        const saved: Row[] = [];
+        for (const row of incoming) {
+          const { id, ...rest } = row;
+          if (this.action === 'upsert' && id) {
+            await setDoc(doc(colRef, id), rest, { merge: true });
+            saved.push({ id, ...rest });
+          } else if (id) {
+            await setDoc(doc(colRef, id), rest);
+            saved.push({ id, ...rest });
+          } else {
+            const created = { created_at: new Date().toISOString(), ...rest };
+            const refDoc = await addDoc(colRef, created);
+            saved.push({ id: refDoc.id, ...created });
+          }
+        }
+        const data = this.isSingle || this.isMaybeSingle ? saved[0] ?? null : saved;
+        return { data, error: null, count: saved.length };
+      }
+
+      if (this.action === 'update' || this.action === 'delete') {
+        const snap = await getDocs(this.buildQuery());
+        let count = 0;
+        for (const d of snap.docs) {
+          if (this.action === 'update') await updateDoc(d.ref, this.payload);
+          else await deleteDoc(d.ref);
+          count++;
+        }
+        const data = this.action === 'update'
+          ? (this.isSingle || this.isMaybeSingle ? (snap.docs[0] ? { id: snap.docs[0].id, ...snap.docs[0].data(), ...this.payload } : null) : [])
+          : null;
+        return { data, error: null, count };
+      }
+
+      const snap = await getDocs(this.buildQuery());
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const data = this.isSingle || this.isMaybeSingle ? rows[0] ?? null : rows;
+      return { data, error: null, count: rows.length };
+    } catch (err: any) {
+      return { data: null, error: { message: err?.message ?? String(err), code: err?.code }, count: 0 };
+    }
+  }
+
+  then(onfulfilled?: (value: any) => any, onrejected?: (reason: any) => any) {
+    return this.execute().then(onfulfilled, onrejected);
+  }
+  catch(onrejected?: (reason: any) => any) {
+    return this.execute().catch(onrejected);
+  }
+}
+
+export function firestoreStorageSurface(storage: FirebaseStorage) {
+  return {
+    async listBuckets() {
+      // Client SDKs cannot list buckets; the app's single bucket is "files".
+      return { data: [{ id: 'files', name: 'files', public: false }], error: null };
+    },
+    async createBucket(_name: string) {
+      return { data: null, error: new Error('Buckets are created in the Firebase Console, not from the client.') };
+    },
+    from(bucket: string) {
+      return {
+        upload: async (path: string, file: File | Blob, options?: { contentType?: string }) => {
+          try {
+            const r = ref(storage, `${bucket}/${path}`);
+            await uploadBytes(r, file, { contentType: options?.contentType });
+            return { data: { path, fullPath: r.fullPath, id: path }, error: null };
+          } catch (err: any) {
+            return { data: null, error: { message: err?.message ?? String(err) } };
+          }
+        },
+        getPublicUrl: (path: string) => ({
+          // Firebase Storage has no public URLs (bucket is private); callers
+          // that need a display URL should use createSignedUrl below.
+          data: { publicUrl: `firebase-storage://${bucket}/${path}` },
+        }),
+        createSignedUrl: async (path: string) => {
+          try {
+            const url = await getDownloadURL(ref(storage, `${bucket}/${path}`));
+            return { data: { signedUrl: url, signedURL: url }, error: null };
+          } catch (err: any) {
+            return { data: null, error: { message: err?.message ?? String(err) } };
+          }
+        },
+        list: async (prefix?: string) => {
+          try {
+            const res = await listAll(ref(storage, prefix ? `${bucket}/${prefix}` : bucket));
+            return { data: res.items.map((i) => ({ name: i.name, id: i.fullPath })), error: null };
+          } catch (err: any) {
+            return { data: null, error: { message: err?.message ?? String(err) } };
+          }
+        },
+        remove: async (paths: string[]) => {
+          try {
+            await Promise.all(paths.map((p) => deleteObject(ref(storage, `${bucket}/${p}`))));
+            return { data: paths.map((name) => ({ name })), error: null };
+          } catch (err: any) {
+            return { data: null, error: { message: err?.message ?? String(err) } };
+          }
+        },
+        download: async (path: string) => {
+          try {
+            const url = await getDownloadURL(ref(storage, `${bucket}/${path}`));
+            const res = await fetch(url);
+            return { data: await res.blob(), error: null };
+          } catch (err: any) {
+            return { data: null, error: { message: err?.message ?? String(err) } };
+          }
+        },
+      };
+    },
+  };
+}

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { Bell, Check, Trash2, Search, Filter, MessageSquare, CheckSquare, Folder, Calendar as CalendarIcon, UserPlus, Info } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,26 +23,24 @@ export default function Notifications() {
     if (!activeWorkspace) return;
     loadNotifications();
 
-    const subscription = supabase
-      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
         loadNotifications();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(subscription);
+      db.removeChannel(subscription);
     };
   }, [activeWorkspace]);
 
   const loadNotifications = async () => {
     if (!activeWorkspace) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) return;
 
-      const { data, error } = await supabase
-        .from('notifications')
+      const { data, error } = await db        .from('notifications')
         .select('*')
         .eq('workspace_id', activeWorkspace.id)
         .eq('user_id', user.id)
@@ -59,7 +57,7 @@ export default function Notifications() {
 
   const handleMarkRead = async (id: string) => {
     try {
-      await supabase.from('notifications').update({ is_read: true } as any).eq('id', id);
+      await db.from('notifications').update({ is_read: true } as any).eq('id', id);
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
     } catch (err) {
       console.error(err);
@@ -69,9 +67,9 @@ export default function Notifications() {
   const handleMarkAllRead = async () => {
     if (!activeWorkspace) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) return;
-      await supabase.from('notifications').update({ is_read: true } as any).eq('workspace_id', activeWorkspace.id).eq('user_id', user.id);
+      await db.from('notifications').update({ is_read: true } as any).eq('workspace_id', activeWorkspace.id).eq('user_id', user.id);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
       toast.success("All notifications marked as read");
     } catch (err) {
@@ -81,7 +79,7 @@ export default function Notifications() {
 
   const handleDelete = async (id: string) => {
     try {
-      await supabase.from('notifications').delete().eq('id', id);
+      await db.from('notifications').delete().eq('id', id);
       setNotifications(prev => prev.filter(n => n.id !== id));
       toast.success("Notification deleted");
     } catch (err) {

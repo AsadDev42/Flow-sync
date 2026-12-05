@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { toast } from "sonner";
 
 
@@ -29,7 +29,7 @@ export default function Onboarding() {
 
   useEffect(() => {
     const checkSessionAndWorkspace = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const { data: { session } } = await db.auth.getSession();
       if (!session) {
         navigate("/");
         return;
@@ -37,16 +37,14 @@ export default function Onboarding() {
       
       // Check if user already has a workspace via organization_members (primary) or workspace_members (fallback)
       try {
-        const { data: orgMember } = await supabase
-          .from('organization_members')
+        const { data: orgMember } = await db          .from('organization_members')
           .select('organization_id')
           .eq('profile_id', session.user.id)
           .limit(1);
           
         if (orgMember && orgMember.length > 0) {
           // Check if they also have a workspace
-          const { data: ws } = await supabase
-            .from('workspaces')
+          const { data: ws } = await db            .from('workspaces')
             .select('id')
             .limit(1);
           if (ws && ws.length > 0) {
@@ -57,8 +55,7 @@ export default function Onboarding() {
       } catch (e) {
         // Fallback: try workspace_members
         try {
-          const { data } = await supabase
-            .from('workspace_members')
+          const { data } = await db            .from('workspace_members')
             .select('workspace_id')
             .eq('user_id', session.user.id)
             .limit(1);
@@ -82,11 +79,10 @@ export default function Onboarding() {
   const handleComplete = async () => {
     setLoading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) throw new Error("No user found");
 
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
+      const { data: profile, error: profileError } = await db        .from('profiles')
         .select('id')
         .eq('id', user.id)
         .maybeSingle();
@@ -94,7 +90,7 @@ export default function Onboarding() {
       if (profileError) throw new Error(`Profile check failed: ${profileError.message}`);
 
       if (!profile) {
-        const { error: insertError } = await supabase.from('profiles').insert({
+        const { error: insertError } = await db.from('profiles').insert({
           id: user.id,
           email: user.email!,
           name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'User',
@@ -104,8 +100,7 @@ export default function Onboarding() {
       }
 
       let organizationId = null;
-      const { data: existingMember } = await supabase
-        .from('organization_members')
+      const { data: existingMember } = await db        .from('organization_members')
         .select('organization_id')
         .eq('profile_id', user.id as any)
         .maybeSingle();
@@ -113,7 +108,7 @@ export default function Onboarding() {
       if (existingMember && existingMember.organization_id) {
         organizationId = existingMember.organization_id;
       } else {
-        const { data: org, error: orgError } = await (supabase.from('organizations').insert({
+        const { data: org, error: orgError } = await (db.from('organizations').insert({
           name: workspaceData.name,
           created_by: user.id
         } as any).select().maybeSingle());
@@ -124,7 +119,7 @@ export default function Onboarding() {
         organizationId = org.id;
 
         if (organizationId) {
-          await supabase.from('organization_members').insert({
+          await db.from('organization_members').insert({
             organization_id: organizationId,
             profile_id: user.id,
             role: 'Owner'
@@ -139,8 +134,7 @@ export default function Onboarding() {
       // created_by may or may not exist depending on schema version
       try { wsPayload.created_by = user.id; } catch (_) {}
 
-      const { data: workspace, error: wsError } = await supabase
-        .from('workspaces')
+      const { data: workspace, error: wsError } = await db        .from('workspaces')
         .insert(wsPayload)
         .select()
         .maybeSingle();
@@ -152,7 +146,7 @@ export default function Onboarding() {
 
       // workspace_members is optional — silently skip if table doesn't exist
       try {
-        await supabase.from('workspace_members').insert({
+        await db.from('workspace_members').insert({
           workspace_id: workspaceId,
           user_id: user.id,
           role: 'Owner'
@@ -172,7 +166,7 @@ export default function Onboarding() {
             role: m.role,
             status: 'Pending'
           }));
-          await supabase.from('workspace_invites').insert(invitePayload);
+          await db.from('workspace_invites').insert(invitePayload);
         } catch (e) {
           console.warn("Failed to send invites:", e);
         }
@@ -180,7 +174,7 @@ export default function Onboarding() {
 
       if (workspaceData.project.name.trim()) {
         try {
-          const { data: project } = await supabase.from('projects').insert({
+          const { data: project } = await db.from('projects').insert({
             workspace_id: workspaceId,
             name: workspaceData.project.name,
             description: workspaceData.project.description,
@@ -197,7 +191,7 @@ export default function Onboarding() {
       }
 
       try {
-        await supabase.from('workspace_settings').upsert({
+        await db.from('workspace_settings').upsert({
           workspace_id: workspaceId,
           settings: { 
             theme_mode: 'system',

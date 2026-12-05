@@ -14,7 +14,7 @@ import { useWorkspace } from "@/contexts/WorkspaceContext";
 
 import { db } from "@/lib/db";
 import { copyToClipboard } from "@/lib/utils";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { uploadFile } from "@/lib/storage";
 
 export default function Messages() {
@@ -29,7 +29,7 @@ export default function Messages() {
   const [newDmName, setNewDmName] = useState("");
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    client.auth.getUser().then(({ data: { user } }) => {
       if (user) setCurrentUser(user);
     });
   }, []);
@@ -44,8 +44,7 @@ export default function Messages() {
       loadMessages(activeChat.id);
       db.channels.updateLastRead(activeChat.id).catch(console.error);
       
-      const subscription = supabase
-        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
+      const subscription = client        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, payload => {
           loadMessages(activeChat.id);
           db.channels.updateLastRead(activeChat.id).catch(console.error);
@@ -53,7 +52,7 @@ export default function Messages() {
         .subscribe();
 
       return () => {
-        supabase.removeChannel(subscription);
+        client.removeChannel(subscription);
       };
     }
   }, [activeChat]);

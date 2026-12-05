@@ -40,7 +40,7 @@ const systemItems = [
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,7 +61,7 @@ export default function Layout() {
   }));
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    db.auth.getUser().then(({ data: { user } }) => {
       if (user) {
         setCurrentUser(user);
       } else {
@@ -79,8 +79,7 @@ export default function Layout() {
     
     const fetchNotifications = async () => {
       try {
-        const { data, error } = await supabase
-          .from('notifications')
+        const { data, error } = await db          .from('notifications')
           .select('*')
           .eq('workspace_id', activeWorkspace.id)
           .eq('user_id', currentUser.id)
@@ -96,8 +95,7 @@ export default function Layout() {
     
     fetchNotifications();
     
-    const subscription = supabase
-      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
         setNotifications(prev => [payload.new, ...prev]);
       })
@@ -109,7 +107,7 @@ export default function Layout() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(subscription);
+      db.removeChannel(subscription);
     };
   }, [activeWorkspace, currentUser]);
 
@@ -118,8 +116,7 @@ export default function Layout() {
     
     const fetchRemindersCount = async () => {
       try {
-        const { count, error } = await supabase
-          .from('reminders')
+        const { count, error } = await db          .from('reminders')
           .select('*', { count: 'exact', head: true })
           .eq('workspace_id', activeWorkspace.id)
           .eq('user_id', currentUser.id)
@@ -135,22 +132,21 @@ export default function Layout() {
     
     fetchRemindersCount();
     
-    const remindersSub = supabase
-      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
+    const remindersSub = db      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reminders', filter: `user_id=eq.${currentUser.id}` }, () => {
         fetchRemindersCount();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(remindersSub);
+      db.removeChannel(remindersSub);
     };
   }, [activeWorkspace, currentUser]);
 
   const handleMarkAllRead = async () => {
     if (!activeWorkspace || !currentUser) return;
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('workspace_id', activeWorkspace.id).eq('user_id', currentUser.id);
+      await db.from('notifications').update({ is_read: true }).eq('workspace_id', activeWorkspace.id).eq('user_id', currentUser.id);
       setNotifications([]);
     } catch (err) {
       console.error(err);
@@ -159,7 +155,7 @@ export default function Layout() {
 
   const handleMarkRead = async (id: string, link?: string) => {
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+      await db.from('notifications').update({ is_read: true }).eq('id', id);
       setNotifications(prev => prev.filter(n => n.id !== id));
       if (link) navigate(link);
     } catch (err) {
@@ -539,7 +535,7 @@ export default function Layout() {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
-                await supabase.auth.signOut();
+                await db.auth.signOut();
                 navigate('/');
               }}>
                 <LogOut className="mr-2 h-4 w-4" />

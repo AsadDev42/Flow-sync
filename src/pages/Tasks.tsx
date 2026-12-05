@@ -19,7 +19,7 @@ import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
 
 // Master RLS fix SQL — covers all tables in one run
-const MASTER_RLS_SQL = `-- OneHive Master RLS Fix — Run in Supabase SQL Editor
+const MASTER_RLS_SQL = `-- OneHive Master RLS Fix — Legacy SQL fix — superseded by firestore.rules
 -- Fixes ALL tables in one shot
 
 ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
@@ -136,12 +136,12 @@ export default function Tasks() {
   useEffect(() => {
     if (selectedTask?.id) {
       const fetchTaskDetails = async () => {
-        const { supabase } = await import('@/lib/supabase');
+        const { db: backendDb } = await import('@/lib/backend');
         const [subRes, comRes, attRes, actRes] = await Promise.all([
-          supabase.from('subtasks').select('*').eq('task_id', selectedTask.id).order('created_at'),
-          supabase.from('task_comments').select('*, profiles(name, avatar_url)').eq('task_id', selectedTask.id).order('created_at'),
-          supabase.from('task_attachments').select('*').eq('task_id', selectedTask.id).order('created_at'),
-          supabase.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', selectedTask.id).order('created_at')
+          backendDb.from('subtasks').select('*').eq('task_id', selectedTask.id).order('created_at'),
+          backendDb.from('task_comments').select('*, profiles(name, avatar_url)').eq('task_id', selectedTask.id).order('created_at'),
+          backendDb.from('task_attachments').select('*').eq('task_id', selectedTask.id).order('created_at'),
+          backendDb.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', selectedTask.id).order('created_at')
         ]);
         if (subRes.data) setSubtasks(subRes.data);
         if (comRes.data) setComments(comRes.data);
@@ -155,8 +155,8 @@ export default function Tasks() {
   const handleAddSubtask = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && newSubtask.trim()) {
       try {
-        const { supabase } = await import('@/lib/supabase');
-        const { data, error } = await supabase.from('subtasks').insert({
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data, error } = await backendDb.from('subtasks').insert({
           task_id: selectedTask.id,
           title: newSubtask.trim()
         }).select().single();
@@ -175,8 +175,8 @@ export default function Tasks() {
 
   const handleToggleSubtask = async (id: string, completed: boolean) => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      await supabase.from('subtasks').update({ completed }).eq('id', id);
+      const { db: backendDb } = await import('@/lib/backend');
+      await backendDb.from('subtasks').update({ completed }).eq('id', id);
       setSubtasks(subtasks.map(s => s.id === id ? { ...s, completed } : s));
       if (activeWorkspace?.id) {
         const { db } = await import('@/lib/db');
@@ -190,8 +190,8 @@ export default function Tasks() {
 
   const handleDeleteSubtask = async (id: string) => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      await supabase.from('subtasks').delete().eq('id', id);
+      const { db: backendDb } = await import('@/lib/backend');
+      await backendDb.from('subtasks').delete().eq('id', id);
       setSubtasks(subtasks.filter(s => s.id !== id));
       toast.success("Subtask deleted");
     } catch (err) {
@@ -202,11 +202,11 @@ export default function Tasks() {
   const handleAddComment = async () => {
     if (!newComment.trim()) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (!user) return;
       
-      const { data, error } = await supabase.from('task_comments').insert({
+      const { data, error } = await backendDb.from('task_comments').insert({
         task_id: selectedTask.id,
         user_id: user.id,
         content: newComment.trim()
@@ -222,8 +222,8 @@ export default function Tasks() {
 
   const handleDeleteComment = async (id: string) => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      await supabase.from('task_comments').delete().eq('id', id);
+      const { db: backendDb } = await import('@/lib/backend');
+      await backendDb.from('task_comments').delete().eq('id', id);
       setComments(comments.filter(c => c.id !== id));
       toast.success("Comment deleted");
     } catch (err) {
@@ -238,14 +238,14 @@ export default function Tasks() {
     setUploadingAttachment(true);
     try {
       const { uploadFile } = await import('@/lib/storage');
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (!user) throw new Error("Not authenticated");
 
       const path = `tasks/${selectedTask.id}/${Date.now()}_${file.name}`;
       const url = await uploadFile(path, file);
 
-      const { data, error } = await supabase.from('task_attachments').insert({
+      const { data, error } = await backendDb.from('task_attachments').insert({
         task_id: selectedTask.id,
         user_id: user.id,
         file_name: file.name,
@@ -266,7 +266,7 @@ export default function Tasks() {
   const handleDeleteAttachment = async (id: string, url: string) => {
     try {
       const { deleteFile } = await import('@/lib/storage');
-      const { supabase } = await import('@/lib/supabase');
+      const { db: backendDb } = await import('@/lib/backend');
       
       // Try to delete from storage if possible
       try {
@@ -276,7 +276,7 @@ export default function Tasks() {
         console.warn("Storage deletion failed, proceeding with DB deletion", e);
       }
 
-      await supabase.from('task_attachments').delete().eq('id', id);
+      await backendDb.from('task_attachments').delete().eq('id', id);
       setAttachments(attachments.filter(a => a.id !== id));
       toast.success("Attachment deleted");
     } catch (err) {
@@ -293,13 +293,13 @@ export default function Tasks() {
   useEffect(() => {
     if (activeWorkspace?.id) {
       const fetchProjectsAndMembers = async () => {
-        const { supabase } = await import('@/lib/supabase');
-        const { data: projects } = await supabase.from('projects').select('id, name').eq('workspace_id', activeWorkspace.id);
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data: projects } = await backendDb.from('projects').select('id, name').eq('workspace_id', activeWorkspace.id);
         if (projects) setWorkspaceProjects(projects);
         
-        const { data: wsData } = await supabase.from("workspaces").select("organization_id").eq("id", activeWorkspace.id).single();
+        const { data: wsData } = await backendDb.from("workspaces").select("organization_id").eq("id", activeWorkspace.id).single();
         if (wsData?.organization_id) {
-          const { data: members } = await supabase.from("organization_members").select("profile_id, profiles(name, email)").eq("organization_id", wsData.organization_id);
+          const { data: members } = await backendDb.from("organization_members").select("profile_id, profiles(name, email)").eq("organization_id", wsData.organization_id);
           if (members) setWorkspaceMembers(members);
         }
       };
@@ -312,7 +312,7 @@ export default function Tasks() {
       const { db } = await import('@/lib/db');
       if (!activeWorkspace?.id) throw new Error("No active workspace");
       
-      const { data: { user } } = await import('@/lib/supabase').then(m => m.supabase.auth.getUser());
+      const { data: { user } } = await import('@/lib/backend').then(m => m.db.auth.getUser());
       
       if (!newTask.project) {
         toast.error("Please select a project. If you don't have any projects, create one first.");
@@ -402,7 +402,7 @@ export default function Tasks() {
     try {
       if (!activeWorkspace?.id) return;
       const { db } = await import('@/lib/db');
-      const { data: { user } } = await import('@/lib/supabase').then(m => m.supabase.auth.getUser());
+      const { data: { user } } = await import('@/lib/backend').then(m => m.db.auth.getUser());
       
       const res = await db.tasks.create({
         project_id: task.project_id,
@@ -453,7 +453,7 @@ export default function Tasks() {
           <div className="flex-1">
             <p className="text-sm font-bold text-red-500 mb-1">Database Permission Error — Tasks RLS Policy</p>
             <p className="text-sm text-muted-foreground mb-1">
-              Your Supabase database has a restrictive Row Level Security policy blocking task creation. You need to run a one-time SQL fix in your Supabase dashboard.
+              Your database has a restrictive Row Level Security policy blocking task creation. You need to run a one-time SQL fix in your Supabase dashboard.
             </p>
             <p className="text-xs text-muted-foreground mb-3 font-mono bg-red-500/5 border border-red-500/20 rounded px-2 py-1 inline-block">
               new row violates row-level security policy for table "tasks"
@@ -463,10 +463,10 @@ export default function Tasks() {
                 size="sm"
                 className="bg-red-500 hover:bg-red-600 text-white font-semibold"
                 onClick={() => {
-                  window.open(`https://supabase.com/dashboard/project/rfprkxtkvlvxxybqibui/sql/new?content=${encodeURIComponent(MASTER_RLS_SQL)}`, '_blank');
+                  window.open(`https://console.firebase.google.com`, '_blank');
                 }}
               >
-                Open Supabase SQL Editor ↗
+                Open Firebase Console ↗
               </Button>
               <Button
                 size="sm"
@@ -474,7 +474,7 @@ export default function Tasks() {
                 className="border-red-500/30 text-red-400 hover:bg-red-500/10"
                 onClick={() => {
                   copyToClipboard(MASTER_RLS_SQL);
-                  toast.success("SQL copied to clipboard — paste it in Supabase SQL Editor and click Run");
+                  toast.success("SQL copied to clipboard — paste it in the Firebase Console and click Run");
                 }}
               >
                 Copy SQL

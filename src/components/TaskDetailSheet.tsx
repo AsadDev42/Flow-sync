@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { CheckSquare, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
 
 interface TaskDetailSheetProps {
@@ -44,10 +44,10 @@ export function TaskDetailSheet({
     if (task?.id) {
       const fetchTaskDetails = async () => {
         const [subRes, comRes, attRes, actRes] = await Promise.all([
-          supabase.from('subtasks').select('*').eq('task_id', task.id).order('created_at'),
-          supabase.from('task_comments').select('*, profiles(name, avatar_url)').eq('task_id', task.id).order('created_at'),
-          supabase.from('task_attachments').select('*').eq('task_id', task.id).order('created_at'),
-          supabase.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', task.id).order('created_at')
+          client.from('subtasks').select('*').eq('task_id', task.id).order('created_at'),
+          client.from('task_comments').select('*, profiles(name, avatar_url)').eq('task_id', task.id).order('created_at'),
+          client.from('task_attachments').select('*').eq('task_id', task.id).order('created_at'),
+          client.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', task.id).order('created_at')
         ]);
         if (subRes.data) setSubtasks(subRes.data);
         if (comRes.data) setComments(comRes.data);
@@ -74,7 +74,7 @@ export function TaskDetailSheet({
   const handleAddSubtask = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && newSubtask.trim()) {
       try {
-        const { data, error } = await supabase.from('subtasks').insert({
+        const { data, error } = await client.from('subtasks').insert({
           task_id: task.id,
           title: newSubtask.trim()
         }).select().single();
@@ -92,7 +92,7 @@ export function TaskDetailSheet({
 
   const handleToggleSubtask = async (id: string, completed: boolean) => {
     try {
-      await supabase.from('subtasks').update({ completed }).eq('id', id);
+      await client.from('subtasks').update({ completed }).eq('id', id);
       setSubtasks(subtasks.map(s => s.id === id ? { ...s, completed } : s));
       if (activeWorkspace?.id) {
         const st = subtasks.find(s => s.id === id);
@@ -105,7 +105,7 @@ export function TaskDetailSheet({
 
   const handleDeleteSubtask = async (id: string) => {
     try {
-      await supabase.from('subtasks').delete().eq('id', id);
+      await client.from('subtasks').delete().eq('id', id);
       setSubtasks(subtasks.filter(s => s.id !== id));
       toast.success("Subtask deleted");
     } catch (err) {
@@ -116,10 +116,10 @@ export function TaskDetailSheet({
   const handleAddComment = async () => {
     if (!newComment.trim()) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) return;
       
-      const { data, error } = await supabase.from('task_comments').insert({
+      const { data, error } = await client.from('task_comments').insert({
         task_id: task.id,
         user_id: user.id,
         content: newComment.trim()
@@ -135,7 +135,7 @@ export function TaskDetailSheet({
 
   const handleDeleteComment = async (id: string) => {
     try {
-      await supabase.from('task_comments').delete().eq('id', id);
+      await client.from('task_comments').delete().eq('id', id);
       setComments(comments.filter(c => c.id !== id));
       toast.success("Comment deleted");
     } catch (err) {
@@ -150,13 +150,13 @@ export function TaskDetailSheet({
     setUploadingAttachment(true);
     try {
       const { uploadFile } = await import('@/lib/storage');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("Not authenticated");
 
       const path = `tasks/${task.id}/${Date.now()}_${file.name}`;
       const url = await uploadFile(path, file);
 
-      const { data, error } = await supabase.from('task_attachments').insert({
+      const { data, error } = await client.from('task_attachments').insert({
         task_id: task.id,
         user_id: user.id,
         file_name: file.name,
@@ -184,7 +184,7 @@ export function TaskDetailSheet({
         console.warn("Storage deletion failed, proceeding with DB deletion", e);
       }
 
-      await supabase.from('task_attachments').delete().eq('id', id);
+      await client.from('task_attachments').delete().eq('id', id);
       setAttachments(attachments.filter(a => a.id !== id));
       toast.success("Attachment deleted");
     } catch (err) {
@@ -362,7 +362,7 @@ export function TaskDetailSheet({
                       const res = await generateAIResponse(`Generate 3-5 subtask titles for the task "${task.title}". Return ONLY a JSON array of strings, no markdown formatting, no backticks.`, activeWorkspace?.id || '');
                       const subtaskTitles = JSON.parse(res.replace(/```json/g, '').replace(/```/g, ''));
                       for (const st of subtaskTitles) {
-                        const { data } = await supabase.from('subtasks').insert({ task_id: task.id, title: st }).select().single();
+                        const { data } = await client.from('subtasks').insert({ task_id: task.id, title: st }).select().single();
                         if (data) setSubtasks(prev => [...prev, data]);
                       }
                       toast.success("Subtasks added by AI");

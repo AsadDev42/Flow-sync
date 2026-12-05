@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 
 import { db } from "@/lib/db";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { copyToClipboard } from "@/lib/utils";
 import { uploadFile } from "@/lib/storage";
 
@@ -299,7 +299,7 @@ const SUPABASE_PROJECT_REF = "rfprkxtkvlvxxybqibui";
 
 function openSQLFix() {
   const encodedSql = encodeURIComponent(FULL_SQL_FIX);
-  window.open(`https://supabase.com/dashboard/project/${SUPABASE_PROJECT_REF}/sql/new?content=${encodedSql}`, '_blank');
+  window.open(`https://console.firebase.google.com`, '_blank');
 }
 
 export default function Channels() {
@@ -315,7 +315,7 @@ export default function Channels() {
   const [dbError, setDbError] = useState<{ code: string; message: string; type: 'missing_table' | 'rls' | 'other' } | null>(null);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    client.auth.getUser().then(({ data: { user } }) => {
       if (user) setCurrentUser(user);
     });
   }, []);
@@ -330,8 +330,7 @@ export default function Channels() {
       loadMessages(activeChat.id);
       db.channels.updateLastRead(activeChat.id).catch(console.error);
       
-      const subscription = supabase
-        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
+      const subscription = client.channel(`public:messages:channel_id=eq.${activeChat.id}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, () => {
           loadMessages(activeChat.id);
           db.channels.updateLastRead(activeChat.id).catch(console.error);
@@ -339,7 +338,7 @@ export default function Channels() {
         .subscribe();
 
       return () => {
-        supabase.removeChannel(subscription);
+        client.removeChannel(subscription);
       };
     }
   }, [activeChat]);
@@ -347,8 +346,7 @@ export default function Channels() {
   const loadChannels = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('channels')
+      const { data, error } = await client.from('channels')
         .select('*, channel_members(user_id), messages(created_at)')
         .eq('workspace_id', activeWorkspace!.id);
         
@@ -404,8 +402,7 @@ export default function Channels() {
   const handleCreateChannel = async () => {
     if (!newChannelName.trim() || !activeWorkspace) return;
     try {
-      const { data: result, error } = await supabase
-        .from('channels')
+      const { data: result, error } = await client.from('channels')
         .insert([{
           workspace_id: activeWorkspace.id,
           name: newChannelName.toLowerCase().replace(/\s+/g, '-'),
@@ -432,7 +429,7 @@ export default function Channels() {
 
   const handleEditChannel = async (channelId: string, newName: string) => {
     try {
-      const { data, error } = await supabase.from('channels')
+      const { data, error } = await client.from('channels')
         .update({ name: newName.toLowerCase().replace(/\s+/g, '-') })
         .eq('id', channelId)
         .select()
@@ -449,7 +446,7 @@ export default function Channels() {
   const handleDeleteChannel = async (channelId: string) => {
     if (!window.confirm("Are you sure you want to delete this channel? All messages will be lost.")) return;
     try {
-      const { error } = await supabase.from('channels').delete().eq('id', channelId);
+      const { error } = await client.from('channels').delete().eq('id', channelId);
       if (error) throw error;
       setChannels(prev => prev.filter(c => c.id !== channelId));
       if (activeChat?.id === channelId) {
@@ -463,7 +460,7 @@ export default function Channels() {
 
   const handleArchiveChannel = async (channelId: string, isArchived: boolean) => {
     try {
-      const { data, error } = await supabase.from('channels')
+      const { data, error } = await client.from('channels')
         .update({ description: isArchived ? "Active" : "Archived" } as any)
         .eq('id', channelId)
         .select()

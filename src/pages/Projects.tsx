@@ -65,14 +65,14 @@ export default function Projects() {
     if (isAddOpen && activeWorkspace?.id) {
       const fetchMembers = async () => {
         // We need the organization_id from the workspace to fetch members
-        const { data: wsData } = await db.supabase
+        const { data: wsData } = await db.client
           .from("workspaces")
           .select("organization_id")
           .eq("id", activeWorkspace.id)
           .single();
 
         if (wsData?.organization_id) {
-          const { data, error } = await db.supabase
+          const { data, error } = await db.client
             .from("organization_members")
             .select("profile_id, profiles(name, email)")
             .eq("organization_id", wsData.organization_id);
@@ -90,7 +90,7 @@ export default function Projects() {
         toast.error("Project name is required");
         return;
       }
-      const { data: { user } } = await db.supabase.auth.getUser();
+      const { data: { user } } = await db.client.auth.getUser();
       if (!user) throw new Error("Not authenticated");
       
       const payload: any = {
@@ -102,7 +102,7 @@ export default function Projects() {
         created_by: user.id
       };
       
-      const { data: result, error } = await db.supabase
+      const { data: result, error } = await db.client
         .from('projects')
         .insert([payload] as any)
         .select();
@@ -122,7 +122,7 @@ export default function Projects() {
       const res = result;
       
       if (selectedMembers.length > 0) {
-        await db.supabase.from("project_members").insert(
+        await db.client.from("project_members").insert(
           selectedMembers.map(uid => ({ project_id: (res as any).id, user_id: uid }))
         );
       }
@@ -162,7 +162,7 @@ export default function Projects() {
     if (!projectToDelete) return;
     const id = projectToDelete.id;
     try {
-      const { error } = await db.supabase.from('projects').delete().eq('id', id.toString());
+      const { error } = await db.client.from('projects').delete().eq('id', id.toString());
       if (error) {
         console.error("Delete project error:", error);
         toast.error(`Failed to delete project: ${error.message}`);
@@ -191,7 +191,7 @@ export default function Projects() {
   const handleDuplicate = async (project: any) => {
     try {
       if (!activeWorkspace?.id) return;
-      const { data: { user } } = await db.supabase.auth.getUser();
+      const { data: { user } } = await db.client.auth.getUser();
       const res = await db.projects.create({
         workspace_id: activeWorkspace.id,
         name: `${project.name} (Copy)`,
@@ -227,7 +227,7 @@ export default function Projects() {
           <div className="flex-1">
             <p className="text-sm font-bold text-red-500 mb-1">Database Permission Error — Projects RLS Policy</p>
             <p className="text-sm text-muted-foreground mb-1">
-              Your Supabase database has a restrictive Row Level Security policy blocking project creation. Run this one-time SQL fix in your Supabase dashboard.
+              Your database has a restrictive Row Level Security policy blocking project creation. Run this one-time SQL fix in your Supabase dashboard.
             </p>
             <p className="text-xs text-muted-foreground mb-3 font-mono bg-red-500/5 border border-red-500/20 rounded px-2 py-1 inline-block">
               new row violates row-level security policy for table "projects"
@@ -267,10 +267,10 @@ CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid()
 
 INSERT INTO storage.buckets (id, name, public) VALUES ('files','files',true) ON CONFLICT (id) DO UPDATE SET public=true;
 SELECT 'All RLS policies fixed!' AS status;`;
-                  window.open(`https://supabase.com/dashboard/project/rfprkxtkvlvxxybqibui/sql/new?content=${encodeURIComponent(masterSQL)}`, '_blank');
+                  window.open(`https://console.firebase.google.com`, '_blank');
                 }}
               >
-                Open Supabase SQL Editor ↗
+                Open Firebase Console ↗
               </Button>
               <Button
                 size="sm"
@@ -297,7 +297,7 @@ CREATE POLICY "tasks_insert_policy" ON public.tasks FOR INSERT WITH CHECK (auth.
 CREATE POLICY "tasks_update_policy" ON public.tasks FOR UPDATE USING (auth.uid() IS NOT NULL);
 CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid() IS NOT NULL);`;
                   copyToClipboard(masterSQL);
-                  toast.success("SQL copied — paste it in Supabase SQL Editor and click Run");
+                  toast.success("SQL copied — paste it in the Firebase Console and click Run");
                 }}
               >
                 Copy SQL

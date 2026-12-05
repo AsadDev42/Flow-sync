@@ -94,8 +94,8 @@ export default function Settings() {
     try {
       setIsUploadingProfile(true);
       toast({ title: "Uploading...", description: "Uploading profile photo..." });
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (!user) throw new Error("Not authenticated");
 
       const fileExt = file.name.split('.').pop();
@@ -129,8 +129,8 @@ export default function Settings() {
   useEffect(() => {
     const checkMfa = async () => {
       try {
-        const { supabase } = await import('@/lib/supabase');
-        const { data: factors } = await supabase.auth.mfa.listFactors();
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data: factors } = await backendDb.auth.mfa.listFactors();
         if (factors && factors.totp && factors.totp.length > 0) {
           const verifiedFactor = factors.totp.find(f => f.status === 'verified');
           if (verifiedFactor) setIsMfaEnabled(true);
@@ -144,8 +144,8 @@ export default function Settings() {
 
   const handleEnable2FA = async () => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp' });
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data, error } = await backendDb.auth.mfa.enroll({ factorType: 'totp' });
       if (error) throw error;
       setMfaData(data);
     } catch (e: any) {
@@ -156,11 +156,11 @@ export default function Settings() {
   const handleVerify2FA = async () => {
     if (!mfaCode || !mfaData) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: challenge, error: challengeError } = await supabase.auth.mfa.challenge({ factorId: mfaData.id });
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: challenge, error: challengeError } = await backendDb.auth.mfa.challenge({ factorId: mfaData.id });
       if (challengeError) throw challengeError;
       
-      const { error: verifyError } = await supabase.auth.mfa.verify({
+      const { error: verifyError } = await backendDb.auth.mfa.verify({
         factorId: mfaData.id,
         challengeId: challenge.id,
         code: mfaCode
@@ -179,11 +179,11 @@ export default function Settings() {
 
   const handleDisable2FA = async () => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: factors } = await supabase.auth.mfa.listFactors();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: factors } = await backendDb.auth.mfa.listFactors();
       if (factors && factors.totp) {
         for (const factor of factors.totp) {
-          await supabase.auth.mfa.unenroll({ factorId: factor.id });
+          await backendDb.auth.mfa.unenroll({ factorId: factor.id });
         }
       }
       setIsMfaEnabled(false);
@@ -198,17 +198,17 @@ export default function Settings() {
   const handleDeleteMember = async () => {
     if (!memberToDelete) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
+      const { db: backendDb } = await import('@/lib/backend');
       const memberWithStatus = memberToDelete as any;
       if (memberWithStatus.status === 'Pending') {
-        const { error } = await supabase.from('workspace_invites').delete().eq('id', memberToDelete.id);
+        const { error } = await backendDb.from('workspace_invites').delete().eq('id', memberToDelete.id);
         if (error) throw error;
       } else {
-        const { error: wmError } = await (supabase.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
+        const { error: wmError } = await (backendDb.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
         if (wmError && (wmError.code === 'PGRST205' || wmError.code === '42P01' || wmError.message.includes('Could not find'))) {
-          const ws = await supabase.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
+          const ws = await backendDb.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
           if (ws.data?.organization_id) {
-            await (supabase.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
+            await (backendDb.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
           }
         } else if (wmError) {
           throw wmError;
@@ -230,8 +230,8 @@ export default function Settings() {
   const handleLogoutAll = async () => {
     setActiveSessions([]);
     toast({ title: "All Devices Logged Out", description: "You have been logged out of all devices." });
-    const { supabase } = await import('@/lib/supabase');
-    await supabase.auth.signOut();
+    const { db: backendDb } = await import('@/lib/backend');
+    await backendDb.auth.signOut();
     window.location.href = '/';
   };
 
@@ -260,8 +260,8 @@ export default function Settings() {
     }
     
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { error } = await supabase.from('workspace_invites').insert({
+      const { db: backendDb } = await import('@/lib/backend');
+      const { error } = await backendDb.from('workspace_invites').insert({
         workspace_id: activeWorkspace.id,
         email: inviteEmail,
         name: inviteName,
@@ -287,7 +287,7 @@ export default function Settings() {
         setInviteRole("Member");
         
         // Refresh team members
-        const { data: newInvite } = await supabase.from('workspace_invites')
+        const { data: newInvite } = await backendDb.from('workspace_invites')
           .select('*')
           .eq('workspace_id', activeWorkspace.id)
           .eq('email', inviteEmail)
@@ -474,19 +474,19 @@ export default function Settings() {
             <Button variant="outline" onClick={() => setMemberToDelete(null)}>Cancel</Button>
             <Button onClick={async () => {
               try {
-                const { supabase } = await import('@/lib/supabase');
+                const { db: backendDb } = await import('@/lib/backend');
                 if (memberToDelete.status === 'Pending') {
-                  await supabase.from('workspace_invites').update({
+                  await backendDb.from('workspace_invites').update({
                     name: inviteName,
                     role: inviteRole
                   }).eq('id', memberToDelete.id);
                 } else {
-                  await supabase.from('workspace_members').update({
+                  await backendDb.from('workspace_members').update({
                     role: inviteRole
                   }).eq('user_id', memberToDelete.id).eq('workspace_id', activeWorkspace.id);
                   
                   // Update profile name
-                  await supabase.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
+                  await backendDb.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
                 }
                 
                 setTeamMembers(teamMembers.map(m => m.id === memberToDelete.id ? {
@@ -884,8 +884,8 @@ export default function Settings() {
                           {member.status === 'Active' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
-                                await supabase.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                const { db: backendDb } = await import('@/lib/backend');
+                                await backendDb.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Suspended' } : m));
                                 toast({ title: "Member Suspended", description: "User access has been suspended." });
                               } catch (e: any) {
@@ -897,8 +897,8 @@ export default function Settings() {
                           {member.status === 'Suspended' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
-                                await supabase.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                const { db: backendDb } = await import('@/lib/backend');
+                                await backendDb.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Active' } : m));
                                 toast({ title: "Member Reactivated", description: "User access has been restored." });
                               } catch (e: any) {
@@ -910,11 +910,11 @@ export default function Settings() {
                           {userRole === 'Owner' && member.role !== 'Owner' && member.status === 'Active' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
+                                const { db: backendDb } = await import('@/lib/backend');
                                 // Update current owner to Admin
-                                await supabase.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
+                                await backendDb.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
                                 // Update member to Owner
-                                await supabase.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                await backendDb.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 toast({ title: "Ownership Transferred", description: `${member.name} is now the Workspace Owner.` });
                                 window.location.reload();
                               } catch (e: any) {
