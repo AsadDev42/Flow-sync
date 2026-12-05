@@ -1,83 +1,319 @@
-import { supabase } from './supabase';
+import { db as client } from './backend';
+
+// ── Shared helpers (Phase 4a) ───────────────────────────────────────────────
+
+async function getCurrentUser(): Promise<any> {
+  const { data: { user } } = await client.auth.getUser();
+  return user ?? null;
+}
+
+/**
+ * Upserts a field patch onto the current user's channel_members row for a
+ * channel, inserting the row (with workspace_id looked up from the channel,
+ * so Firestore rules' scope checks pass) when it does not exist yet.
+ */
+async function patchMyChannelMember(channelId: string, userId: string, patch: Record<string, any>) {
+  const { data: existing, error: findError } = await client.from('channel_members')
+    .select('id').eq('channel_id', channelId).eq('user_id', userId).maybeSingle();
+  if (findError) throw findError;
+  if (existing) {
+    const { error } = await client.from('channel_members').update(patch).eq('id', existing.id);
+    if (error) throw error;
+    return;
+  }
+  const { data: channel, error: channelError } = await client.from('channels')
+    .select('workspace_id').eq('id', channelId).maybeSingle();
+  if (channelError) throw channelError;
+  const { error } = await client.from('channel_members').insert([{
+    channel_id: channelId,
+    user_id: userId,
+    workspace_id: channel?.workspace_id ?? null,
+    ...patch,
+  }]);
+  if (error) throw error;
+}
+
+function generateInviteToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Invite email delivery. The real sending happens server-side (the
+ * onInviteCreated Firestore trigger in functions/src/email.ts emails the
+ * invitee when a workspace_invites doc is created in Firebase mode). This
+ * client helper additionally POSTs to a configured functions endpoint when
+ * VITE_FUNCTIONS_BASE_URL is set; without it, it only logs — it never
+ * pretends an email was sent.
+ */
+async function requestInviteEmail(invite: Record<string, any>): Promise<{ sent: boolean }> {
+  const base = (import.meta as any).env?.VITE_FUNCTIONS_BASE_URL as string | undefined;
+  if (!base) {
+    console.log('[invites] email sending not configured — invite link only');
+    return { sent: false };
+  }
+  try {
+    const res = await fetch(`${base.replace(/\/$/, '')}/sendInviteEmail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: invite.email,
+        name: invite.name,
+        workspace_id: invite.workspace_id,
+        token: invite.token,
+        link: `/invite/${invite.token}`,
+      }),
+    });
+    return { sent: res.ok };
+  } catch (err) {
+    console.warn('[invites] invite email request failed:', err);
+    return { sent: false };
+  }
+}
+
+/**
+ * Notification generation for a newly created channel message (Phase 4a):
+ * @mentions (respecting 'mute') and 'all'-preference members. Default pref
+ * (no channel_members row / no value) is 'mentions'. Never throws — callers
+ * wrap it so a notification failure can never fail the message send.
+ */
+async function generateMessageNotifications(message: any) {
+  const channelId = message?.channel_id;
+  if (!channelId) return;
+  const authorId = message.user_id;
+  const content: string = message.content ?? '';
+
+  let workspaceId = message.workspace_id;
+  if (!workspaceId) {
+    const { data: channel } = await client.from('channels').select('workspace_id').eq('id', channelId).maybeSingle();
+    workspaceId = channel?.workspace_id;
+  }
+  if (!workspaceId) return;
+
+  // Member set: workspace roster ∪ channel members.
+  const memberIds = new Set<string>();
+  const { data: wsMembers } = await client.from('workspace_members').select('user_id').eq('workspace_id', workspaceId);
+  for (const m of wsMembers ?? []) if (m.user_id) memberIds.add(m.user_id);
+  const { data: chanMembers } = await client.from('channel_members').select('user_id, notification_pref').eq('channel_id', channelId);
+  const prefs = new Map<string, string>();
+  for (const m of chanMembers ?? []) {
+    if (m.user_id) {
+      memberIds.add(m.user_id);
+      if (m.notification_pref) prefs.set(m.user_id, m.notification_pref);
+    }
+  }
+  memberIds.delete(authorId);
+  if (memberIds.size === 0) return;
+
+  const { data: profiles } = await client.from('profiles').select('id, name');
+  const nameById = new Map<string, string>();
+  for (const p of profiles ?? []) if (p.id && p.name) nameById.set(p.id, p.name);
+  const authorName = nameById.get(authorId) ?? 'A teammate';
+
+  const lower = content.toLowerCase();
+  const mentioned = new Set<string>();
+  for (const userId of memberIds) {
+    const name = nameById.get(userId);
+    if (!name) continue;
+    const firstName = name.split(' ')[0];
+    if (lower.includes(`@${name.toLowerCase()}`) || lower.includes(`@${firstName.toLowerCase()}`)) {
+      mentioned.add(userId);
+    }
+  }
+
+  const excerpt = content.length > 80 ? `${content.slice(0, 80)}…` : content;
+  const rows: any[] = [];
+  const notified = new Set<string>();
+  for (const userId of mentioned) {
+    if (prefs.get(userId) === 'mute') continue;
+    rows.push({
+      workspace_id: workspaceId, user_id: userId, type: 'mention',
+      title: `${authorName} mentioned you`, content: excerpt, link: '/channels', is_read: false,
+    });
+    notified.add(userId);
+  }
+  for (const userId of memberIds) {
+    if (notified.has(userId)) continue;
+    if (prefs.get(userId) === 'all') {
+      rows.push({
+        workspace_id: workspaceId, user_id: userId, type: 'message',
+        title: `New message from ${authorName}`, content: excerpt, link: '/channels', is_read: false,
+      });
+      notified.add(userId);
+    }
+  }
+  if (rows.length > 0) {
+    const { error } = await client.from('notifications').insert(rows);
+    if (error) throw error;
+  }
+}
+
+/**
+ * Pure progress math for one project's task list (Phase 4b): a task counts
+ * as done when its status is 'Done' (case-insensitive); percent is rounded
+ * and 0 for an empty list.
+ */
+export function computeProjectProgress(tasks: Array<{ status?: string | null }>) {
+  const total = tasks.length;
+  const done = tasks.filter((t) => (t.status ?? '').toLowerCase() === 'done').length;
+  const percent = total ? Math.round((done / total) * 100) : 0;
+  return { total, done, percent };
+}
 
 export const db = {
-  supabase,
+  client,
 
   // ── Projects ──────────────────────────────────────────────────────────────
   projects: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('projects').select('*, project_members(user_id, profiles(name, avatar_url))').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+      const { data, error } = await client.from('projects').select('*, project_members(user_id, profiles(name, avatar_url))').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('projects').insert([data]).select().single();
+      const { data: result, error } = await client.from('projects').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('projects').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('projects').update(data).eq('id', id).select();
       if (error) throw error;
       if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
       return result[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('projects').delete().eq('id', id);
+      const { error } = await client.from('projects').delete().eq('id', id);
       if (error) throw error;
+    },
+    progress: async (workspaceId: string) => {
+      const { data: projects, error: projectError } = await client.from('projects').select('id').eq('workspace_id', workspaceId);
+      if (projectError) throw projectError;
+      const result: Record<string, { total: number; done: number; percent: number }> = {};
+      if (!projects || projects.length === 0) return result;
+      const projectIds = projects.map((p: any) => p.id);
+      const { data: tasks, error } = await client.from('tasks').select('project_id, status').in('project_id', projectIds);
+      if (error) throw error;
+      for (const project of projects) {
+        result[project.id] = computeProjectProgress((tasks ?? []).filter((t: any) => t.project_id === project.id));
+      }
+      return result;
+    },
+    members: {
+      list: async (projectId: string) => {
+        const { data, error } = await client.from('project_members').select('*, profiles:user_id(name, avatar_url)').eq('project_id', projectId);
+        if (error) throw error;
+        return data;
+      },
+      add: async (projectId: string, userId: string, workspaceId?: string) => {
+        const { error } = await client.from('project_members').insert([{ project_id: projectId, user_id: userId, ...(workspaceId ? { workspace_id: workspaceId } : {}) }]);
+        if (error && error.code !== '23505') throw error; // ignore duplicate
+      },
+      remove: async (id: string) => {
+        const { error } = await client.from('project_members').delete().eq('id', id);
+        if (error) throw error;
+      }
     }
   },
 
   // ── Tasks ─────────────────────────────────────────────────────────────────
   tasks: {
     list: async (projectId: string) => {
-      const { data, error } = await supabase.from('tasks').select('*, profiles:assignee_id(name, avatar_url)').eq('project_id', projectId).order('position', { ascending: true });
+      const { data, error } = await client.from('tasks').select('*, profiles:assignee_id(name, avatar_url)').eq('project_id', projectId).order('position', { ascending: true });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('tasks').insert([data]).select().single();
+      const { data: result, error } = await client.from('tasks').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('tasks').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('tasks').update(data).eq('id', id).select();
       if (error) throw error;
       if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
       return result[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('tasks').delete().eq('id', id);
+      const { error } = await client.from('tasks').delete().eq('id', id);
       if (error) throw error;
     },
     listWorkspaceTasks: async (workspaceId: string) => {
-      const { data: projects } = await supabase.from('projects').select('id').eq('workspace_id', workspaceId);
+      const { data: projects } = await client.from('projects').select('id').eq('workspace_id', workspaceId);
       if (!projects || projects.length === 0) return [];
       const projectIds = projects.map((p: any) => p.id);
-      const { data, error } = await supabase.from('tasks').select('*, projects(name), profiles:assignee_id(name, avatar_url)').in('project_id', projectIds).order('created_at', { ascending: false });
+      const { data, error } = await client.from('tasks').select('*, projects(name), profiles:assignee_id(name, avatar_url)').in('project_id', projectIds).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
+    },
+    // Kanban drag-and-drop: a move is just a task update of the placement
+    // fields (same semantics and failure mode as tasks.update).
+    move: async (id: string, data: { column_id?: string | null; status?: string; position?: number }) => {
+      const { data: result, error } = await client.from('tasks').update(data).eq('id', id).select();
+      if (error) throw error;
+      if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
+      return result[0];
+    }
+  },
+
+  // ── Kanban Columns ────────────────────────────────────────────────────────
+  kanbanColumns: {
+    list: async (projectId: string) => {
+      const { data, error } = await client.from('kanban_columns').select('*').eq('project_id', projectId).order('position', { ascending: true });
+      if (error) throw error;
+      return data;
+    },
+    ensureDefaults: async (projectId: string, workspaceId: string) => {
+      const { data: existing, error } = await client.from('kanban_columns').select('*').eq('project_id', projectId).order('position', { ascending: true });
+      if (error) throw error;
+      if (existing && existing.length > 0) return existing;
+      const defaults = ['To Do', 'In Progress', 'In Review', 'Done'].map((name, i) => ({
+        project_id: projectId,
+        workspace_id: workspaceId,
+        name,
+        status_key: name,
+        position: i,
+      }));
+      const { data: created, error: insertError } = await client.from('kanban_columns').insert(defaults).select();
+      if (insertError) throw insertError;
+      return created;
+    },
+    create: async (data: any) => {
+      const { data: result, error } = await client.from('kanban_columns').insert([data]).select().single();
+      if (error) throw error;
+      return result;
+    },
+    update: async (id: string, data: any) => {
+      const { data: result, error } = await client.from('kanban_columns').update(data).eq('id', id).select();
+      if (error) throw error;
+      if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
+      return result[0];
+    },
+    delete: async (id: string) => {
+      const { error } = await client.from('kanban_columns').delete().eq('id', id);
+      if (error) throw error;
     }
   },
 
   // ── Subtasks ──────────────────────────────────────────────────────────────
   subtasks: {
     list: async (taskId: string) => {
-      const { data, error } = await supabase.from('subtasks').select('*').eq('task_id', taskId).order('position', { ascending: true });
+      const { data, error } = await client.from('subtasks').select('*').eq('task_id', taskId).order('position', { ascending: true });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('subtasks').insert([data]).select().single();
+      const { data: result, error } = await client.from('subtasks').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('subtasks').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('subtasks').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('subtasks').delete().eq('id', id);
+      const { error } = await client.from('subtasks').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -85,17 +321,35 @@ export const db = {
   // ── Task Comments ─────────────────────────────────────────────────────────
   taskComments: {
     list: async (taskId: string) => {
-      const { data, error } = await supabase.from('task_comments').select('*, profiles:user_id(name, avatar_url)').eq('task_id', taskId).order('created_at', { ascending: true });
+      const { data, error } = await client.from('task_comments').select('*, profiles:user_id(name, avatar_url)').eq('task_id', taskId).order('created_at', { ascending: true });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('task_comments').insert([data]).select();
+      const { data: result, error } = await client.from('task_comments').insert([data]).select();
       if (error) throw error;
       return result[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('task_comments').delete().eq('id', id);
+      const { error } = await client.from('task_comments').delete().eq('id', id);
+      if (error) throw error;
+    }
+  },
+
+  // ── Task Attachments ──────────────────────────────────────────────────────
+  taskAttachments: {
+    list: async (taskId: string) => {
+      const { data, error } = await client.from('task_attachments').select('*').eq('task_id', taskId).order('created_at', { ascending: true });
+      if (error) throw error;
+      return data;
+    },
+    create: async (data: any) => {
+      const { data: result, error } = await client.from('task_attachments').insert([data]).select().single();
+      if (error) throw error;
+      return result;
+    },
+    delete: async (id: string) => {
+      const { error } = await client.from('task_attachments').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -103,7 +357,7 @@ export const db = {
   // ── Channels ──────────────────────────────────────────────────────────────
   channels: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('channels')
+      const { data, error } = await client.from('channels')
         .select('*, channel_members(user_id), messages(created_at)')
         .eq('workspace_id', workspaceId)
         .eq('is_direct', false)
@@ -112,13 +366,13 @@ export const db = {
       return data;
     },
     listDirect: async (workspaceId: string) => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("Not authenticated");
-      const { data: memberChannels, error: memberError } = await supabase.from('channel_members').select('channel_id').eq('user_id', user.id);
+      const { data: memberChannels, error: memberError } = await client.from('channel_members').select('channel_id').eq('user_id', user.id);
       if (memberError) throw memberError;
       if (!memberChannels || memberChannels.length === 0) return [];
       const channelIds = memberChannels.map((mc: any) => mc.channel_id);
-      const { data, error } = await supabase.from('channels')
+      const { data, error } = await client.from('channels')
         .select('*, channel_members(user_id, profiles(name, avatar_url)), messages(created_at)')
         .eq('workspace_id', workspaceId)
         .eq('is_direct', true)
@@ -127,33 +381,70 @@ export const db = {
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('channels').insert([data]).select().single();
+      const { data: result, error } = await client.from('channels').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('channels').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('channels').update(data).eq('id', id).select();
       if (error) throw error;
       return result[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('channels').delete().eq('id', id);
+      const { error } = await client.from('channels').delete().eq('id', id);
       if (error) throw error;
     },
-    addMember: async (channelId: string, userId: string) => {
-      const { error } = await supabase.from('channel_members').insert([{ channel_id: channelId, user_id: userId }]);
+    addMember: async (channelId: string, userId: string, workspaceId?: string) => {
+      const { error } = await client.from('channel_members').insert([{ channel_id: channelId, user_id: userId, ...(workspaceId ? { workspace_id: workspaceId } : {}) }]);
       if (error && error.code !== '23505') throw error; // ignore duplicate
+      if (workspaceId) {
+        try {
+          await client.from('notifications').insert([{
+            workspace_id: workspaceId, user_id: userId, type: 'channel_invite',
+            title: 'Added to a channel', content: 'You were added to a channel.',
+            link: '/channels', is_read: false,
+          }]);
+        } catch (e) { console.error('Failed to notify channel invite:', e); }
+      }
     },
     updateLastRead: async (channelId: string) => {
-      // Disabled to prevent schema errors without manual SQL
-      return;
+      const user = await getCurrentUser();
+      if (!user) throw new Error("Not authenticated");
+      await patchMyChannelMember(channelId, user.id, { last_read_at: new Date().toISOString() });
+    },
+    unreadCounts: async (workspaceId: string): Promise<Record<string, number>> => {
+      const user = await getCurrentUser();
+      if (!user) throw new Error("Not authenticated");
+      const { data: channels, error } = await client.from('channels').select('id').eq('workspace_id', workspaceId);
+      if (error) throw error;
+      const { data: myMemberships, error: memberError } = await client.from('channel_members')
+        .select('channel_id, last_read_at').eq('user_id', user.id);
+      if (memberError) throw memberError;
+      const lastReadByChannel = new Map<string, string>();
+      for (const m of myMemberships ?? []) {
+        if (m.channel_id) lastReadByChannel.set(m.channel_id, m.last_read_at ?? '1970-01-01T00:00:00.000Z');
+      }
+      const counts: Record<string, number> = {};
+      for (const channel of channels ?? []) {
+        const since = lastReadByChannel.get(channel.id) ?? '1970-01-01T00:00:00.000Z';
+        const { data: msgs, error: msgError } = await client.from('messages')
+          .select('user_id, created_at').eq('channel_id', channel.id);
+        if (msgError) throw msgError;
+        counts[channel.id] = (msgs ?? []).filter((m: any) => m.user_id !== user.id && (m.created_at ?? '') > since).length;
+      }
+      return counts;
+    },
+    setNotificationPref: async (channelId: string, pref: 'all' | 'mentions' | 'mute') => {
+      const user = await getCurrentUser();
+      if (!user) throw new Error("Not authenticated");
+      await patchMyChannelMember(channelId, user.id, { notification_pref: pref });
     }
   },
 
   // ── Messages ──────────────────────────────────────────────────────────────
   messages: {
     list: async (channelId: string) => {
-      const { data, error } = await supabase.from('messages')
+      const { data, error } = await client.from('messages')
         .select(`*, profiles:user_id(name, avatar_url), message_reactions(id, emoji, user_id, profiles(name)), parent:parent_id(id, content, profiles(name))`)
         .eq('channel_id', channelId)
         .order('created_at', { ascending: true });
@@ -161,27 +452,32 @@ export const db = {
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('messages').insert([data]).select().single();
+      const { data: result, error } = await client.from('messages').insert([data]).select().single();
       if (error) throw error;
+      // Notification generation (mentions / 'all' prefs) — a failure here
+      // must never fail the message send itself.
+      try {
+        await generateMessageNotifications({ ...data, ...(result ?? {}) });
+      } catch (e) { console.error('Failed to generate message notifications:', e); }
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('messages').update(data).eq('id', id).select().single();
+      const { data: result, error } = await client.from('messages').update(data).eq('id', id).select().single();
       if (error) throw error;
       return result;
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('messages').delete().eq('id', id);
+      const { error } = await client.from('messages').delete().eq('id', id);
       if (error) throw error;
     },
     addReaction: async (messageId: string, emoji: string) => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) return;
-      const { data: existing } = await supabase.from('message_reactions').select('id').eq('message_id', messageId).eq('user_id', user.id).eq('emoji', emoji).single();
+      const { data: existing } = await client.from('message_reactions').select('id').eq('message_id', messageId).eq('user_id', user.id).eq('emoji', emoji).single();
       if (existing) {
-        await supabase.from('message_reactions').delete().eq('id', existing.id);
+        await client.from('message_reactions').delete().eq('id', existing.id);
       } else {
-        await supabase.from('message_reactions').insert({ message_id: messageId, user_id: user.id, emoji });
+        await client.from('message_reactions').insert({ message_id: messageId, user_id: user.id, emoji });
       }
     }
   },
@@ -189,22 +485,26 @@ export const db = {
   // ── Notifications ─────────────────────────────────────────────────────────
   notifications: {
     list: async (workspaceId: string, userId: string) => {
-      const { data, error } = await supabase.from('notifications').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).order('created_at', { ascending: false });
+      const { data, error } = await client.from('notifications').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('notifications').insert([data]).select();
+      const { data: result, error } = await client.from('notifications').insert([data]).select();
       if (error) throw error;
       return result[0];
     },
     markRead: async (id: string) => {
-      const { data: result, error } = await supabase.from('notifications').update({ is_read: true }).eq('id', id).select();
+      const { data: result, error } = await client.from('notifications').update({ is_read: true }).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     markAllRead: async (workspaceId: string, userId: string) => {
-      const { error } = await supabase.from('notifications').update({ is_read: true }).eq('workspace_id', workspaceId).eq('user_id', userId);
+      const { error } = await client.from('notifications').update({ is_read: true }).eq('workspace_id', workspaceId).eq('user_id', userId);
+      if (error) throw error;
+    },
+    delete: async (id: string) => {
+      const { error } = await client.from('notifications').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -212,22 +512,22 @@ export const db = {
   // ── Folders ───────────────────────────────────────────────────────────────
   folders: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('folders').select('*').eq('workspace_id', workspaceId).order('name', { ascending: true });
+      const { data, error } = await client.from('folders').select('*').eq('workspace_id', workspaceId).order('name', { ascending: true });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('folders').insert([data]).select().single();
+      const { data: result, error } = await client.from('folders').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('folders').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('folders').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('folders').delete().eq('id', id);
+      const { error } = await client.from('folders').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -235,7 +535,7 @@ export const db = {
   // ── Files ─────────────────────────────────────────────────────────────────
   files: {
     list: async (workspaceId: string, folderId?: string | null) => {
-      let query = supabase.from('files').select('*').eq('workspace_id', workspaceId);
+      let query = client.from('files').select('*').eq('workspace_id', workspaceId);
       if (folderId !== undefined) {
         if (folderId === null) query = query.is('folder_id', null);
         else query = query.eq('folder_id', folderId);
@@ -245,17 +545,17 @@ export const db = {
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('files').insert([data]).select().single();
+      const { data: result, error } = await client.from('files').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('files').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('files').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('files').delete().eq('id', id);
+      const { error } = await client.from('files').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -264,13 +564,13 @@ export const db = {
   activity: {
     log: async (workspaceId: string, action: string, entityType: string, entityId: string, details: any = {}) => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { user } } = await client.auth.getUser();
         if (!user) return;
-        await supabase.from('activity_logs').insert({ workspace_id: workspaceId, user_id: user.id, action, entity_type: entityType, entity_id: entityId, details });
+        await client.from('activity_logs').insert({ workspace_id: workspaceId, user_id: user.id, action, entity_type: entityType, entity_id: entityId, details });
       } catch (e) { console.error("Failed to log activity:", e); }
     },
     listForEntity: async (entityId: string) => {
-      const { data, error } = await supabase.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', entityId).order('created_at', { ascending: true });
+      const { data, error } = await client.from('activity_logs').select('*, profiles(name, avatar_url)').eq('entity_id', entityId).order('created_at', { ascending: true });
       if (error) throw error;
       return data;
     }
@@ -279,7 +579,7 @@ export const db = {
   // ── Calendar ──────────────────────────────────────────────────────────────
   calendar: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('calendar_events')
+      const { data, error } = await client.from('calendar_events')
         .select('*, calendar_event_participants(user_id, status, profiles(name, avatar_url, email))')
         .eq('workspace_id', workspaceId)
         .order('start_time', { ascending: true });
@@ -287,66 +587,66 @@ export const db = {
       return data;
     },
     create: async (data: any, participants?: string[]) => {
-      const { data: result, error } = await supabase.from('calendar_events').insert([data]).select().single();
+      const { data: result, error } = await client.from('calendar_events').insert([data]).select().single();
       if (error) throw error;
       const newEvent = result;
       if (participants && participants.length > 0) {
-        await supabase.from('calendar_event_participants').insert(participants.map(userId => ({ event_id: newEvent.id, user_id: userId, status: 'Pending' })));
-        await supabase.from('notifications').insert(participants.map(userId => ({ workspace_id: data.workspace_id, user_id: userId, title: 'New Meeting Invitation', content: `You have been invited to ${newEvent.title}`, type: 'meeting', link: '/calendar' })));
+        await client.from('calendar_event_participants').insert(participants.map(userId => ({ event_id: newEvent.id, user_id: userId, status: 'Pending' })));
+        await client.from('notifications').insert(participants.map(userId => ({ workspace_id: data.workspace_id, user_id: userId, title: 'New Meeting Invitation', content: `You have been invited to ${newEvent.title}`, type: 'meeting', link: '/calendar' })));
       }
       return newEvent;
     },
     update: async (id: string, data: any, participants?: string[]) => {
-      const { data: result, error } = await supabase.from('calendar_events').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('calendar_events').update(data).eq('id', id).select();
       if (error) throw error;
       const updatedEvent = result[0];
       if (participants !== undefined) {
-        await supabase.from('calendar_event_participants').delete().eq('event_id', id);
+        await client.from('calendar_event_participants').delete().eq('event_id', id);
         if (participants.length > 0) {
-          await supabase.from('calendar_event_participants').insert(participants.map(userId => ({ event_id: id, user_id: userId, status: 'Pending' })));
+          await client.from('calendar_event_participants').insert(participants.map(userId => ({ event_id: id, user_id: userId, status: 'Pending' })));
         }
       }
       return updatedEvent;
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('calendar_events').delete().eq('id', id);
+      const { error } = await client.from('calendar_events').delete().eq('id', id);
       if (error) throw error;
     },
     updateParticipantStatus: async (eventId: string, status: string) => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       if (!user) return;
-      await supabase.from('calendar_event_participants').update({ status }).eq('event_id', eventId).eq('user_id', user.id);
+      await client.from('calendar_event_participants').update({ status }).eq('event_id', eventId).eq('user_id', user.id);
     }
   },
 
   // ── AI ────────────────────────────────────────────────────────────────────
   ai: {
     listConversations: async (userId: string) => {
-      const { data, error } = await supabase.from('ai_conversations').select('*').eq('user_id', userId).order('updated_at', { ascending: false });
+      const { data, error } = await client.from('ai_conversations').select('*').eq('user_id', userId).order('updated_at', { ascending: false });
       if (error) throw error;
       return data;
     },
     createConversation: async (data: any) => {
-      const { data: result, error } = await supabase.from('ai_conversations').insert([data]).select().single();
+      const { data: result, error } = await client.from('ai_conversations').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     updateConversation: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('ai_conversations').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('ai_conversations').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     deleteConversation: async (id: string) => {
-      const { error } = await supabase.from('ai_conversations').delete().eq('id', id);
+      const { error } = await client.from('ai_conversations').delete().eq('id', id);
       if (error) throw error;
     },
     listMessages: async (conversationId: string) => {
-      const { data, error } = await supabase.from('ai_messages').select('*').eq('conversation_id', conversationId).order('created_at', { ascending: true });
+      const { data, error } = await client.from('ai_messages').select('*').eq('conversation_id', conversationId).order('created_at', { ascending: true });
       if (error) throw error;
       return data;
     },
     addMessage: async (data: any) => {
-      const { data: result, error } = await supabase.from('ai_messages').insert([data]).select().single();
+      const { data: result, error } = await client.from('ai_messages').insert([data]).select().single();
       if (error) throw error;
       return result;
     }
@@ -355,22 +655,22 @@ export const db = {
   // ── Screen Recordings ─────────────────────────────────────────────────────
   recordings: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('screen_recordings').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+      const { data, error } = await client.from('screen_recordings').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('screen_recordings').insert([data]).select().single();
+      const { data: result, error } = await client.from('screen_recordings').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('screen_recordings').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('screen_recordings').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('screen_recordings').delete().eq('id', id);
+      const { error } = await client.from('screen_recordings').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -378,22 +678,22 @@ export const db = {
   // ── SOPs ──────────────────────────────────────────────────────────────────
   sops: {
     list: async (workspaceId: string) => {
-      const { data, error } = await supabase.from('sop_documents').select('*, profiles:created_by(name, avatar_url)').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+      const { data, error } = await client.from('sop_documents').select('*, profiles:created_by(name, avatar_url)').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('sop_documents').insert([data]).select().single();
+      const { data: result, error } = await client.from('sop_documents').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('sop_documents').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('sop_documents').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('sop_documents').delete().eq('id', id);
+      const { error } = await client.from('sop_documents').delete().eq('id', id);
       if (error) throw error;
     }
   },
@@ -401,25 +701,148 @@ export const db = {
   // ── Time Entries ──────────────────────────────────────────────────────────
   timeEntries: {
     list: async (workspaceId: string, userId?: string) => {
-      let q = supabase.from('time_entries').select('*, tasks(title), projects(name)').eq('workspace_id', workspaceId);
+      let q = client.from('time_entries').select('*, tasks(title), projects(name)').eq('workspace_id', workspaceId);
       if (userId) q = q.eq('user_id', userId);
       const { data, error } = await q.order('start_time', { ascending: false });
       if (error) throw error;
       return data;
     },
     create: async (data: any) => {
-      const { data: result, error } = await supabase.from('time_entries').insert([data]).select().single();
+      const { data: result, error } = await client.from('time_entries').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await supabase.from('time_entries').update(data).eq('id', id).select();
+      const { data: result, error } = await client.from('time_entries').update(data).eq('id', id).select();
       if (error) throw error;
       return result?.[0];
     },
     delete: async (id: string) => {
-      const { error } = await supabase.from('time_entries').delete().eq('id', id);
+      const { error } = await client.from('time_entries').delete().eq('id', id);
       if (error) throw error;
+    }
+  },
+
+  // ── Workspace Invites ─────────────────────────────────────────────────────
+  invites: {
+    list: async (workspaceId: string) => {
+      const { data, error } = await client.from('workspace_invites').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+      if (error) throw error;
+      return data;
+    },
+    create: async (data: { workspace_id: string; email: string; name?: string; role: string; invited_by: string }) => {
+      const row = {
+        ...data,
+        token: generateInviteToken(),
+        status: 'Pending',
+        resend_count: 0,
+      };
+      const { data: result, error } = await client.from('workspace_invites').insert([row]).select().single();
+      if (error) throw error;
+      await requestInviteEmail(result ?? row);
+      return result;
+    },
+    resend: async (id: string) => {
+      const { data: existing, error: findError } = await client.from('workspace_invites').select('*').eq('id', id).single();
+      if (findError) throw findError;
+      if (!existing) throw new Error('Invite not found');
+      const patch = { resend_count: (existing.resend_count ?? 0) + 1, updated_at: new Date().toISOString() };
+      const { data: result, error } = await client.from('workspace_invites').update(patch).eq('id', id).select();
+      if (error) throw error;
+      const updated = result?.[0] ?? { ...existing, ...patch };
+      await requestInviteEmail(updated);
+      return updated;
+    },
+    remove: async (id: string) => {
+      const { error } = await client.from('workspace_invites').delete().eq('id', id);
+      if (error) throw error;
+    },
+    getByToken: async (token: string) => {
+      const { data, error } = await client.from('workspace_invites').select('*').eq('token', token).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    accept: async (token: string) => {
+      const user = await getCurrentUser();
+      if (!user) throw new Error("Not authenticated");
+      const { data: invite, error: findError } = await client.from('workspace_invites').select('*').eq('token', token).maybeSingle();
+      if (findError) throw findError;
+      if (!invite) throw new Error('Invite not found');
+      const now = new Date().toISOString();
+      const { data: updatedRows, error: updateError } = await client.from('workspace_invites')
+        .update({ status: 'Accepted', accepted_by: user.id, accepted_at: now, updated_at: now })
+        .eq('id', invite.id).select();
+      if (updateError) throw updateError;
+
+      const { data: existingMember } = await client.from('workspace_members')
+        .select('id').eq('workspace_id', invite.workspace_id).eq('user_id', user.id).maybeSingle();
+      if (!existingMember) {
+        const { error } = await client.from('workspace_members').insert([{
+          workspace_id: invite.workspace_id, user_id: user.id, role: invite.role, status: 'Active',
+        }]);
+        if (error) throw error;
+      }
+
+      const { data: workspace } = await client.from('workspaces').select('organization_id').eq('id', invite.workspace_id).maybeSingle();
+      const organizationId = workspace?.organization_id;
+      if (organizationId) {
+        const { data: existingOrgMember } = await client.from('organization_members')
+          .select('id').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+        if (!existingOrgMember) {
+          const { error } = await client.from('organization_members').insert([{
+            organization_id: organizationId, user_id: user.id, profile_id: user.id, role: invite.role,
+          }]);
+          if (error) throw error;
+        }
+      }
+
+      if (invite.invited_by) {
+        await client.from('notifications').insert([{
+          workspace_id: invite.workspace_id, user_id: invite.invited_by, type: 'invite_accepted',
+          title: 'Invite accepted',
+          content: `${invite.name || invite.email} accepted the invitation to join the workspace.`,
+          link: '/settings', is_read: false,
+        }]);
+      }
+      return updatedRows?.[0] ?? { ...invite, status: 'Accepted', accepted_by: user.id, accepted_at: now };
+    },
+    decline: async (token: string) => {
+      const { data: invite, error: findError } = await client.from('workspace_invites').select('*').eq('token', token).maybeSingle();
+      if (findError) throw findError;
+      if (!invite) throw new Error('Invite not found');
+      const { data: result, error } = await client.from('workspace_invites')
+        .update({ status: 'Declined', updated_at: new Date().toISOString() })
+        .eq('id', invite.id).select();
+      if (error) throw error;
+      return result?.[0];
+    }
+  },
+
+  // ── Clients ───────────────────────────────────────────────────────────────
+  clients: {
+    list: async (workspaceId: string) => {
+      const { data, error } = await client.from('clients').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+      if (error) throw error;
+      return data;
+    },
+    create: async (data: any) => {
+      const { data: result, error } = await client.from('clients').insert([data]).select().single();
+      if (error) throw error;
+      return result;
+    }
+  },
+
+  // ── Profiles ──────────────────────────────────────────────────────────────
+  profiles: {
+    get: async (userId: string) => {
+      const { data, error } = await client.from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    updateStatus: async (userId: string, status: 'Online' | 'Working' | 'In Meeting' | 'Away' | 'Offline' | string) => {
+      const { data: result, error } = await client.from('profiles').update({ status }).eq('id', userId).select();
+      if (error) throw error;
+      return result?.[0];
     }
   }
 };

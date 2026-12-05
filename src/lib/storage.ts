@@ -1,12 +1,12 @@
-import { supabase } from './supabase';
+import { db } from './backend';
 
 export const BUCKET_NAME = 'files';
 
 async function ensureBucket(): Promise<void> {
   try {
-    const { data: buckets } = await supabase.storage.listBuckets();
+    const { data: buckets } = await db.storage.listBuckets();
     if (!buckets?.find(b => b.name === BUCKET_NAME)) {
-      await supabase.storage.createBucket(BUCKET_NAME, { public: true });
+      await db.storage.createBucket(BUCKET_NAME, { public: false });
     }
   } catch {
     // Silently fail — bucket may already exist or require admin privileges
@@ -14,7 +14,7 @@ async function ensureBucket(): Promise<void> {
 }
 
 /**
- * Uploads a file to Supabase Storage and returns its public URL.
+ * Uploads a file to the storage bucket ("files") and returns its URL.
  */
 export async function uploadFile(
   path: string,
@@ -28,7 +28,7 @@ export async function uploadFile(
     ? new File([file], path.split('/').pop() || 'file', { type: file.type || options?.contentType })
     : file as File;
 
-  const { error: uploadError } = await supabase.storage
+  const { error: uploadError } = await db.storage
     .from(BUCKET_NAME)
     .upload(path, uploadTarget, {
       upsert: options?.upsert ?? true,
@@ -44,23 +44,23 @@ export async function uploadFile(
       (uploadError as any).statusCode === 404 ||
       (uploadError as any).error === 'Bucket not found'
     ) {
-      throw new Error('Storage bucket not found. Please create the "files" bucket in Supabase Storage.');
+      throw new Error('Storage bucket not found. Please create the "files" bucket in Firebase Storage.');
     }
     if (msg.includes('row-level security') || (uploadError as any).statusCode === 403) {
-      throw new Error('Storage permission denied. Please run fix_files_rls.sql in your Supabase SQL Editor.');
+      throw new Error('Storage permission denied. Check the Firebase Storage security rules (storage.rules).');
     }
     throw uploadError;
   }
 
-  const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
+  const { data } = db.storage.from(BUCKET_NAME).getPublicUrl(path);
   return `${data.publicUrl}?t=${Date.now()}`;
 }
 
 /**
- * Deletes a file from Supabase Storage.
+ * Deletes a file from the storage bucket.
  */
 export async function deleteFile(path: string): Promise<void> {
-  const { error } = await supabase.storage.from(BUCKET_NAME).remove([path]);
+  const { error } = await db.storage.from(BUCKET_NAME).remove([path]);
   if (error) console.warn('Storage delete failed (non-critical):', error);
 }
 
@@ -68,6 +68,6 @@ export async function deleteFile(path: string): Promise<void> {
  * Gets the public URL for a stored file.
  */
 export function getPublicUrl(path: string): string {
-  const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
+  const { data } = db.storage.from(BUCKET_NAME).getPublicUrl(path);
   return data.publicUrl;
 }

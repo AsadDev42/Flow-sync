@@ -12,9 +12,10 @@ export interface Database {
       projects: { Row: Project; Insert: Partial<Project>; Update: Partial<Project>; Relationships: [] };
       project_members: { Row: ProjectMember; Insert: Partial<ProjectMember>; Update: Partial<ProjectMember>; Relationships: [] };
       tasks: { Row: Task; Insert: Partial<Task>; Update: Partial<Task>; Relationships: [] };
+      kanban_columns: { Row: KanbanColumn; Insert: Partial<KanbanColumn>; Update: Partial<KanbanColumn>; Relationships: [] };
       subtasks: { Row: Subtask; Insert: Partial<Subtask>; Update: Partial<Subtask>; Relationships: [] };
       task_comments: { Row: TaskComment; Insert: Partial<TaskComment>; Update: Partial<TaskComment>; Relationships: [] };
-      task_attachments: { Row: any; Insert: any; Update: any; Relationships: [] };
+      task_attachments: { Row: TaskAttachment; Insert: Partial<TaskAttachment>; Update: Partial<TaskAttachment>; Relationships: [] };
       channels: { Row: Channel; Insert: Partial<Channel>; Update: Partial<Channel>; Relationships: [] };
       channel_members: { Row: ChannelMember; Insert: Partial<ChannelMember>; Update: Partial<ChannelMember>; Relationships: [] };
       messages: { Row: Message; Insert: Partial<Message>; Update: Partial<Message>; Relationships: [] };
@@ -127,6 +128,7 @@ export interface ProjectMember {
   id: string;
   project_id: string;
   user_id: string;
+  workspace_id?: string;
   role?: string;
   profiles?: Profile;
 }
@@ -134,6 +136,8 @@ export interface ProjectMember {
 export interface Task {
   id: string;
   project_id: string;
+  workspace_id?: string;
+  column_id?: string;
   title: string;
   description?: string;
   status?: string;
@@ -145,10 +149,34 @@ export interface Task {
   estimated_hours?: number;
   is_archived?: boolean;
   position?: number;
+  tags?: string[];
   created_at?: string;
   updated_at?: string;
   profiles?: Profile;
   projects?: { name: string };
+}
+
+export interface KanbanColumn {
+  id: string;
+  project_id: string;
+  workspace_id: string;
+  name: string;
+  status_key: string;
+  position: number;
+  color?: string;
+  created_at?: string;
+}
+
+export interface TaskAttachment {
+  id: string;
+  task_id: string;
+  workspace_id?: string;
+  file_name: string;
+  file_url?: string;
+  file_size?: number;
+  file_type?: string;
+  uploaded_by?: string;
+  created_at?: string;
 }
 
 export interface Subtask {

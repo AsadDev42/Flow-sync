@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
+import { db as repoDb } from "@/lib/db";
+import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, Trash2, Search, Filter, MessageSquare, CheckSquare, Folder, Calendar as CalendarIcon, UserPlus, Info } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,75 +25,76 @@ export default function Notifications() {
     if (!activeWorkspace) return;
     loadNotifications();
 
-    const subscription = supabase
-      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
         loadNotifications();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(subscription);
+      db.removeChannel(subscription);
     };
   }, [activeWorkspace]);
 
   const loadNotifications = async () => {
     if (!activeWorkspace) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) return;
 
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('workspace_id', activeWorkspace.id)
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
+      const data = await (repoDb as any).notifications.list(activeWorkspace.id, user.id);
       setNotifications(data || []);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load notifications", err);
+      toast.error(err?.message || "Failed to load notifications");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleMarkRead = async (id: string) => {
+  // Returns true only when the write actually succeeded — local state is
+  // updated after success, never optimistically on a failed write (B33).
+  const handleMarkRead = async (id: string): Promise<boolean> => {
     try {
-      await supabase.from('notifications').update({ is_read: true } as any).eq('id', id);
+      await (repoDb as any).notifications.markRead(id);
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
-    } catch (err) {
+      return true;
+    } catch (err: any) {
       console.error(err);
+      toast.error(err?.message || "Failed to mark notification as read");
+      return false;
     }
   };
 
   const handleMarkAllRead = async () => {
     if (!activeWorkspace) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) return;
-      await supabase.from('notifications').update({ is_read: true } as any).eq('workspace_id', activeWorkspace.id).eq('user_id', user.id);
+      await (repoDb as any).notifications.markAllRead(activeWorkspace.id, user.id);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
       toast.success("All notifications marked as read");
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast.error(err?.message || "Failed to mark all notifications as read");
     }
   };
 
   const handleDelete = async (id: string) => {
     try {
-      await supabase.from('notifications').delete().eq('id', id);
+      await (repoDb as any).notifications.delete(id);
       setNotifications(prev => prev.filter(n => n.id !== id));
       toast.success("Notification deleted");
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast.error(err?.message || "Failed to delete notification");
     }
   };
 
-  const handleClick = (notif: any) => {
+  const handleClick = async (notif: any) => {
     if (!notif.is_read) {
-      handleMarkRead(notif.id);
+      const ok = await handleMarkRead(notif.id);
+      if (!ok) return;
     }
     if (notif.link) {
       navigate(notif.link);
@@ -183,9 +186,15 @@ export default function Notifications() {
           </div>
         ) : (
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {filteredNotifications.map((notif) => (
-              <div 
-                key={notif.id} 
+              <motion.div
+                key={notif.id}
+                layout
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0 }}
+                transition={{ type: "spring", stiffness: 320, damping: 28 }}
                 className={`p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex gap-4 cursor-pointer relative group ${!notif.is_read ? 'bg-primary/5' : ''}`}
                 onClick={() => handleClick(notif)}
               >
@@ -220,8 +229,9 @@ export default function Notifications() {
                 {!notif.is_read && (
                   <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary rounded-r-full" />
                 )}
-              </div>
+              </motion.div>
             ))}
+            </AnimatePresence>
           </div>
         )}
       </div>

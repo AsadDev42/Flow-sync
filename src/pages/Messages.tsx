@@ -11,10 +11,11 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { motion } from "framer-motion";
 
 import { db } from "@/lib/db";
 import { copyToClipboard } from "@/lib/utils";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { uploadFile } from "@/lib/storage";
 
 export default function Messages() {
@@ -27,9 +28,65 @@ export default function Messages() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isCreateDmOpen, setIsCreateDmOpen] = useState(false);
   const [newDmName, setNewDmName] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
+  const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  // SOD / EOD (B18)
+  const [sodOpen, setSodOpen] = useState(false);
+  const [eodOpen, setEodOpen] = useState(false);
+  const [sodData, setSodData] = useState({ goals: '', priorities: '', blockers: '' });
+  const [eodData, setEodData] = useState({ completed: '', pending: '', hours: '' });
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  // Video recording (B19)
+  const [videoState, setVideoState] = useState<'idle' | 'recording' | 'preview'>('idle');
+  const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const videoStreamRef = useRef<MediaStream | null>(null);
+  const videoRecorderRef = useRef<MediaRecorder | null>(null);
+  const videoChunksRef = useRef<Blob[]>([]);
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const formatMsg = (m: any) => ({
+    id: m.id, created_at: m.created_at, user_id: m.user_id,
+    user: m.profiles?.name || 'Unknown',
+    time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    content: m.content || '',
+    avatar: (m.profiles?.name || 'U').substring(0, 2).toUpperCase(),
+    isMe: currentUser?.id === m.user_id,
+    type: m.message_type || 'text', fileUrl: m.file_url,
+    replyTo: m.parent ? { user: m.parent.profiles?.name || 'Someone', content: m.parent.content || 'Attachment' } : null,
+    attachments: m.file_url ? [{ name: m.file_name || 'Attachment', url: m.file_url }] : [],
+    reactions: m.message_reactions || [], is_pinned: m.is_pinned
+  });
+  const mergeMessages = (incoming: any[]) => {
+    setMessages(prev => {
+      const map = new Map(prev.map((x: any) => [x.id, x]));
+      for (const raw of incoming) {
+        const f = raw && raw.user_id !== undefined && !raw.avatar ? formatMsg(raw) : raw;
+        if (f && f.id) map.set(f.id, { ...map.get(f.id), ...f });
+      }
+      return Array.from(map.values()).sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+    });
+  };
+  const refreshUnread = async () => {
+    if (!activeWorkspace) return;
+    try {
+      const fn = (db.channels as any).unreadCounts;
+      if (typeof fn === 'function') { const c = await fn(activeWorkspace.id); if (c) setUnreadCounts(c); }
+    } catch (e) { console.error('unreadCounts failed', e); }
+  };
+  const presenceFor = (dm: any) => {
+    const otherId = dm.channel_members?.find((m: any) => m.user_id !== currentUser?.id)?.user_id;
+    const member = teamMembers.find((m: any) => m.id === otherId);
+    const status = (member as any)?.status || 'Offline';
+    const cls = status === 'Online' || status === 'Working' ? 'bg-emerald-500' : status === 'In Meeting' || status === 'Away' ? 'bg-amber-500' : 'bg-muted-foreground';
+    return { status, cls };
+  };
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    client.auth.getUser().then(({ data: { user } }) => {
       if (user) setCurrentUser(user);
     });
   }, []);
@@ -44,16 +101,23 @@ export default function Messages() {
       loadMessages(activeChat.id);
       db.channels.updateLastRead(activeChat.id).catch(console.error);
       
-      const subscription = supabase
-        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, payload => {
-          loadMessages(activeChat.id);
+      const subscription = client        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, (payload: any) => {
+          if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+            setMessages(prev => prev.filter((x: any) => x.id !== payload.old.id));
+          } else if (payload?.new?.id) {
+            mergeMessages([payload.new]);
+          } else {
+            loadMessages(activeChat.id);
+          }
           db.channels.updateLastRead(activeChat.id).catch(console.error);
+          setUnreadCounts(prev => ({ ...prev, [activeChat.id]: 0 }));
+          refreshUnread();
         })
         .subscribe();
 
       return () => {
-        supabase.removeChannel(subscription);
+        client.removeChannel(subscription);
       };
     }
   }, [activeChat]);
@@ -65,18 +129,18 @@ export default function Messages() {
       const formattedDms = data.map((dm: any) => {
         const otherMember = dm.channel_members?.find((m: any) => m.user_id !== currentUser?.id);
         const name = otherMember?.profiles?.name || dm.name || 'Unknown User';
-        const myMember = dm.channel_members?.find((m: any) => m.user_id === currentUser?.id);
-        const lastRead = 0;
-        const unreadCount = 0;
         return {
           ...dm,
           displayName: name,
-          avatar: name.substring(0, 2).toUpperCase(),
-          unreadCount
+          avatar: name.substring(0, 2).toUpperCase()
         };
       });
       
       setDms(formattedDms);
+      try {
+        const fn = (db.channels as any).unreadCounts;
+        if (typeof fn === 'function') { const c = await fn(activeWorkspace.id); if (c) setUnreadCounts(c); }
+      } catch (e) { console.error('unreadCounts failed', e); }
       if (formattedDms.length > 0 && !activeChat) {
         setActiveChat(formattedDms[0]);
       }
@@ -155,6 +219,11 @@ export default function Messages() {
 
   const [newMessage, setNewMessage] = useState("");
   const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'reports'>('chat');
+  useEffect(() => {
+    if (activeTab === 'tasks' && activeWorkspace) {
+      db.tasks.listWorkspaceTasks(activeWorkspace.id).then((t: any) => setWorkspaceTasks(t || [])).catch(console.error);
+    }
+  }, [activeTab, activeWorkspace]);
   const [attachments, setAttachments] = useState<{name: string, type: 'file' | 'image', url: string}[]>([]);
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [editingMessage, setEditingMessage] = useState<any>(null);
@@ -181,10 +250,11 @@ export default function Messages() {
     
     try {
       if (editingMessage) {
-        await db.messages.update(editingMessage.id, { content });
+        const updated = await db.messages.update(editingMessage.id, { content });
+        if (updated) mergeMessages([{ ...updated, profiles: { name: userProfile?.name || 'You' } }]);
         setEditingMessage(null);
       } else {
-        await db.messages.create({
+        const created = await db.messages.create({
           channel_id: activeChat.id,
           user_id: currentUser.id,
           content: content,
@@ -193,6 +263,10 @@ export default function Messages() {
           file_name: attachments.length > 0 ? attachments[0].name : null,
           parent_id: replyContext?.id || replyingTo?.id || null
         });
+        if (created) {
+          const row = Array.isArray(created) ? created[0] : created;
+          if (row) mergeMessages([{ ...row, profiles: row.profiles || { name: userProfile?.name || 'You' }, parent: row.parent || (replyingTo ? { content: replyingTo.content, profiles: { name: replyingTo.user } } : null) }]);
+        }
       }
       
       if (type === 'text') {
@@ -209,8 +283,8 @@ export default function Messages() {
     if (!messageToDelete) return;
     try {
       await db.messages.delete(messageToDelete.id);
+      setMessages(prev => prev.filter((x: any) => x.id !== messageToDelete.id));
       toast.success("Message deleted");
-      if (activeChat) loadMessages(activeChat.id);
       setMessageToDelete(null);
     } catch (error: any) {
       toast.error("Failed to delete message: " + error.message);
@@ -220,10 +294,100 @@ export default function Messages() {
   const handlePinMessage = async (msgId: string, isPinned: boolean) => {
     try {
       await db.messages.update(msgId, { is_pinned: !isPinned });
+      setMessages(prev => prev.map((x: any) => x.id === msgId ? { ...x, is_pinned: !isPinned } : x));
       toast.success(isPinned ? "Message unpinned" : "Message pinned");
-      if (activeChat) loadMessages(activeChat.id);
     } catch (error: any) {
       toast.error("Failed to pin message: " + error.message);
+    }
+  };
+
+  const submitSod = async () => {
+    if (!activeWorkspace || !currentUser) return;
+    setReportSubmitting(true);
+    try {
+      const notes = [`Goals: ${sodData.goals}`, `Priorities: ${sodData.priorities}`, `Blockers: ${sodData.blockers}`].join('\n');
+      await db.timeEntries.create({
+        workspace_id: activeWorkspace.id,
+        user_id: currentUser.id,
+        type: 'sod',
+        start_time: new Date().toISOString(),
+        description: notes,
+        notes
+      });
+      toast.success('SOD Report submitted!');
+      setSodData({ goals: '', priorities: '', blockers: '' });
+      setSodOpen(false);
+    } catch (e: any) {
+      toast.error('Failed to submit SOD report: ' + (e?.message || String(e)));
+    } finally { setReportSubmitting(false); }
+  };
+  const submitEod = async () => {
+    if (!activeWorkspace || !currentUser) return;
+    setReportSubmitting(true);
+    try {
+      const notes = [`Completed: ${eodData.completed}`, `Pending: ${eodData.pending}`, `Hours worked: ${eodData.hours}`].join('\n');
+      await db.timeEntries.create({
+        workspace_id: activeWorkspace.id,
+        user_id: currentUser.id,
+        type: 'eod',
+        start_time: new Date().toISOString(),
+        end_time: new Date().toISOString(),
+        description: notes,
+        notes
+      });
+      toast.success('EOD Report submitted!');
+      setEodData({ completed: '', pending: '', hours: '' });
+      setEodOpen(false);
+    } catch (e: any) {
+      toast.error('Failed to submit EOD report: ' + (e?.message || String(e)));
+    } finally { setReportSubmitting(false); }
+  };
+  // B19 real video recording
+  const startVideoRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      videoStreamRef.current = stream;
+      videoChunksRef.current = [];
+      const rec = new MediaRecorder(stream);
+      videoRecorderRef.current = rec;
+      rec.ondataavailable = (e) => { if (e.data.size > 0) videoChunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        const blob = new Blob(videoChunksRef.current, { type: 'video/webm' });
+        setVideoBlob(blob);
+        setVideoUrl(URL.createObjectURL(blob));
+        setVideoState('preview');
+      };
+      setVideoState('recording');
+      setTimeout(() => { if (liveVideoRef.current) { liveVideoRef.current.srcObject = stream; liveVideoRef.current.play().catch(() => {}); } }, 50);
+      rec.start();
+    } catch (err) {
+      console.error('Camera access failed', err);
+      toast.error('Could not access camera');
+      setVideoState('idle');
+    }
+  };
+  const stopVideoRecording = () => {
+    if (videoRecorderRef.current && videoRecorderRef.current.state !== 'inactive') videoRecorderRef.current.stop();
+    videoStreamRef.current?.getTracks().forEach(t => t.stop());
+  };
+  const cancelVideo = () => {
+    stopVideoRecording();
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    setVideoBlob(null); setVideoUrl(null); setVideoState('idle');
+  };
+  const sendVideo = async () => {
+    if (!videoBlob || !activeWorkspace) return;
+    try {
+      let url = videoUrl || '';
+      try {
+        const filePath = `dm-files/${activeWorkspace.id}/video_${Date.now()}.webm`;
+        url = await uploadFile(filePath, videoBlob, { upsert: false, contentType: 'video/webm' });
+      } catch (e) { console.error('Video upload fell back to local preview URL', e); }
+      await handleSendMessage('Video message', 'video', url);
+      setVideoBlob(null); setVideoUrl(null); setVideoState('idle');
+      toast.success('Video message sent');
+    } catch (e: any) {
+      toast.error('Failed to send video: ' + (e?.message || String(e)));
     }
   };
 
@@ -368,7 +532,7 @@ export default function Messages() {
         <div className="p-4 border-b border-border/50">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input placeholder="Search messages..." onChange={() => {}} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
+            <Input placeholder="Search messages..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
           </div>
         </div>
 
@@ -405,10 +569,13 @@ export default function Messages() {
                 </Dialog>
               </div>
               <div className="space-y-0.5">
-                {dms.map((dm) => (
-                  <button 
-                    key={dm.id} 
-                    onClick={() => setActiveChat(dm)}
+                {dms.filter((dm: any) => !searchQuery.trim() || (dm.displayName || '').toLowerCase().includes(searchQuery.trim().toLowerCase())).map((dm) => {
+                  const unread = activeChat?.id === dm.id ? 0 : (unreadCounts[dm.id] || 0);
+                  const presence = presenceFor(dm);
+                  return (
+                  <button
+                    key={dm.id}
+                    onClick={() => { setActiveChat(dm); setUnreadCounts(prev => ({ ...prev, [dm.id]: 0 })); }}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                   >
                     <span className="flex items-center">
@@ -416,19 +583,16 @@ export default function Messages() {
                         <Avatar className="h-5 w-5">
                           <AvatarFallback className="text-[8px] bg-accent/20 text-accent">{dm.avatar}</AvatarFallback>
                         </Avatar>
-                        <span className={`absolute bottom-0 right-0 w-1.5 h-1.5 rounded-full border border-background bg-green-500`} />
+                        <span title={presence.status} className={`absolute bottom-0 right-0 w-1.5 h-1.5 rounded-full border border-background ${presence.cls}`} />
                       </div>
-                      <span className={dm.unreadCount > 0 && activeChat?.id !== dm.id ? 'font-bold text-foreground' : ''}>
-                        {dm.displayName}
-                      </span>
+                      <span className={unread > 0 ? 'font-bold text-foreground' : ''}>{dm.displayName}</span>
                     </span>
-                    {dm.unreadCount > 0 && activeChat?.id !== dm.id && (
-                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-accent text-white border-0">
-                        {dm.unreadCount}
-                      </Badge>
+                    {unread > 0 && (
+                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-accent text-white border-0">{unread}</Badge>
                     )}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -470,7 +634,7 @@ export default function Messages() {
                 </div>
               )}
               {messages.map((msg) => (
-                <div key={msg.id} className="flex gap-4 group relative items-start">
+                <motion.div key={msg.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
                   <Avatar className="h-10 w-10 shrink-0 shadow-sm mt-1">
                     {msg.isMe && userProfile?.avatarUrl ? (
                       <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
@@ -508,11 +672,13 @@ export default function Messages() {
                         <div className="flex items-center gap-3 w-48">
                           <audio src={msg.fileUrl} controls className="w-full h-8" />
                         </div>
+                      ) : msg.type === 'video' && msg.fileUrl ? (
+                        <video src={msg.fileUrl} controls className="max-w-xs rounded-lg border border-border/50" />
                       ) : (
                         <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{renderMessageContent(msg.content)}</p>
                       )}
                     </div>
-                    
+
                     {msg.reactions && msg.reactions.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1 px-1">
                         {Object.entries(
@@ -521,7 +687,7 @@ export default function Messages() {
                             return acc;
                           }, {})
                         ).map(([emoji, count]: any) => (
-                          <button 
+                          <button
                             key={emoji}
                             onClick={() => handleAddReaction(msg.id, emoji)}
                             className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 border border-border/50 hover:bg-accent/10 hover:border-accent/30 transition-colors text-xs"
@@ -535,6 +701,16 @@ export default function Messages() {
                   </div>
                   
                   <div className="absolute right-0 top-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Smile className="h-4 w-4" /></Button>
+                      </PopoverTrigger>
+                      <PopoverContent side="top" align="end" className="w-auto p-2 flex gap-1 rounded-xl">
+                        {emojis.map(e => (
+                          <button key={e} onClick={() => handleAddReaction(msg.id, e)} className="w-8 h-8 flex items-center justify-center hover:bg-muted rounded-lg text-lg transition-colors">{e}</button>
+                        ))}
+                      </PopoverContent>
+                    </Popover>
                     <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -557,10 +733,33 @@ export default function Messages() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
-                </div>
+                </motion.div>
               ))}
             </div>
 
+            {videoState !== 'idle' && (
+              <div className="mx-4 mt-4 p-3 rounded-2xl border border-border/50 bg-card space-y-3">
+                {videoState === 'recording' ? (
+                  <>
+                    <video ref={liveVideoRef} autoPlay muted playsInline className="w-full max-w-sm rounded-xl bg-black aspect-video" />
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
+                      <span className="text-sm font-medium text-foreground">Recording video…</span>
+                      <Button size="sm" onClick={stopVideoRecording} className="ml-auto rounded-lg"><Square className="w-3 h-3 mr-2" /> Stop</Button>
+                      <Button size="sm" variant="ghost" onClick={cancelVideo} className="rounded-lg">Cancel</Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {videoUrl && <video src={videoUrl} controls className="w-full max-w-sm rounded-xl bg-black aspect-video" />}
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" onClick={sendVideo} className="rounded-lg bg-accent text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
+                      <Button size="sm" variant="ghost" onClick={cancelVideo} className="rounded-lg">Discard</Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <div className="p-4 bg-card border-t border-border/50">
               {editingMessage ? (
                 <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg flex items-center justify-between border-l-4 border-accent">
@@ -610,8 +809,16 @@ export default function Messages() {
                         </>
                       ) : (
                         <>
-                          <Button variant="ghost" size="icon" onClick={() => { setRecordingState('recording'); setRecordingTime(0); }} className="h-8 w-8 text-primary hover:bg-primary/10"><Mic className="w-4 h-4" /></Button>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10"><Play className="w-4 h-4" /></Button>
+                          <Button variant="ghost" size="icon" onClick={() => { cancelRecording(); startRecording(); }} className="h-8 w-8 text-primary hover:bg-primary/10"><Mic className="w-4 h-4" /></Button>
+                          <Button variant="ghost" size="icon" onClick={() => {
+                            if (!audioBlob) return;
+                            if (isPlayingPreview && previewAudioRef.current) { previewAudioRef.current.pause(); setIsPlayingPreview(false); return; }
+                            const url = URL.createObjectURL(audioBlob);
+                            const audio = new Audio(url);
+                            previewAudioRef.current = audio;
+                            audio.onended = () => { setIsPlayingPreview(false); URL.revokeObjectURL(url); };
+                            audio.play().then(() => setIsPlayingPreview(true)).catch(() => toast.error('Could not play voice note'));
+                          }} className="h-8 w-8 text-primary hover:bg-primary/10">{isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}</Button>
                         </>
                       )}
                       <Button variant="ghost" size="icon" onClick={cancelRecording} className="h-8 w-8 text-destructive hover:bg-destructive/10"><X className="w-4 h-4" /></Button>
@@ -639,7 +846,7 @@ export default function Messages() {
                             <DropdownMenuItem onClick={() => imageInputRef.current?.click()}>
                               <ImageIcon className="w-4 h-4 mr-2" /> Upload Image
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { setRecordingState('recording'); setRecordingTime(0); }}>
+                            <DropdownMenuItem onClick={() => startVideoRecording()}>
                               <VideoIcon className="w-4 h-4 mr-2" /> Record Video
                             </DropdownMenuItem>
                           </DropdownMenuContent>
@@ -701,12 +908,18 @@ export default function Messages() {
                 <Button onClick={() => window.location.href = '/tasks'} className="bg-accent hover:bg-accent/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Create Task</Button>
               </div>
               
-              <div className="flex-1 flex items-center justify-center">
-                <div className="text-center text-muted-foreground">
-                  <CheckSquare className="w-12 h-12 mx-auto mb-4 opacity-20" />
-                  <p>No tasks for this channel yet.</p>
+              {workspaceTasks.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center"><div className="text-center text-muted-foreground"><CheckSquare className="w-12 h-12 mx-auto mb-4 opacity-20" /><p>No tasks in this workspace yet.</p></div></div>
+              ) : (
+                <div className="space-y-2">
+                  {workspaceTasks.map((t: any) => (
+                    <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border border-border/50 bg-card">
+                      <div><p className="text-sm font-medium text-foreground">{t.title}</p><p className="text-xs text-muted-foreground">{t.projects?.name || ''}{t.profiles?.name ? ` · ${t.profiles.name}` : ''}</p></div>
+                      <Badge variant="secondary" className="text-xs">{t.status || 'To Do'}</Badge>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -717,12 +930,18 @@ export default function Messages() {
                 <Button onClick={() => fileInputRef.current?.click()} className="bg-accent hover:bg-accent/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Upload File</Button>
               </div>
               
-              <div className="flex-1 flex items-center justify-center">
-                <div className="text-center text-muted-foreground">
-                  <FileText className="w-12 h-12 mx-auto mb-4 opacity-20" />
-                  <p>No files shared in this channel yet.</p>
-                </div>
-              </div>
+              {(() => {
+                const files = messages.flatMap((m: any) => (m.attachments || []).map((a: any) => ({ ...a, from: m.user, time: m.time })));
+                return files.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center"><div className="text-center text-muted-foreground"><FileText className="w-12 h-12 mx-auto mb-4 opacity-20" /><p>No files shared in this conversation yet.</p></div></div>
+                ) : (
+                  <div className="space-y-2">
+                    {files.map((f: any, i: number) => (
+                      <a key={i} href={f.url} target="_blank" rel="noreferrer" className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 text-accent" /><span className="text-sm font-medium text-foreground">{f.name}</span><span className="text-xs text-muted-foreground ml-auto">{f.from} · {f.time}</span></a>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -731,7 +950,7 @@ export default function Messages() {
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Channel Reports</h3>
                 <div className="flex gap-2">
-                  <Dialog>
+                  <Dialog open={sodOpen} onOpenChange={setSodOpen}>
                     <DialogTrigger asChild>
                       <Button variant="outline" className="rounded-xl shadow-sm">SOD Report</Button>
                     </DialogTrigger>
@@ -742,22 +961,22 @@ export default function Messages() {
                       <div className="space-y-4 py-4">
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Today's Goals</label>
-                          <Input placeholder="What are you working on today?" className="bg-background/50" />
+                          <Input value={sodData.goals} onChange={(e) => setSodData({ ...sodData, goals: e.target.value })} placeholder="What are you working on today?" className="bg-background/50" />
                         </div>
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Priorities</label>
-                          <Input placeholder="Top priorities?" className="bg-background/50" />
+                          <Input value={sodData.priorities} onChange={(e) => setSodData({ ...sodData, priorities: e.target.value })} placeholder="Top priorities?" className="bg-background/50" />
                         </div>
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Blockers</label>
-                          <Input placeholder="Any blockers?" className="bg-background/50" />
+                          <Input value={sodData.blockers} onChange={(e) => setSodData({ ...sodData, blockers: e.target.value })} placeholder="Any blockers?" className="bg-background/50" />
                         </div>
-                        <Button className="w-full" onClick={() => toast.success("SOD Report submitted!")}>Submit SOD Report</Button>
+                        <Button className="w-full" disabled={reportSubmitting} onClick={submitSod}>Submit SOD Report</Button>
                       </div>
                     </DialogContent>
                   </Dialog>
                   
-                  <Dialog>
+                  <Dialog open={eodOpen} onOpenChange={setEodOpen}>
                     <DialogTrigger asChild>
                       <Button variant="outline" className="rounded-xl shadow-sm">EOD Report</Button>
                     </DialogTrigger>
@@ -768,28 +987,27 @@ export default function Messages() {
                       <div className="space-y-4 py-4">
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Completed Tasks</label>
-                          <Input placeholder="What did you complete?" className="bg-background/50" />
+                          <Input value={eodData.completed} onChange={(e) => setEodData({ ...eodData, completed: e.target.value })} placeholder="What did you complete?" className="bg-background/50" />
                         </div>
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Pending Tasks</label>
-                          <Input placeholder="What's left for tomorrow?" className="bg-background/50" />
+                          <Input value={eodData.pending} onChange={(e) => setEodData({ ...eodData, pending: e.target.value })} placeholder="What's left for tomorrow?" className="bg-background/50" />
                         </div>
                         <div className="space-y-2">
                           <label className="text-sm font-medium">Hours Worked</label>
-                          <Input type="number" placeholder="e.g. 8" className="bg-background/50" />
+                          <Input type="number" value={eodData.hours} onChange={(e) => setEodData({ ...eodData, hours: e.target.value })} placeholder="e.g. 8" className="bg-background/50" />
                         </div>
-                        <Button className="w-full" onClick={() => toast.success("EOD Report submitted!")}>Submit EOD Report</Button>
+                        <Button className="w-full" disabled={reportSubmitting} onClick={submitEod}>Submit EOD Report</Button>
                       </div>
                     </DialogContent>
                   </Dialog>
                 </div>
               </div>
               
-              <div className="flex-1 flex items-center justify-center">
-                <div className="text-center text-muted-foreground">
-                  <FileText className="w-12 h-12 mx-auto mb-4 opacity-20" />
-                  <p>No reports submitted yet.</p>
-                </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                <div className="p-4 rounded-2xl border border-border/50 bg-card"><p className="text-2xl font-bold text-foreground">{messages.length}</p><p className="text-xs text-muted-foreground mt-1">Messages in this conversation</p></div>
+                <div className="p-4 rounded-2xl border border-border/50 bg-card"><p className="text-2xl font-bold text-foreground">{messages.filter((m: any) => m.created_at && new Date(m.created_at).getTime() >= Date.now() - 7 * 24 * 60 * 60 * 1000).length}</p><p className="text-xs text-muted-foreground mt-1">Messages this week</p></div>
+                <div className="p-4 rounded-2xl border border-border/50 bg-card"><p className="text-2xl font-bold text-foreground">{messages.filter((m: any) => m.is_pinned).length}</p><p className="text-xs text-muted-foreground mt-1">Pinned messages</p></div>
               </div>
             </div>
           )}

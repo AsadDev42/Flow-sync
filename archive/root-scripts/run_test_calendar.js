@@ -1,0 +1,1 @@
+console.log(require('child_process').execSync('node test_calendar.js').toString());
