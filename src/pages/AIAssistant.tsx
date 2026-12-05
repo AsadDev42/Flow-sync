@@ -66,15 +66,14 @@ export default function AIAssistant() {
   const fetchChats = async () => {
     try {
       setLoading(true);
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (!user || !activeWorkspace) {
         loadLocalChats();
         return;
       }
 
-      const { data: conversations, error } = await supabase
-        .from('ai_conversations')
+      const { data: conversations, error } = await backendDb.from('ai_conversations')
         .select('*')
         .eq('workspace_id', activeWorkspace.id)
         .eq('user_id', user.id)
@@ -146,9 +145,8 @@ export default function AIAssistant() {
     // Skip local chats — messages are already in state
     if (chatId.startsWith('local-')) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data, error } = await supabase
-        .from('ai_messages')
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data, error } = await backendDb.from('ai_messages')
         .select('*')
         .eq('conversation_id', chatId)
         .order('created_at', { ascending: true });
@@ -198,12 +196,12 @@ export default function AIAssistant() {
       messages: [{ role: "assistant", content: "Hi! How can I help you today?" }]
     };
 
-    // Try Supabase first, fall back to local
+    // Try the backend first, fall back to local
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (user && activeWorkspace) {
-        const { data, error } = await supabase.from('ai_conversations').insert({
+        const { data, error } = await backendDb.from('ai_conversations').insert({
           workspace_id: activeWorkspace.id,
           user_id: user.id,
           title: "New Chat"
@@ -231,8 +229,8 @@ export default function AIAssistant() {
     setChats(updated);
     saveLocalChats(updated);
     try {
-      const { supabase } = await import('@/lib/supabase');
-      await supabase.from('ai_conversations').update({ title: newTitle }).eq('id', id);
+      const { db: backendDb } = await import('@/lib/backend');
+      await backendDb.from('ai_conversations').update({ title: newTitle }).eq('id', id);
     } catch (err) {
       // silently ignore if table doesn't exist
     }
@@ -249,8 +247,8 @@ export default function AIAssistant() {
       if (activeChatId === id) setActiveChatId(remaining[0]?.id || null);
     }
     try {
-      const { supabase } = await import('@/lib/supabase');
-      await supabase.from('ai_conversations').delete().eq('id', id);
+      const { db: backendDb } = await import('@/lib/backend');
+      await backendDb.from('ai_conversations').delete().eq('id', id);
     } catch (err) {
       // silently ignore
     }
@@ -301,15 +299,15 @@ export default function AIAssistant() {
         return updated;
       });
 
-      // Silently try to save to Supabase
-      import('@/lib/supabase').then(({ supabase }) => {
+      // Silently try to save to the backend
+      import('@/lib/backend').then(({ db: backendDb }) => {
         if (!activeChat.id.startsWith('local-')) {
-          supabase.from('ai_messages').insert([
+          backendDb.from('ai_messages').insert([
             { conversation_id: activeChat.id, role: 'user', content: text },
             { conversation_id: activeChat.id, role: 'assistant', content: aiResponseText }
           ]).then(() => {});
           if (isFirstUserMessage) {
-            supabase.from('ai_conversations').update({ title: newTitle }).eq('id', activeChat.id).then(() => {});
+            backendDb.from('ai_conversations').update({ title: newTitle }).eq('id', activeChat.id).then(() => {});
           }
         }
       }).catch(() => {});
@@ -344,8 +342,8 @@ export default function AIAssistant() {
         toast({ description: "Task created successfully!" });
       } else if (pendingAction.action === 'schedule_meeting') {
         const { db } = await import('@/lib/db');
-        const { supabase } = await import('@/lib/supabase');
-        const { data: { user } } = await supabase.auth.getUser();
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data: { user } } = await backendDb.auth.getUser();
         await db.calendar.create({
           title: pendingAction.payload.title,
           description: pendingAction.payload.description,
@@ -356,9 +354,9 @@ export default function AIAssistant() {
         }, []);
         toast({ description: "Meeting scheduled successfully!" });
       } else if (pendingAction.action === 'create_reminder') {
-        const { supabase } = await import('@/lib/supabase');
-        const { data: { user } } = await supabase.auth.getUser();
-        await supabase.from('reminders').insert({
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data: { user } } = await backendDb.auth.getUser();
+        await backendDb.from('reminders').insert({
           workspace_id: activeWorkspace?.id,
           user_id: user?.id,
           title: pendingAction.payload.title,
