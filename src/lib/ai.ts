@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { db as client } from './backend';
 import { db } from './db';
 
 interface AIProvider {
@@ -30,7 +30,7 @@ export const getWorkspaceContext = async (workspaceId: string) => {
     
     let tasksList = [];
     if (projectIds.length > 0) {
-      const { data } = await supabase.from('tasks').select('*').in('project_id', projectIds);
+      const { data } = await client.from('tasks').select('*').in('project_id', projectIds);
       tasksList = data || [];
     }
 
@@ -39,9 +39,9 @@ export const getWorkspaceContext = async (workspaceId: string) => {
     const filesList = await db.files.list(workspaceId).catch(() => []);
     
     let remindersList = [];
-    const { data: user } = await supabase.auth.getUser();
+    const { data: user } = await client.auth.getUser();
     if (user?.user) {
-      const { data } = await supabase.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', user.user.id);
+      const { data } = await client.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', user.user.id);
       remindersList = data || [];
     }
 

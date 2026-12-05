@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { Search, Zap, CheckCircle2, XCircle, RefreshCw, Settings2, Unlink, Link, Plus, AlertCircle } from "lucide-react";
 
 interface IntegrationDef {
@@ -85,8 +85,7 @@ export default function Integrations() {
     if (!activeWorkspace) return;
     setIsLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('integrations')
+      const { data, error } = await db        .from('integrations')
         .select('*')
         .eq('workspace_id', activeWorkspace.id);
 
@@ -106,15 +105,14 @@ export default function Integrations() {
     if (!selectedIntegration || !activeWorkspace) return;
     setIsConnecting(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
       const config: any = {};
       if (selectedIntegration.authType === 'apikey') config.api_key = apiKey;
       if (selectedIntegration.authType === 'webhook') config.webhook_url = webhookUrl;
 
-      const { data, error } = await supabase
-        .from('integrations')
+      const { data, error } = await db        .from('integrations')
         .upsert({
           workspace_id: activeWorkspace.id,
           name: selectedIntegration.name,
@@ -147,7 +145,7 @@ export default function Integrations() {
       const row = connectedIntegrations[integration.id];
       if (!row) return;
 
-      const { error } = await supabase.from('integrations').delete().eq('id', row.id);
+      const { error } = await db.from('integrations').delete().eq('id', row.id);
       if (error) throw error;
 
       setConnectedIntegrations(prev => {
@@ -166,7 +164,7 @@ export default function Integrations() {
     try {
       const row = connectedIntegrations[integration.id];
       if (!row) return;
-      await supabase.from('integrations').update({ last_synced: new Date().toISOString() }).eq('id', row.id);
+      await db.from('integrations').update({ last_synced: new Date().toISOString() }).eq('id', row.id);
       setConnectedIntegrations(prev => ({ ...prev, [integration.id]: { ...prev[integration.id], last_synced: new Date().toISOString() } }));
       toast({ title: 'Synced', description: `${integration.name} data has been refreshed.` });
     } catch (err: any) {

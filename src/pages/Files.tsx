@@ -109,8 +109,8 @@ export default function Files() {
         db.files.list(activeWorkspace.id)
       ]);
 
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
 
       const userIds = Array.from(new Set([
         ...(foldersRes || []).map((f: any) => f.created_by),
@@ -119,7 +119,7 @@ export default function Files() {
 
       let profilesMap: Record<string, any> = {};
       if (userIds.length > 0) {
-        const { data: profiles } = await supabase.from('profiles').select('id, name, avatar_url').in('id', userIds);
+        const { data: profiles } = await backendDb.from('profiles').select('id, name, avatar_url').in('id', userIds);
         if (profiles) {
           profiles.forEach(p => {
             profilesMap[p.id] = p;
@@ -195,8 +195,8 @@ export default function Files() {
       const publicUrl = await uploadFile(filePath, file, { upsert: false });
 
       const { db } = await import('@/lib/db');
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
 
       const newFile = await db.files.create({
         workspace_id: activeWorkspace.id,
@@ -237,8 +237,8 @@ export default function Files() {
     setIsCreatingFolder(true);
     try {
       const { db } = await import('@/lib/db');
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
 
       const newFolder = await db.folders.create({
         workspace_id: activeWorkspace.id,

@@ -2,89 +2,104 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
+/* Definition of the design system.
+   Values below are DERIVED from the Material Design 3 tokens in tokens/*.json
+   (built by Style Dictionary to src/styles/tokens.css / tokens.ts).
+   Light (white) theme is the default and the reviewed theme.
+   All colors MUST be HSL. Variable names are the shadcn/ui contract —
+   do not rename them; components consume them.
 */
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
+    /* M3 surface / onSurface */
+    --background: 240 100% 99.4%;
+    --foreground: 250 10% 11.8%;
 
+    /* M3 surfaceContainerLowest / onSurface */
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 250 10% 11.8%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
+    --popover-foreground: 250 10% 11.8%;
 
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
+    /* M3 primary (#4F46E5 indigo seed) / onPrimary */
+    --primary: 243 75.4% 58.6%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
+    /* M3 secondaryContainer / onSecondaryContainer */
+    --secondary: 251 39.5% 91.6%;
+    --secondary-foreground: 251 20% 20.6%;
 
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
+    /* M3 surfaceContainer / onSurfaceVariant */
+    --muted: 252 20% 95.1%;
+    --muted-foreground: 258 8.6% 29.6%;
 
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
+    /* M3 secondaryContainer / onSecondaryContainer */
+    --accent: 251 39.5% 91.6%;
+    --accent-foreground: 251 20% 20.6%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
+    /* M3 error / onError */
+    --destructive: 0 75.5% 41.6%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 10% 3.9%;
+    /* M3 outlineVariant hairlines; ring = primary */
+    --border: 256 14.9% 80.2%;
+    --input: 256 14.9% 80.2%;
+    --ring: 243 75.4% 58.6%;
 
-    --radius: 0.5rem;
+    /* M3 shape: medium corner = 12px */
+    --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 240 5.9% 90%;
-    --sidebar-ring: 240 10% 3.9%;
+    /* Sidebar: M3 surfaceContainerLow step off-white */
+    --sidebar-background: 255 28.6% 97.3%;
+    --sidebar-foreground: 250 10% 11.8%;
+    --sidebar-primary: 243 75.4% 58.6%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 252 20% 95.1%;
+    --sidebar-accent-foreground: 250 10% 11.8%;
+    --sidebar-border: 256 14.9% 80.2%;
+    --sidebar-ring: 243 75.4% 58.6%;
   }
 
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
+    /* M3 dark scheme derived from the same indigo seed (not the reviewed default) */
+    --background: 252 11.6% 8.4%;
+    --foreground: 312 9.1% 89.2%;
 
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
+    --card: 252 11.6% 8.4%;
+    --card-foreground: 312 9.1% 89.2%;
 
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
+    --popover: 252 11.6% 8.4%;
+    --popover-foreground: 312 9.1% 89.2%;
 
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
+    --primary: 245 100% 88%;
+    --primary-foreground: 244 47.1% 20%;
 
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
+    --secondary: 249 13.4% 30.8%;
+    --secondary-foreground: 248 26.1% 82%;
 
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
+    --muted: 249 13.4% 30.8%;
+    --muted-foreground: 270 11.3% 79.2%;
 
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
+    --accent: 249 13.4% 30.8%;
+    --accent-foreground: 248 26.1% 82%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
+    --destructive: 356 100% 28.8%;
+    --destructive-foreground: 6 100% 83.5%;
 
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
+    --border: 264 6.8% 29%;
+    --input: 264 6.8% 29%;
+    --ring: 245 100% 88%;
 
-    --sidebar-background: 240 10% 3.9%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 0 0% 98%;
-    --sidebar-primary-foreground: 240 5.9% 10%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 240 4.9% 83.9%;
+    --sidebar-background: 252 11.6% 8.4%;
+    --sidebar-foreground: 312 9.1% 89.2%;
+    --sidebar-primary: 245 100% 88%;
+    --sidebar-primary-foreground: 244 47.1% 20%;
+    --sidebar-accent: 249 13.4% 30.8%;
+    --sidebar-accent-foreground: 248 26.1% 82%;
+    --sidebar-border: 264 6.8% 29%;
+    --sidebar-ring: 245 100% 88%;
   }
 }
 
@@ -94,15 +109,6 @@ All colors MUST be HSL.
   }
   .glass-panel {
     @apply bg-card border border-border shadow-sm;
-  }
-  .text-gradient {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-primary to-primary/60;
-  }
-  .bg-primary-gradient {
-    @apply bg-gradient-to-br from-primary to-primary/60;
-  }
-  .bg-accent-gradient {
-    @apply bg-gradient-to-br from-accent to-accent/60;
   }
 }
 

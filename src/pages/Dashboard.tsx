@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
 
 // Widget Definitions
@@ -155,19 +155,19 @@ export default function Dashboard() {
       setLoading(true);
       try {
         const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes] = await Promise.all([
-          supabase.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
-          supabase.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
-          supabase.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
-          supabase.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
-          supabase.from('workspace_members').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id),
-          supabase.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
-          supabase.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
+          client.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
+          client.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
+          client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          client.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          client.from('workspace_members').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id),
+          client.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
+          client.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
         ]);
         
         const meetingsData = await db.calendar.list(activeWorkspace.id).catch(() => []);
         let allTasks = tasksRes.data || [];
         if (['Super Admin', 'Owner', 'Admin', 'Manager'].includes(userRole)) {
-            const allTasksRes = await supabase.from('tasks').select('id, status').limit(100);
+            const allTasksRes = await client.from('tasks').select('id, status').limit(100);
             allTasks = allTasksRes.data || [];
         }
 
@@ -486,10 +486,14 @@ function MyWorkWidget({ tasks, navigate, setTasks }: { tasks: any[], navigate: a
   const handleComplete = async (e: React.MouseEvent, task: any) => {
     e.stopPropagation();
     try {
-      await supabase.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
+      const { error } = await client.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
+      if (error) throw error;
       setTasks((prev: any[]) => prev.filter(t => t.id !== task.id));
       toast.success("Task completed");
-    } catch (err) {}
+    } catch (err: any) {
+      // Surface the failure and leave local state untouched.
+      toast.error("Failed to complete task: " + (err?.message ?? "Unknown error"));
+    }
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
@@ -682,7 +686,7 @@ function DatabaseHealthPanel() {
     setHealthStatus({ ...newStatus });
     for (const table of tablesToCheck) {
       try {
-        const { error } = await supabase.from(table as any).select('id').limit(1);
+        const { error } = await client.from(table as any).select('id').limit(1);
         newStatus[table] = error ? { status: 'error', message: error.message } : { status: 'ok' };
       } catch (err: any) { newStatus[table] = { status: 'error', message: err.message }; }
       setHealthStatus({ ...newStatus });
@@ -714,10 +718,13 @@ function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any
   const handleComplete = async (e: React.MouseEvent, reminder: any) => {
     e.stopPropagation();
     try {
-      await supabase.from('reminders').update({ status: 'Completed' }).eq('id', reminder.id);
+      await db.reminders.complete(reminder.id);
       setReminders((prev: any[]) => prev.filter(r => r.id !== reminder.id));
       toast.success("Reminder completed");
-    } catch (err) {}
+    } catch (err: any) {
+      // Surface the failure and leave local state untouched.
+      toast.error("Failed to complete reminder: " + (err?.message ?? "Unknown error"));
+    }
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">

@@ -40,8 +40,8 @@ export default function SOPs() {
   useEffect(() => {
     if (activeWorkspace?.id) {
       const fetchDocs = async () => {
-        const { supabase } = await import('@/lib/supabase');
-        const { data, error } = await supabase.from('sop_documents').select('*').eq('workspace_id', activeWorkspace.id);
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data, error } = await backendDb.from('sop_documents').select('*').eq('workspace_id', activeWorkspace.id);
         if (data) setDocuments(data);
       };
       fetchDocs();
@@ -54,10 +54,10 @@ export default function SOPs() {
       return;
     }
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (editingId) {
-        const { data, error } = await supabase.from('sop_documents').update({
+        const { data, error } = await backendDb.from('sop_documents').update({
           title: newTitle,
           category: newCategory,
           content: newContent,
@@ -66,7 +66,7 @@ export default function SOPs() {
         setDocuments(documents.map(d => d.id === editingId ? data : d));
         toast({ title: "Document Updated", description: "The SOP has been successfully updated." });
       } else {
-        const { data, error } = await supabase.from('sop_documents').insert({
+        const { data, error } = await backendDb.from('sop_documents').insert({
           workspace_id: activeWorkspace?.id,
           title: newTitle,
           category: newCategory,
@@ -91,8 +91,8 @@ export default function SOPs() {
   const handleDeleteDoc = async () => {
     if (!docToDelete) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { error } = await supabase.from('sop_documents').delete().eq('id', docToDelete.id);
+      const { db: backendDb } = await import('@/lib/backend');
+      const { error } = await backendDb.from('sop_documents').delete().eq('id', docToDelete.id);
       if (error) throw error;
       setDocuments(documents.filter(d => d.id !== docToDelete.id));
       setDocToDelete(null);

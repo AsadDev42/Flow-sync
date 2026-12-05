@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
 import { useWorkspace, Integration } from "@/contexts/WorkspaceContext";
+import { db as repoDb } from "@/lib/db";
+import InviteStatusChip from "@/components/InviteStatusChip";
 import { useToast } from "@/hooks/use-toast";
 import { copyToClipboard } from "@/lib/utils";
 import { extractColorsFromImage } from "@/lib/colorExtraction";
@@ -94,8 +96,8 @@ export default function Settings() {
     try {
       setIsUploadingProfile(true);
       toast({ title: "Uploading...", description: "Uploading profile photo..." });
-      const { supabase } = await import('@/lib/supabase');
-      const { data: { user } } = await supabase.auth.getUser();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
       if (!user) throw new Error("Not authenticated");
 
       const fileExt = file.name.split('.').pop();
@@ -129,8 +131,8 @@ export default function Settings() {
   useEffect(() => {
     const checkMfa = async () => {
       try {
-        const { supabase } = await import('@/lib/supabase');
-        const { data: factors } = await supabase.auth.mfa.listFactors();
+        const { db: backendDb } = await import('@/lib/backend');
+        const { data: factors } = await backendDb.auth.mfa.listFactors();
         if (factors && factors.totp && factors.totp.length > 0) {
           const verifiedFactor = factors.totp.find(f => f.status === 'verified');
           if (verifiedFactor) setIsMfaEnabled(true);
@@ -144,8 +146,8 @@ export default function Settings() {
 
   const handleEnable2FA = async () => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp' });
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data, error } = await backendDb.auth.mfa.enroll({ factorType: 'totp' });
       if (error) throw error;
       setMfaData(data);
     } catch (e: any) {
@@ -156,11 +158,11 @@ export default function Settings() {
   const handleVerify2FA = async () => {
     if (!mfaCode || !mfaData) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: challenge, error: challengeError } = await supabase.auth.mfa.challenge({ factorId: mfaData.id });
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: challenge, error: challengeError } = await backendDb.auth.mfa.challenge({ factorId: mfaData.id });
       if (challengeError) throw challengeError;
       
-      const { error: verifyError } = await supabase.auth.mfa.verify({
+      const { error: verifyError } = await backendDb.auth.mfa.verify({
         factorId: mfaData.id,
         challengeId: challenge.id,
         code: mfaCode
@@ -179,11 +181,11 @@ export default function Settings() {
 
   const handleDisable2FA = async () => {
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { data: factors } = await supabase.auth.mfa.listFactors();
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: factors } = await backendDb.auth.mfa.listFactors();
       if (factors && factors.totp) {
         for (const factor of factors.totp) {
-          await supabase.auth.mfa.unenroll({ factorId: factor.id });
+          await backendDb.auth.mfa.unenroll({ factorId: factor.id });
         }
       }
       setIsMfaEnabled(false);
@@ -198,17 +200,17 @@ export default function Settings() {
   const handleDeleteMember = async () => {
     if (!memberToDelete) return;
     try {
-      const { supabase } = await import('@/lib/supabase');
+      const { db: backendDb } = await import('@/lib/backend');
       const memberWithStatus = memberToDelete as any;
       if (memberWithStatus.status === 'Pending') {
-        const { error } = await supabase.from('workspace_invites').delete().eq('id', memberToDelete.id);
-        if (error) throw error;
+        // Revoking a pending invite goes through the invites repository.
+        await (repoDb as any).invites.remove(memberWithStatus.inviteId || memberToDelete.id);
       } else {
-        const { error: wmError } = await (supabase.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
+        const { error: wmError } = await (backendDb.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
         if (wmError && (wmError.code === 'PGRST205' || wmError.code === '42P01' || wmError.message.includes('Could not find'))) {
-          const ws = await supabase.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
+          const ws = await backendDb.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
           if (ws.data?.organization_id) {
-            await (supabase.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
+            await (backendDb.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
           }
         } else if (wmError) {
           throw wmError;
@@ -230,8 +232,8 @@ export default function Settings() {
   const handleLogoutAll = async () => {
     setActiveSessions([]);
     toast({ title: "All Devices Logged Out", description: "You have been logged out of all devices." });
-    const { supabase } = await import('@/lib/supabase');
-    await supabase.auth.signOut();
+    const { db: backendDb } = await import('@/lib/backend');
+    await backendDb.auth.signOut();
     window.location.href = '/';
   };
 
@@ -258,56 +260,66 @@ export default function Settings() {
       toast({ title: "Error", description: "This user is already a member of the workspace.", variant: "destructive" });
       return;
     }
-    
+
     try {
-      const { supabase } = await import('@/lib/supabase');
-      const { error } = await supabase.from('workspace_invites').insert({
+      const { db: backendDb } = await import('@/lib/backend');
+      const { data: { user } } = await backendDb.auth.getUser();
+      const invite = await (repoDb as any).invites.create({
         workspace_id: activeWorkspace.id,
         email: inviteEmail,
         name: inviteName,
         role: inviteRole,
-        status: 'Pending'
+        invited_by: user?.id,
       });
-      
-      if (error) {
-        if (error.code === 'PGRST205' || error.message.includes('Could not find the table') || error.code === '42P01') {
-          toast({ variant: "destructive", title: "Error", description: error.message });
-          return;
-        }
-        if (error.code === '23505') {
-          toast({ title: "Error", description: "An invite for this email already exists.", variant: "destructive" });
-        } else {
-          throw error;
-        }
-      } else {
-        toast({ title: "Success", description: `Invitation created for ${inviteEmail}. (Email service not configured)` });
-        setInviteOpen(false);
-        setInviteName("");
-        setInviteEmail("");
-        setInviteRole("Member");
-        
-        // Refresh team members
-        const { data: newInvite } = await supabase.from('workspace_invites')
-          .select('*')
-          .eq('workspace_id', activeWorkspace.id)
-          .eq('email', inviteEmail)
-          .single();
-          
-        if (newInvite) {
-          setTeamMembers([
-            ...teamMembers, 
-            {
-              id: newInvite.id,
-              name: inviteName,
-              email: inviteEmail,
-              role: inviteRole,
-              status: 'Pending'
-            }
-          ]);
-        }
+
+      // The repository created the invite row (with its join token). No email
+      // is sent by this layer, so the toast only claims the link is ready.
+      toast({ title: "Invite created", description: `Invitation created for ${inviteEmail} — the invite link is ready to copy and share.` });
+      setInviteOpen(false);
+      setInviteName("");
+      setInviteEmail("");
+      setInviteRole("Member");
+
+      if (invite) {
+        setTeamMembers([
+          ...teamMembers,
+          {
+            id: invite.id,
+            name: invite.name || inviteName,
+            email: invite.email || inviteEmail,
+            role: invite.role || inviteRole,
+            status: 'Pending',
+            inviteId: invite.id,
+            token: invite.token,
+          } as any,
+        ]);
       }
     } catch (e: any) {
-      toast({ title: "Error", description: e.message || "Failed to send invitation", variant: "destructive" });
+      toast({ title: "Error", description: e.message || "Failed to create invitation", variant: "destructive" });
+    }
+  };
+
+  const buildInviteLink = (member: any) => {
+    const token = member.token;
+    if (!token) return null;
+    return `${window.location.origin}${window.location.pathname}#/join/${token}`;
+  };
+
+  const handleCopyInviteLink = (member: any) => {
+    const link = buildInviteLink(member);
+    if (!link) {
+      toast({ title: "No invite link", description: "This invite has no token yet, so there is no link to copy.", variant: "destructive" });
+      return;
+    }
+    copyToClipboard(link).then(() => toast({ title: "Copied", description: "Invite link copied to clipboard" }));
+  };
+
+  const handleResendInvite = async (member: any) => {
+    try {
+      await (repoDb as any).invites.resend(member.inviteId || member.id);
+      toast({ title: "Invite link ready", description: `The invite for ${member.email} has been refreshed — copy the invite link to share it.` });
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message || "Failed to resend the invite", variant: "destructive" });
     }
   };
 
@@ -474,19 +486,19 @@ export default function Settings() {
             <Button variant="outline" onClick={() => setMemberToDelete(null)}>Cancel</Button>
             <Button onClick={async () => {
               try {
-                const { supabase } = await import('@/lib/supabase');
+                const { db: backendDb } = await import('@/lib/backend');
                 if (memberToDelete.status === 'Pending') {
-                  await supabase.from('workspace_invites').update({
+                  await backendDb.from('workspace_invites').update({
                     name: inviteName,
                     role: inviteRole
                   }).eq('id', memberToDelete.id);
                 } else {
-                  await supabase.from('workspace_members').update({
+                  await backendDb.from('workspace_members').update({
                     role: inviteRole
                   }).eq('user_id', memberToDelete.id).eq('workspace_id', activeWorkspace.id);
                   
                   // Update profile name
-                  await supabase.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
+                  await backendDb.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
                 }
                 
                 setTeamMembers(teamMembers.map(m => m.id === memberToDelete.id ? {
@@ -810,7 +822,11 @@ export default function Settings() {
             
             <div className="space-y-4">
               {[
-                { id: userProfile?.id || 'owner', name: userProfile?.name || "Workspace Owner", email: userProfile?.email || "", role: userRole || "Owner", avatarUrl: userProfile?.avatarUrl, status: 'Active', department: 'Management' },
+                // Only prepend the synthetic owner row when the current user
+                // is not already in teamMembers — otherwise they'd be listed twice.
+                ...(teamMembers.some((m: any) => (userProfile?.id && m.id === userProfile.id) || (userProfile?.email && m.email === userProfile.email))
+                  ? []
+                  : [{ id: userProfile?.id || 'owner', name: userProfile?.name || "Workspace Owner", email: userProfile?.email || "", role: userRole || "Owner", avatarUrl: userProfile?.avatarUrl, status: 'Active', department: 'Management' }]),
                 ...teamMembers
               ].map((member: any, i) => (
                 <div key={i} className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50 hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
@@ -843,9 +859,7 @@ export default function Settings() {
                   </div>
                   <div className="flex items-center gap-4">
                     {member.status === 'Pending' && (
-                      <span className="text-xs px-2 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-500">
-                        Pending
-                      </span>
+                      <InviteStatusChip status="Pending" />
                     )}
                     {member.status === 'Suspended' && (
                       <span className="text-xs px-2 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-500">
@@ -872,20 +886,17 @@ export default function Settings() {
                           
                           {member.status === 'Pending' && (
                             <>
-                              <DropdownMenuItem onClick={() => {
-                                copyToClipboard(`${window.location.origin}/invite?token=${member.id}`).then(() => toast({ title: "Copied", description: "Invite link copied to clipboard" }));
-                              }}>Copy Invite Link</DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => {
-                                toast({ title: "Invite Resent", description: "Invitation email has been resent." });
-                              }}>Resend Invitation</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => handleCopyInviteLink(member)}>Copy Invite Link</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => handleResendInvite(member)}>Resend Invitation</DropdownMenuItem>
+                              <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={() => setMemberToDelete(member)}>Revoke Invitation</DropdownMenuItem>
                             </>
                           )}
                           
                           {member.status === 'Active' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
-                                await supabase.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                const { db: backendDb } = await import('@/lib/backend');
+                                await backendDb.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Suspended' } : m));
                                 toast({ title: "Member Suspended", description: "User access has been suspended." });
                               } catch (e: any) {
@@ -897,8 +908,8 @@ export default function Settings() {
                           {member.status === 'Suspended' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
-                                await supabase.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                const { db: backendDb } = await import('@/lib/backend');
+                                await backendDb.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Active' } : m));
                                 toast({ title: "Member Reactivated", description: "User access has been restored." });
                               } catch (e: any) {
@@ -910,11 +921,11 @@ export default function Settings() {
                           {userRole === 'Owner' && member.role !== 'Owner' && member.status === 'Active' && (
                             <DropdownMenuItem onClick={async () => {
                               try {
-                                const { supabase } = await import('@/lib/supabase');
+                                const { db: backendDb } = await import('@/lib/backend');
                                 // Update current owner to Admin
-                                await supabase.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
+                                await backendDb.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
                                 // Update member to Owner
-                                await supabase.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                await backendDb.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
                                 toast({ title: "Ownership Transferred", description: `${member.name} is now the Workspace Owner.` });
                                 window.location.reload();
                               } catch (e: any) {
