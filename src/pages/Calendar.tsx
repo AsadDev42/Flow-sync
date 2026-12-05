@@ -12,7 +12,7 @@ import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, Video, Users
 import { toast } from "sonner";
 import { format, addDays, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, addWeeks, subWeeks } from "date-fns";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
 import { copyToClipboard } from "@/lib/utils";
 
@@ -72,7 +72,7 @@ export default function Calendar() {
           db.calendar.list(activeWorkspace.id),
           db.projects.list(activeWorkspace.id).catch(() => []),
           db.channels.list(activeWorkspace.id).catch(() => []),
-          supabase.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile?.id || '').neq('status', 'Completed')
+          client.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile?.id || '').neq('status', 'Completed')
         ]);
         if (projData) setProjects(projData);
         if (chanData) setChannels(chanData);
@@ -243,7 +243,7 @@ export default function Calendar() {
     
     try {
       if (!activeWorkspace?.id) return;
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await client.auth.getUser();
       
       // Merge date and time
       const [hours, minutes] = newEvent.time?.split(':') || ['10', '00'];

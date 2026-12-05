@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { BellRing, Plus, Calendar as CalendarIcon, Clock, Check, MoreVertical, Trash2, Edit, AlertTriangle, ExternalLink, X, Search } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/utils";
 
@@ -104,8 +104,7 @@ export default function Reminders() {
     setLoading(true);
     setDbError(false);
     try {
-      const { data, error } = await supabase
-        .from('reminders')
+      const { data, error } = await db        .from('reminders')
         .select('*, reminder_schedules(*)')
         .eq('workspace_id', activeWorkspace!.id)
         .eq('user_id', userProfile!.id)
@@ -154,12 +153,12 @@ export default function Reminders() {
       let newReminderId = editingId;
       
       if (editingId) {
-        const { error } = await supabase.from('reminders').update(payload).eq('id', editingId);
+        const { error } = await db.from('reminders').update(payload).eq('id', editingId);
         if (error) throw error;
         // Delete old schedules
-        await supabase.from('reminder_schedules').delete().eq('reminder_id', editingId);
+        await db.from('reminder_schedules').delete().eq('reminder_id', editingId);
       } else {
-        const { data, error } = await supabase.from('reminders').insert([payload]).select().single();
+        const { data, error } = await db.from('reminders').insert([payload]).select().single();
         if (error) throw error;
         newReminderId = data.id;
       }
@@ -179,7 +178,7 @@ export default function Reminders() {
           };
         });
         
-        await supabase.from('reminder_schedules').insert(schedulePayloads);
+        await db.from('reminder_schedules').insert(schedulePayloads);
       }
       
       toast.success(editingId ? "Reminder updated" : "Reminder created");
@@ -193,7 +192,7 @@ export default function Reminders() {
 
   const handleComplete = async (id: string) => {
     try {
-      await supabase.from('reminders').update({ status: 'Completed' }).eq('id', id);
+      await db.from('reminders').update({ status: 'Completed' }).eq('id', id);
       fetchReminders();
       toast.success("Reminder completed");
     } catch (err: any) {
@@ -203,7 +202,7 @@ export default function Reminders() {
 
   const handleDelete = async (id: string) => {
     try {
-      await supabase.from('reminders').delete().eq('id', id);
+      await db.from('reminders').delete().eq('id', id);
       fetchReminders();
       toast.success("Reminder deleted");
     } catch (err: any) {
@@ -214,7 +213,7 @@ export default function Reminders() {
   const handleSnooze = async (id: string, hours: number) => {
     try {
       const snoozedUntil = new Date(Date.now() + hours * 3600000).toISOString();
-      await supabase.from('reminders').update({ snoozed_until: snoozedUntil, status: 'Snoozed' }).eq('id', id);
+      await db.from('reminders').update({ snoozed_until: snoozedUntil, status: 'Snoozed' }).eq('id', id);
       fetchReminders();
       toast.success("Reminder snoozed");
     } catch (err: any) {
@@ -226,7 +225,7 @@ export default function Reminders() {
     try {
       const { id, created_at, updated_at, reminder_schedules, ...rest } = reminder;
       const payload = { ...rest, title: `${rest.title} (Copy)` };
-      const { data, error } = await supabase.from('reminders').insert([payload]).select().single();
+      const { data, error } = await db.from('reminders').insert([payload]).select().single();
       if (error) throw error;
       toast.success("Reminder duplicated");
       fetchReminders();
@@ -283,12 +282,12 @@ export default function Reminders() {
           <AlertTriangle className="w-8 h-8" />
         </div>
         <h2 className="text-2xl font-bold">Database Setup Required</h2>
-        <p className="text-muted-foreground">The Reminders module requires new database tables. Please run this SQL in your Supabase SQL Editor.</p>
+        <p className="text-muted-foreground">The Reminders module requires new database tables. The Reminders module needs its Firestore collections provisioned — see firestore.rules in the project repo.</p>
         <div className="w-full relative text-left">
           <pre className="bg-muted p-4 rounded-xl text-xs overflow-auto max-h-96 text-foreground">{REMINDERS_SQL}</pre>
           <Button variant="outline" size="sm" className="absolute top-2 right-2" onClick={() => { copyToClipboard(REMINDERS_SQL); toast.success("Copied!"); }}>Copy SQL</Button>
         </div>
-        <Button onClick={() => window.open("https://app.supabase.com/project/rfprkxtkvlvxxybqibui/sql/new", "_blank")} className="w-full"><ExternalLink className="w-4 h-4 mr-2" /> Open Supabase SQL Editor</Button>
+        <Button onClick={() => window.open("https://console.firebase.google.com", "_blank")} className="w-full"><ExternalLink className="w-4 h-4 mr-2" /> Open Firebase Console</Button>
         <Button variant="ghost" onClick={fetchReminders}>I have run the SQL, refresh page</Button>
       </div>
     );

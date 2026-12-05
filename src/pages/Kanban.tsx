@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 
 const TASKS_RLS_SQL = `-- Fix Tasks RLS Policies
@@ -58,8 +58,7 @@ export default function Kanban() {
     }
     try {
       // Get all projects in workspace
-      let query = supabase
-        .from('projects')
+      let query = db        .from('projects')
         .select('id, name')
         .eq('workspace_id', activeWorkspace.id);
 
@@ -82,8 +81,7 @@ export default function Kanban() {
       // Get tasks via project_id (no workspace_id on tasks)
       let tasks: any[] = [];
       if (projectIds.length > 0) {
-        const { data: taskData, error: tasksErr } = await supabase
-          .from('tasks')
+        const { data: taskData, error: tasksErr } = await db          .from('tasks')
           .select('*, projects(name)')
           .in('project_id', projectIds);
         if (tasksErr) throw tasksErr;
@@ -91,8 +89,7 @@ export default function Kanban() {
       }
 
       // Try to load kanban_columns from DB
-      const { data: dbCols, error: colsErr } = await supabase
-        .from('kanban_columns')
+      const { data: dbCols, error: colsErr } = await db        .from('kanban_columns')
         .select('*')
         .eq('workspace_id', activeWorkspace.id)
         .order('position');
@@ -143,8 +140,7 @@ export default function Kanban() {
 
   useEffect(() => {
     if (activeWorkspace?.id) {
-      supabase
-        .from('projects')
+      db        .from('projects')
         .select('id, name')
         .eq('workspace_id', activeWorkspace.id)
         .then(({ data }) => { if (data) setWorkspaceProjects(data); });
@@ -185,8 +181,7 @@ export default function Kanban() {
     setDraggedTask(null);
 
     try {
-      const { error } = await supabase
-        .from('tasks')
+      const { error } = await db        .from('tasks')
         .update({ status: targetCol.dbName || targetCol.title })
         .eq('id', draggedTask.taskId);
       if (error) throw error;
@@ -210,8 +205,7 @@ export default function Kanban() {
       const targetCol = columns.find(c => c.id === targetColId) || columns[1] || DEFAULT_COLUMNS[1];
       const colStatus = targetCol.dbName || targetCol.title;
 
-      const { data: res, error } = await supabase
-        .from('tasks')
+      const { data: res, error } = await db        .from('tasks')
         .insert({
           title: newTask.title,
           status: colStatus,
@@ -263,7 +257,7 @@ export default function Kanban() {
     if (!taskToDelete) return;
     const { id: taskId, columnId: colId } = taskToDelete;
     try {
-      const { error } = await supabase.from('tasks').delete().eq('id', taskId);
+      const { error } = await db.from('tasks').delete().eq('id', taskId);
       if (error) throw error;
       setColumns(prev =>
         prev.map(col =>
@@ -283,8 +277,7 @@ export default function Kanban() {
   const handleDuplicateTask = async (task: any, colId: string) => {
     try {
       const targetCol = columns.find(c => c.id === colId);
-      const { data: res, error } = await supabase
-        .from('tasks')
+      const { data: res, error } = await db        .from('tasks')
         .insert({
           project_id: task.project_id,
           status: targetCol?.dbName || targetCol?.title || task.status,
@@ -334,7 +327,7 @@ export default function Kanban() {
     );
     try {
       const dbField = field === 'due' ? 'due_date' : field;
-      const { error } = await supabase.from('tasks').update({ [dbField]: value } as any).eq('id', taskId);
+      const { error } = await db.from('tasks').update({ [dbField]: value } as any).eq('id', taskId);
       if (error) throw error;
     } catch (err) {
       toast.error("Failed to update task");
@@ -350,13 +343,13 @@ export default function Kanban() {
           <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
           <div className="flex-1">
             <p className="text-sm font-semibold text-red-500 mb-1">Database Permission Error — Tasks RLS Policy Missing</p>
-            <p className="text-sm text-muted-foreground mb-3">Your Supabase database is missing the required Row Level Security policies for the tasks table. Click the button below to open Supabase SQL Editor with the fix pre-loaded.</p>
+            <p className="text-sm text-muted-foreground mb-3">Your database is missing the required Row Level Security policies for the tasks table. Click the button below to open Supabase SQL Editor with the fix pre-loaded.</p>
             <Button
               size="sm"
               className="bg-red-500 hover:bg-red-600 text-white"
-              onClick={() => window.open(`https://supabase.com/dashboard/project/rfprkxtkvlvxxybqibui/sql/new?content=${encodeURIComponent(TASKS_RLS_SQL)}`, '_blank')}
+              onClick={() => window.open(`https://console.firebase.google.com`, '_blank')}
             >
-              Open Supabase SQL Editor & Fix ↗
+              Open Firebase Console & Fix ↗
             </Button>
           </div>
           <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground shrink-0" onClick={() => setRlsError(false)}>✕</Button>
@@ -648,7 +641,7 @@ export default function Kanban() {
                               })
                             );
                             setSelectedTask({ ...selectedTask, columnId: targetColId, columnTitle: targetCol?.title });
-                            supabase.from('tasks').update({ status: targetCol?.dbName || targetCol?.title }).eq('id', selectedTask.id).then(({ error }) => {
+                            db.from('tasks').update({ status: targetCol?.dbName || targetCol?.title }).eq('id', selectedTask.id).then(({ error }) => {
                               if (error) { toast.error("Failed to move task"); loadKanban(); }
                             });
                           }

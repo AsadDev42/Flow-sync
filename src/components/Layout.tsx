@@ -40,7 +40,16 @@ const systemItems = [
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
+import { db as repoDb } from "@/lib/db";
+
+const SHIFT_STATUSES = [
+  { label: "Working", dotClass: "bg-green-500" },
+  { label: "Away", dotClass: "bg-yellow-500" },
+  { label: "In Meeting", dotClass: "bg-red-500" },
+  { label: "Offline", dotClass: "bg-gray-400" },
+] as const;
+
 export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,7 +70,7 @@ export default function Layout() {
   }));
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    db.auth.getUser().then(({ data: { user } }) => {
       if (user) {
         setCurrentUser(user);
       } else {
@@ -79,8 +88,7 @@ export default function Layout() {
     
     const fetchNotifications = async () => {
       try {
-        const { data, error } = await supabase
-          .from('notifications')
+        const { data, error } = await db          .from('notifications')
           .select('*')
           .eq('workspace_id', activeWorkspace.id)
           .eq('user_id', currentUser.id)
@@ -96,8 +104,7 @@ export default function Layout() {
     
     fetchNotifications();
     
-    const subscription = supabase
-      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
         setNotifications(prev => [payload.new, ...prev]);
       })
@@ -109,7 +116,7 @@ export default function Layout() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(subscription);
+      db.removeChannel(subscription);
     };
   }, [activeWorkspace, currentUser]);
 
@@ -118,8 +125,7 @@ export default function Layout() {
     
     const fetchRemindersCount = async () => {
       try {
-        const { count, error } = await supabase
-          .from('reminders')
+        const { count, error } = await db          .from('reminders')
           .select('*', { count: 'exact', head: true })
           .eq('workspace_id', activeWorkspace.id)
           .eq('user_id', currentUser.id)
@@ -135,35 +141,69 @@ export default function Layout() {
     
     fetchRemindersCount();
     
-    const remindersSub = supabase
-      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
+    const remindersSub = db      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reminders', filter: `user_id=eq.${currentUser.id}` }, () => {
         fetchRemindersCount();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(remindersSub);
+      db.removeChannel(remindersSub);
     };
   }, [activeWorkspace, currentUser]);
 
   const handleMarkAllRead = async () => {
     if (!activeWorkspace || !currentUser) return;
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('workspace_id', activeWorkspace.id).eq('user_id', currentUser.id);
+      await (repoDb as any).notifications.markAllRead(activeWorkspace.id, currentUser.id);
       setNotifications([]);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast({ variant: "destructive", title: "Failed to mark notifications as read", description: err?.message || "Please try again." });
     }
   };
 
   const handleMarkRead = async (id: string, link?: string) => {
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+      await (repoDb as any).notifications.markRead(id);
       setNotifications(prev => prev.filter(n => n.id !== id));
       if (link) navigate(link);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast({ variant: "destructive", title: "Failed to mark notification as read", description: err?.message || "Please try again." });
+    }
+  };
+
+  // ── Shift status (B4) ──────────────────────────────────────────────────
+  // Stored on the profile's `status` field — the same field DM presence reads.
+  const [shiftStatus, setShiftStatus] = useState<string>("Working");
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await (repoDb as any).profiles.get(currentUser.id);
+        if (!cancelled && profile?.status) setShiftStatus(profile.status);
+      } catch (err) {
+        console.error("Failed to load profile status", err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentUser?.id]);
+
+  const handleShiftStatus = async (status: string) => {
+    if (!currentUser?.id || isUpdatingStatus || status === shiftStatus) return;
+    setIsUpdatingStatus(true);
+    try {
+      await (repoDb as any).profiles.updateStatus(currentUser.id, status);
+      setShiftStatus(status);
+    } catch (err: any) {
+      console.error(err);
+      toast({ variant: "destructive", title: "Failed to update status", description: err?.message || "Please try again." });
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -502,7 +542,7 @@ export default function Layout() {
                     userProfile?.name?.substring(0, 2).toUpperCase() || "ME"
                   )}
                 </div>
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-background rounded-full"></span>
+                <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-background rounded-full ${SHIFT_STATUSES.find(s => s.label === shiftStatus)?.dotClass || "bg-green-500"}`}></span>
               </div>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
@@ -518,10 +558,19 @@ export default function Layout() {
               <div className="px-2 py-1.5">
                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Shift Status</p>
                 <div className="grid grid-cols-2 gap-1">
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-green-500 mr-2"></span>Working</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-yellow-500 mr-2"></span>Away</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-red-500 mr-2"></span>In Meeting</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-gray-400 mr-2"></span>Offline</Button>
+                  {SHIFT_STATUSES.map(({ label, dotClass }) => (
+                    <Button
+                      key={label}
+                      variant={shiftStatus === label ? "default" : "outline"}
+                      size="sm"
+                      className="h-8 text-xs justify-start px-2"
+                      disabled={isUpdatingStatus}
+                      onClick={() => handleShiftStatus(label)}
+                      aria-pressed={shiftStatus === label}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${dotClass} mr-2`}></span>{label}
+                    </Button>
+                  ))}
                 </div>
               </div>
               <DropdownMenuSeparator />
@@ -539,7 +588,7 @@ export default function Layout() {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
-                await supabase.auth.signOut();
+                await db.auth.signOut();
                 navigate('/');
               }}>
                 <LogOut className="mr-2 h-4 w-4" />

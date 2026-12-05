@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { toast } from "sonner";
 
@@ -11,8 +11,7 @@ export default function GlobalReminders() {
     if (!activeWorkspace || !userProfile?.id) return;
 
     const fetchUpcomingReminders = async () => {
-      const { data, error } = await supabase
-        .from('reminders')
+      const { data, error } = await db        .from('reminders')
         .select('*, reminder_schedules(*)')
         .eq('workspace_id', activeWorkspace.id)
         .eq('user_id', userProfile.id)
@@ -78,7 +77,7 @@ export default function GlobalReminders() {
 
     // Mark as notified in DB
     try {
-      await supabase.from('reminder_schedules').update({ is_notified: true }).eq('id', scheduleId);
+      await db.from('reminder_schedules').update({ is_notified: true }).eq('id', scheduleId);
     } catch (e) {}
   };
 
