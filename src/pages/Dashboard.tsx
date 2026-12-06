@@ -1,5 +1,6 @@
 import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
+import StartHereGuide from "@/components/dashboard/StartHereGuide";
 import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -443,6 +444,10 @@ function WorkspaceDashboard() {
           )}
         </div>
       </div>
+
+      {!isEditMode && backendMode === "local" && activeWorkspace && userProfile?.id && (
+        <StartHereGuide role={userRole} profileId={userProfile.id} />
+      )}
 
       {!isEditMode && <RoleHome role={userRole} metrics={metrics} hasAssignedApprovals={data.known.approvals && !loading && data.leavePending.length > 0} />}
 

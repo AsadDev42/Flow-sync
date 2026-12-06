@@ -94,6 +94,7 @@ export default function Layout() {
   const notificationUser = currentUser?.id;
   const notificationScope = `${notificationWorkspace || ""}:${notificationUser || ""}`;
   const currentNotificationScope = useRef(notificationScope);
+  const mainContentRef = useRef<HTMLDivElement>(null);
   currentNotificationScope.current = notificationScope;
 
   useEffect(() => {
@@ -492,6 +493,17 @@ export default function Layout() {
 
   return (
     <div className="flex h-dvh overflow-hidden w-full bg-background">
+      <a
+        href="#workspace-main-content"
+        onClick={(event) => {
+          // This app uses hash routes in the Pages demo. Move focus without replacing the route.
+          event.preventDefault();
+          mainContentRef.current?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:font-semibold focus:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        Skip to main content
+      </a>
       {/* Mobile Sidebar */}
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetTrigger asChild>
@@ -678,7 +690,7 @@ export default function Layout() {
           </DropdownMenu>
         </header>
         {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
-        <div className={`min-h-0 flex-1 overflow-y-auto ${
+        <div id="workspace-main-content" ref={mainContentRef} tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
           activeWorkspace?.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
           activeWorkspace?.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 
           'p-4 md:p-8'

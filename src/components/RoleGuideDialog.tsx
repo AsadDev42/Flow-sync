@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CircleHelp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -43,14 +44,26 @@ const GUIDE: Record<UserRole, { heading: string; description: string; steps: str
 
 export default function RoleGuideDialog({ role, onPreviewRole, onStopPreview, compact = false }: { role: UserRole; compact?: boolean; onPreviewRole?: (role: UserRole) => void; onStopPreview?: () => void }) {
   const guide = GUIDE[role] ?? GUIDE.Member;
+  const [open, setOpen] = useState(false);
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="ghost" aria-label={compact ? "Workspace guide" : undefined} title={compact ? "Workspace guide" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`}>
           <CircleHelp aria-hidden className="h-4 w-4" /> {!compact && "Workspace guide"}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto">
+      <DialogContent
+        className="max-h-[85dvh] overflow-y-auto"
+        onKeyDownCapture={(event) => {
+          // The phone navigation sheet is also a dialog. Close the inner
+          // guide directly when the keyboard is inside it.
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{guide.heading}</DialogTitle>
           <DialogDescription>{guide.description}</DialogDescription>

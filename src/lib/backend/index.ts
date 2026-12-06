@@ -18,6 +18,7 @@
  * storage, channels — and never imports a vendor SDK directly.
  */
 import { firestore, firebaseStorage, isFirebaseConfigured } from '../firebase';
+import { isPagesDemo } from '../appRouting';
 import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel } from './firestore';
 import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface } from './local';
 
@@ -26,13 +27,13 @@ export type BackendMode = 'firebase' | 'local';
 const requestedMode = (import.meta.env.VITE_BACKEND_MODE as string | undefined) ?? 'auto';
 
 export const backendMode: BackendMode =
-  (requestedMode === 'firebase' || requestedMode === 'auto') && isFirebaseConfigured && firestore
+  !isPagesDemo && (requestedMode === 'firebase' || requestedMode === 'auto') && isFirebaseConfigured && firestore
     ? 'firebase'
     : 'local';
 
 if (backendMode === 'local') {
   console.warn(
-    '[Flow-sync] Backend mode: LOCAL DEMO — no Firebase project is configured. ' +
+    '[Flow-sync] Backend mode: LOCAL DEMO. ' +
       'Data is stored in this browser only and auth is the demo user. ' +
       'Set VITE_FIREBASE_* and VITE_BACKEND_MODE=firebase (see .env.example) to use Google Cloud.',
   );
