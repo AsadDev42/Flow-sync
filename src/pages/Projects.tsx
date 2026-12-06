@@ -821,6 +821,9 @@ export default function Projects() {
                 </TabsContent>
 
                 <TabsContent value="tasks" className="space-y-4 pt-4">
+                  <Button variant="outline" size="sm" className="rounded-full" onClick={() => navigate(`/tasks?project=${encodeURIComponent(detailProject.id)}`)}>
+                    Open project task list
+                  </Button>
                   <div className="flex flex-wrap gap-2">
                     <Button asChild variant="outline" size="sm">
                       <Link to="/tasks">

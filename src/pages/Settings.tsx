@@ -1,3 +1,4 @@
+import { appUrl } from "@/lib/appRouting";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -262,7 +263,7 @@ export default function Settings() {
   const buildInviteLink = (member: any) => {
     const token = member.token;
     if (!token) return null;
-    return `${window.location.origin}/join/${token}`;
+    return appUrl(`/join/${token}`);
   };
 
   const handleCopyInviteLink = (member: any) => {

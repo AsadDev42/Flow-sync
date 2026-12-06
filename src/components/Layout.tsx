@@ -1,9 +1,10 @@
+import { isPagesDemo } from "@/lib/appRouting";
 import { useState, useEffect } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -66,6 +67,7 @@ export default function Layout() {
   const { userRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
   const { toast } = useToast();
 
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
@@ -251,7 +253,9 @@ export default function Layout() {
             <Link
               key={item.href}
               to={item.href}
+              aria-current={isActive ? "page" : undefined}
               onClick={() => {
+                setMobileNavOpen(false);
                 if (item.title === 'Projects') {
                   setSelectedProjectId(null);
                 }
@@ -377,7 +381,7 @@ export default function Layout() {
         {activeWorkspace?.logoUrl && (
           <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
         )}
-        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'OneHive'}</h2>
+        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'Flow-sync'}</h2>
       </div>
       <ScrollArea className="flex-1 py-6">
         {filteredWorkspaceItems.length > 0 && <NavGroup title="WORKSPACE" items={filteredWorkspaceItems} />}
@@ -435,15 +439,17 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden w-full bg-background">
+    <div className="flex h-dvh overflow-hidden w-full bg-background">
       {/* Mobile Sidebar */}
-      <Sheet>
+      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="md:hidden absolute top-4 left-4 z-50">
+          <Button variant="ghost" size="icon" aria-label="Open workspace navigation" className="md:hidden absolute top-3 left-3 z-50">
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="w-[320px] p-0 flex">
+        <SheetContent side="left" className="w-[min(320px,100vw)] p-0 flex">
+          <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
+          <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
           <WorkspaceRail />
           <NavigationSidebar />
         </SheetContent>
@@ -460,8 +466,8 @@ export default function Layout() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden relative">
-<header className="header-container h-16 flex items-center justify-end px-4 md:px-8 gap-3 bg-background border-b border-border shadow-sm z-40">
+      <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
+<header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 md:px-8 gap-1 sm:gap-3 bg-background border-b border-border shadow-sm z-40">
           <GlobalReminders />
           <GlobalAIAssistant />
           
@@ -485,7 +491,7 @@ export default function Layout() {
             }
           }} />
 
-          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} className="text-muted-foreground hover:text-accent hover:bg-accent/10">
+          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} aria-label="Open AI Assistant" className="hidden sm:inline-flex text-muted-foreground hover:text-accent hover:bg-accent/10">
             <Bot className="w-5 h-5" />
           </Button>
           
@@ -609,7 +615,8 @@ export default function Layout() {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-        <div className={`flex-1 overflow-y-auto ${
+        {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser.</p>}
+        <div className={`min-h-0 flex-1 overflow-y-auto ${
           activeWorkspace?.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
           activeWorkspace?.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 
           'p-4 md:p-8'

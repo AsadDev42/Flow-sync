@@ -1,5 +1,6 @@
+import { isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -126,6 +127,14 @@ function HeroPreview() {
 export default function Index() {
   const reduceMotion = useReducedMotion();
   const navigate = useNavigate();
+  const { hash } = useLocation();
+  const entryPath = isPagesDemo ? "/dashboard" : "/auth";
+  const entryLabel = isPagesDemo ? "Open demo" : "Get started";
+
+  useEffect(() => {
+    const section = hash.slice(1);
+    if (section) document.getElementById(section)?.scrollIntoView();
+  }, [hash]);
   const [isAnnual, setIsAnnual] = useState(true);
   const [plans, setPlans] = useState<BillingPlan[] | null>(null);
   const [plansError, setPlansError] = useState(false);
@@ -166,17 +175,17 @@ export default function Index() {
             <span className="text-xl font-bold">Flow-sync</span>
           </Link>
           <div className="hidden items-center gap-6 md:flex">
-            <a href="#features" className="text-sm font-medium text-muted-foreground hover:text-foreground">Features</a>
-            <a href="#how-it-works" className="text-sm font-medium text-muted-foreground hover:text-foreground">How it works</a>
-            <a href="#pricing" className="text-sm font-medium text-muted-foreground hover:text-foreground">Pricing</a>
-            <a href="#faq" className="text-sm font-medium text-muted-foreground hover:text-foreground">FAQ</a>
+            <Link to={{ pathname: "/", hash: "#features" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">Features</Link>
+            <Link to={{ pathname: "/", hash: "#how-it-works" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">How it works</Link>
+            <Link to={{ pathname: "/", hash: "#pricing" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">Pricing</Link>
+            <Link to={{ pathname: "/", hash: "#faq" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">FAQ</Link>
           </div>
           <div className="flex items-center gap-3">
-            <Button variant="ghost" asChild className="hidden md:inline-flex">
+            {!isPagesDemo && <Button variant="ghost" asChild className="hidden md:inline-flex">
               <Link to="/login">Log in</Link>
-            </Button>
+            </Button>}
             <Button asChild>
-              <Link to="/auth">Get started</Link>
+              <Link to={entryPath}>{entryLabel}</Link>
             </Button>
           </div>
         </div>
@@ -186,7 +195,8 @@ export default function Index() {
         {/* Hero */}
         <section className="container mx-auto px-4 text-center">
           <motion.div {...fadeUp()} className="mx-auto max-w-4xl">
-            <h1 className="mb-6 text-5xl font-bold leading-tight tracking-tight md:text-6xl">
+            {isPagesDemo && <p className="mb-4 text-sm font-medium text-primary">Interactive demo · Sample data stays in this browser</p>}
+            <h1 className="mb-6 text-4xl sm:text-5xl font-bold leading-tight tracking-tight md:text-6xl">
               One Workspace. <br className="hidden sm:block" /> Every Workflow.
             </h1>
             <p className="mx-auto mb-10 max-w-2xl text-xl leading-relaxed text-muted-foreground">
@@ -195,12 +205,12 @@ export default function Index() {
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
               <Button size="lg" asChild className="h-12 w-full px-8 text-base sm:w-auto">
-                <Link to="/auth">
-                  Get started <ArrowRight className="ml-2 h-5 w-5" />
+                <Link to={entryPath}>
+                  {entryLabel} <ArrowRight className="ml-2 h-5 w-5" />
                 </Link>
               </Button>
               <Button size="lg" variant="outline" asChild className="h-12 w-full px-8 text-base sm:w-auto">
-                <a href="#pricing">See pricing</a>
+                <Link to={{ pathname: "/", hash: "#pricing" }}>See pricing</Link>
               </Button>
             </div>
           </motion.div>
@@ -210,7 +220,7 @@ export default function Index() {
         </section>
 
         {/* Features */}
-        <section id="features" className="container mx-auto px-4 py-24">
+        <section id="features" className="scroll-mt-20 container mx-auto px-4 py-24">
           <div className="mb-14 text-center">
             <h2 className="mb-4 text-3xl font-bold md:text-4xl">Everything your team runs on</h2>
             <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
@@ -233,7 +243,7 @@ export default function Index() {
         </section>
 
         {/* How it works */}
-        <section id="how-it-works" className="container mx-auto border-t border-border px-4 py-24">
+        <section id="how-it-works" className="scroll-mt-20 container mx-auto border-t border-border px-4 py-24">
           <div className="mb-14 text-center">
             <h2 className="mb-4 text-3xl font-bold md:text-4xl">How it works</h2>
             <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
@@ -254,7 +264,7 @@ export default function Index() {
         </section>
 
         {/* Pricing — the same plan records as /billing */}
-        <section id="pricing" className="container mx-auto border-t border-border px-4 py-24">
+        <section id="pricing" className="scroll-mt-20 container mx-auto border-t border-border px-4 py-24">
           <div className="mb-12 text-center">
             <h2 className="mb-4 text-3xl font-bold md:text-4xl">Pricing</h2>
             <p className="mx-auto mb-8 max-w-2xl text-lg text-muted-foreground">
@@ -275,7 +285,7 @@ export default function Index() {
             <Card className="mx-auto max-w-xl p-8 text-center">
               <p className="mb-4 text-muted-foreground">See plans in the app.</p>
               <Button asChild>
-                <Link to="/auth">Get started</Link>
+                <Link to={entryPath}>{entryLabel}</Link>
               </Button>
             </Card>
           ) : plans == null ? (
@@ -291,8 +301,8 @@ export default function Index() {
                   key={plan.id}
                   plan={plan}
                   cycle={cycle}
-                  actionLabel="Get started"
-                  onSelect={() => navigate("/auth")}
+                  actionLabel={entryLabel}
+                  onSelect={() => navigate(entryPath)}
                 />
               ))}
             </div>
@@ -304,7 +314,7 @@ export default function Index() {
         </section>
 
         {/* FAQ */}
-        <section id="faq" className="container mx-auto max-w-3xl border-t border-border px-4 py-24">
+        <section id="faq" className="scroll-mt-20 container mx-auto max-w-3xl border-t border-border px-4 py-24">
           <div className="mb-10 text-center">
             <h2 className="text-3xl font-bold md:text-4xl">Frequently asked questions</h2>
           </div>
@@ -329,8 +339,8 @@ export default function Index() {
                 Create your workspace, invite your team, and organise projects and channels today.
               </p>
               <Button size="lg" asChild className="h-12 px-8 text-base">
-                <Link to="/auth">
-                  Get started <ArrowRight className="ml-2 h-5 w-5" />
+                <Link to={entryPath}>
+                  {entryLabel} <ArrowRight className="ml-2 h-5 w-5" />
                 </Link>
               </Button>
             </Card>
@@ -348,11 +358,11 @@ export default function Index() {
             <span className="text-lg font-bold">Flow-sync</span>
           </Link>
           <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground">
-            <a href="#features" className="hover:text-foreground">Features</a>
-            <a href="#how-it-works" className="hover:text-foreground">How it works</a>
-            <a href="#pricing" className="hover:text-foreground">Pricing</a>
-            <a href="#faq" className="hover:text-foreground">FAQ</a>
-            <Link to="/login" className="hover:text-foreground">Log in</Link>
+            <Link to={{ pathname: "/", hash: "#features" }} className="hover:text-foreground">Features</Link>
+            <Link to={{ pathname: "/", hash: "#how-it-works" }} className="hover:text-foreground">How it works</Link>
+            <Link to={{ pathname: "/", hash: "#pricing" }} className="hover:text-foreground">Pricing</Link>
+            <Link to={{ pathname: "/", hash: "#faq" }} className="hover:text-foreground">FAQ</Link>
+            {!isPagesDemo && <Link to="/login" className="hover:text-foreground">Log in</Link>}
           </div>
           <p className="text-sm text-muted-foreground">© 2026 Flow-sync. All rights reserved.</p>
         </div>

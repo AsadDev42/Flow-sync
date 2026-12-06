@@ -1,3 +1,4 @@
+import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -772,7 +773,7 @@ export default function Channels() {
                             <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
-                            <DropdownMenuItem onClick={() => { copyToClipboard(`${window.location.origin}/channels?msg=${msg.id}`).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?msg=${msg.id}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                               {msg.is_pinned ? "Unpin Message" : "Pin Message"}
                             </DropdownMenuItem>

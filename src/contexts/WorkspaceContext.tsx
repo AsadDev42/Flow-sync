@@ -1,3 +1,4 @@
+import { appUrl, currentAppPath } from "@/lib/appRouting";
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { db } from '@/lib/backend';
 import { db as repoDb } from '@/lib/db';
@@ -295,8 +296,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (fallback.error) {
           if (fallback.error.code === '42P01' || fallback.error.message?.includes('Could not find the table')) {
             setWorkspaces([]);
-            if (window.location.pathname !== '/onboarding' && window.location.pathname !== '/') {
-              window.location.href = '/onboarding?db_missing=true';
+            if (!['/onboarding', '/'].includes(currentAppPath())) {
+              window.location.replace(appUrl('/onboarding?db_missing=true'));
             }
             return;
           }

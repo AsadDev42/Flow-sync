@@ -1,3 +1,5 @@
+import { Link, useSearchParams } from "react-router-dom";
+import { isOverdueTask as isOverdue } from "@/lib/taskStatus";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -56,14 +58,19 @@ function formatDueDate(dueDate: any): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function isOverdue(task: any): boolean {
-  if (!task.due_date || task.status === "Done") return false;
-  const d = new Date(task.due_date);
-  return !Number.isNaN(d.getTime()) && d.getTime() < Date.now();
-}
-
 export default function Tasks() {
   const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const scope = params.get("scope") || "all";
+  const projectFilter = params.get("project") || "All";
+  const setFilter = (key: "scope" | "project", value: string) => {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (value.toLowerCase() === "all") next.delete(key);
+      else next.set(key, value);
+      return next;
+    });
+  };
   const [tasks, setTasks] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,7 +82,6 @@ export default function Tasks() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [priorityFilter, setPriorityFilter] = useState("All");
-  const [projectFilter, setProjectFilter] = useState("All");
   const [assigneeFilter, setAssigneeFilter] = useState("All");
   const [sortBy, setSortBy] = useState("due-date");
 
@@ -239,7 +245,10 @@ export default function Tasks() {
         const matchesAssignee =
           assigneeFilter === "All" ||
           (assigneeFilter === "unassigned" ? !t.assignee_id : t.assignee_id === assigneeFilter);
-        return matchesSearch && matchesStatus && matchesPriority && matchesProject && matchesAssignee;
+        const assignedToMe = !!userProfile?.id && t.assignee_id === userProfile.id;
+        const matchesScope = scope === "mine" ? assignedToMe
+          : scope === "overdue" ? assignedToMe && isOverdue(t) : true;
+        return matchesSearch && matchesStatus && matchesPriority && matchesProject && matchesAssignee && matchesScope;
       })
       .sort((a, b) => {
         if (sortBy === "newest") return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
@@ -250,7 +259,7 @@ export default function Tasks() {
         const bDue = b.due_date ? new Date(b.due_date).getTime() : Number.POSITIVE_INFINITY;
         return aDue - bDue;
       });
-  }, [tasks, searchQuery, statusFilter, priorityFilter, projectFilter, assigneeFilter, sortBy]);
+  }, [tasks, searchQuery, statusFilter, priorityFilter, projectFilter, assigneeFilter, sortBy, scope, userProfile?.id]);
 
   // Sheet members in the shape TaskDetailSheet has always consumed.
   const sheetMembers = teamMembers.map((m) => ({
@@ -262,8 +271,14 @@ export default function Tasks() {
     <div className="space-y-6">
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">My Tasks</h1>
-          <p className="text-muted-foreground text-lg">View and manage your workspace tasks.</p>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">Tasks</h1>
+          <p className="text-muted-foreground">Find work assigned to you or see what the whole workspace is doing.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Task views">
+            {[["all", "All tasks"], ["mine", "Assigned to me"], ["overdue", "My overdue"]].map(([value, label]) => (
+              <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} className="rounded-full" onClick={() => setFilter("scope", value)}>{label}</Button>
+            ))}
+            <Button variant="ghost" size="sm" className="rounded-full" asChild><Link to="/kanban">Task board <ArrowRight className="ml-1 h-4 w-4" /></Link></Button>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative w-64">
@@ -282,7 +297,7 @@ export default function Tasks() {
               <option key={p} value={p}>{p}</option>
             ))}
           </select>
-          <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} className={selectClass} aria-label="Filter by project">
+          <select value={projectFilter} onChange={(e) => setFilter("project", e.target.value)} className={selectClass} aria-label="Filter by project">
             <option value="All">All Projects</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>

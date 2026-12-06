@@ -1,3 +1,4 @@
+import { appUrl } from "@/lib/appRouting";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,7 @@ export default function SopReader() {
 
   const handleShare = async () => {
     if (!doc) return;
-    await copyToClipboard(`${window.location.origin}/sops/${doc.id}`);
+    await copyToClipboard(appUrl(`/sops/${doc.id}`));
     toast.success("Document link copied");
   };
 

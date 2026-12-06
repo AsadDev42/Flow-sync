@@ -1,3 +1,4 @@
+import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,10 +10,10 @@ import {
   Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, MoreHorizontal, AlertTriangle,
   PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing, CalendarOff,
   FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
-  TrendingUp, Check
+  TrendingUp, Check, ArrowRight
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 
@@ -168,7 +169,7 @@ export default function Dashboard() {
           client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
           client.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
           client.from('workspace_members').select('*, profiles(name, avatar_url, status)').eq('workspace_id', activeWorkspace.id),
-          client.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
+          client.from('tasks').select('*').eq('workspace_id', activeWorkspace.id).eq('assignee_id', userProfile.id),
           client.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
         ]);
         
@@ -322,23 +323,23 @@ export default function Dashboard() {
   const currentHour = new Date().getHours();
   const greeting = currentHour < 12 ? "Good morning" : currentHour < 17 ? "Good afternoon" : "Good evening";
 
+  const overdueCount = data.tasks.filter((task) => isOverdueTask(task)).length;
+  const quickActions = [
+    { label: "My tasks", detail: "See what’s assigned to you", to: "/tasks?scope=mine", Icon: CheckSquare },
+    { label: "My overdue", detail: loading ? "Checking due dates" : overdueCount === 0 ? "Nothing overdue" : `${overdueCount} ${overdueCount === 1 ? "task needs" : "tasks need"} attention`, to: "/tasks?scope=overdue", Icon: AlertCircle },
+    { label: "Projects", detail: "See progress across projects", to: "/projects", Icon: FolderKanban },
+    ...(!["Client"].includes(userRole) ? [{ label: "Messages", detail: "Pick up team conversations", to: "/messages", Icon: MessageSquare }] : []),
+  ];
+
   return (
     <div className="space-y-6 pb-24 max-w-[1600px] mx-auto">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
+      <div className="flex items-start justify-between gap-4 border-b border-border pb-5">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">
             {isEditMode ? "Customize Dashboard" : `${greeting}, ${userProfile?.name?.split(' ')[0] || 'User'}`}
           </h1>
           {!isEditMode && (
-            <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-              <span>Here's what needs your attention:</span>
-              <Badge variant="destructive" className="bg-destructive/10 text-destructive border-destructive/20 rounded-md px-2 font-medium">
-                {data.tasks.filter(t => t.status === 'Overdue').length} overdue tasks
-              </Badge>
-              <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 rounded-md px-2 font-medium">
-                {data.meetings.filter(m => new Date(m.start_time) >= new Date()).length} upcoming meetings
-              </Badge>
-            </div>
+            <p className="text-sm text-muted-foreground">Your work and team updates in {activeWorkspace?.name || "this workspace"}.</p>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -350,7 +351,7 @@ export default function Dashboard() {
           ) : (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="rounded-full">
+                <Button variant="outline" size="icon" className="rounded-full" aria-label="Customize dashboard">
                   <Settings2 className="w-4 h-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -375,6 +376,18 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {!isEditMode && (
+        <section aria-label="Where to start" className="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3">
+          {quickActions.map(({ label, detail, to, Icon }) => (
+            <Link key={to} to={to} className="group flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 sm:p-4 transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <span className="hidden sm:grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden className="h-4 w-4" /></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="block mt-1 text-xs leading-relaxed text-muted-foreground">{detail}</span></span>
+              <ArrowRight aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+            </Link>
+          ))}
+        </section>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center h-64">
@@ -535,12 +548,12 @@ function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate:
   );
 }
 
-function MyWorkWidget({ tasks, navigate, setTasks }: { tasks: any[], navigate: any, setTasks: any }) {
+function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any[], navigate: any, setTasks: any }) {
+  const tasks = assignedTasks.filter((task) => !isDoneTask(task));
   const handleComplete = async (e: React.MouseEvent, task: any) => {
     e.stopPropagation();
     try {
-      const { error } = await client.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
-      if (error) throw error;
+      await db.tasks.update(task.id, { status: 'Done' });
       setTasks((prev: any[]) => prev.filter(t => t.id !== task.id));
       toast.success("Task completed");
     } catch (err: any) {
@@ -552,12 +565,12 @@ function MyWorkWidget({ tasks, navigate, setTasks }: { tasks: any[], navigate: a
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between">
         <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><CheckSquare className="w-4 h-4" /> My Work Today</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/tasks')} className="text-xs h-8">View Tasks</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/tasks?scope=mine')} className="text-xs h-8">View Tasks</Button>
       </div>
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border/50">
           {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">All caught up!</div> : tasks.slice(0, 10).map((task) => (
-            <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/tasks')}>
+            <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/tasks?scope=mine')}>
               <div className="flex items-center gap-3">
                 <Button variant="outline" size="icon" className="w-6 h-6 rounded-md border-border text-transparent hover:text-primary hover:border-primary shrink-0" onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
                 <div>

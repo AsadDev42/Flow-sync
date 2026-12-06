@@ -251,7 +251,7 @@ export default function Reports() {
     <div className="h-full flex flex-col space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Reports</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">Reports</h1>
           <p className="text-muted-foreground text-lg">Time tracked, attendance, and team summaries from real workspace data.</p>
         </div>
         <Button onClick={() => navigate('/time-tracker')}>
@@ -271,7 +271,7 @@ export default function Reports() {
         </Card>
       ) : loading ? (
         <div className="space-y-4" aria-busy="true">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="h-24 rounded-xl bg-muted animate-pulse" />
             ))}
@@ -414,7 +414,7 @@ function MyTimeTab({
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
             <Card className="p-5">
               <div className="flex items-center gap-3 mb-2">
                 <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center"><Clock className="w-5 h-5" /></div>

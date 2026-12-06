@@ -1,3 +1,4 @@
+import { appUrl } from "@/lib/appRouting";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Link, useNavigate } from "react-router-dom";
@@ -21,7 +22,7 @@ export default function Auth() {
     setLoading(true);
     const { error } = await db.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/dashboard` }
+      options: { redirectTo: appUrl(`/dashboard`) }
     });
     if (error) {
       console.error('Google login error:', error.message);
@@ -34,7 +35,7 @@ export default function Auth() {
     setLoading(true);
     const { error } = await db.auth.signInWithOAuth({
       provider: 'azure',
-      options: { redirectTo: `${window.location.origin}/dashboard` }
+      options: { redirectTo: appUrl(`/dashboard`) }
     });
     if (error) {
       console.error('Microsoft login error:', error.message);
@@ -49,7 +50,7 @@ export default function Auth() {
     try {
       if (isResetPassword) {
         const { error } = await db.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/settings`,
+          redirectTo: appUrl(`/settings`),
         });
         if (error) throw error;
         toast("Password reset email sent. Please check your inbox.");
