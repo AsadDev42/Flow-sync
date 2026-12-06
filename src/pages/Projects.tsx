@@ -187,6 +187,7 @@ export default function Projects() {
   const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formMemberQuery, setFormMemberQuery] = useState("");
+  const [formIssue, setFormIssue] = useState<"name" | "due" | null>(null);
 
   // Delete confirmation
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
@@ -318,6 +319,7 @@ export default function Projects() {
 
   const openCreate = (clientId = clientFilter) => {
     if (!projectManager) return;
+    setFormIssue(null);
     setEditingProject(null);
     setFormMemberQuery("");
     setForm({ ...EMPTY_FORM, clientId });
@@ -350,6 +352,7 @@ export default function Projects() {
 
   const openEdit = (project: Project) => {
     if (!projectManager) return;
+    setFormIssue(null);
     setEditingProject(project);
     setFormMemberQuery("");
     setForm({
@@ -389,13 +392,14 @@ export default function Projects() {
       return;
     }
     if (!form.name.trim()) {
-      toast.error("Project name is required");
+      setFormIssue("name");
       return;
     }
     if (form.startDate && form.dueDate && form.dueDate < form.startDate) {
-      toast.error("The due date cannot be before the start date.");
+      setFormIssue("due");
       return;
     }
+    setFormIssue(null);
     const eligibleIds = new Set(eligibleProjectMembers.map((member) => member.id));
     const memberIds = form.memberIds.filter((memberId) => eligibleIds.has(memberId));
     setSaving(true);
@@ -817,9 +821,12 @@ export default function Projects() {
               <Input
                 id="project-name"
                 value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                onChange={(e) => { setForm({ ...form, name: e.target.value }); if (formIssue === "name") setFormIssue(null); }}
                 placeholder="e.g. Website Redesign Q3"
+                aria-invalid={formIssue === "name" || undefined}
+                aria-describedby={formIssue === "name" ? "project-name-error" : undefined}
               />
+              {formIssue === "name" && <p id="project-name-error" role="alert" className="text-sm text-destructive">Project name is required</p>}
             </div>
 
             <div className="space-y-2">
@@ -863,7 +870,8 @@ export default function Projects() {
             </div>}
             <div className="space-y-2">
               <Label htmlFor="project-start">Start Date</Label>
-              <Input id="project-start" type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+              <Input id="project-start" type="date" value={form.startDate}
+                onChange={(e) => { setForm({ ...form, startDate: e.target.value }); if (formIssue === "due") setFormIssue(null); }} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="project-due">Due Date</Label>
@@ -871,8 +879,11 @@ export default function Projects() {
                 id="project-due"
                 type="date"
                 value={form.dueDate}
-                onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                onChange={(e) => { setForm({ ...form, dueDate: e.target.value }); if (formIssue === "due") setFormIssue(null); }}
+                aria-invalid={formIssue === "due" || undefined}
+                aria-describedby={formIssue === "due" ? "project-due-error" : undefined}
               />
+              {formIssue === "due" && <p id="project-due-error" role="alert" className="text-sm text-destructive">The due date cannot be before the start date.</p>}
             </div>
 
             <div className="col-span-2 space-y-2">

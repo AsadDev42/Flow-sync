@@ -32,3 +32,7 @@ Each flow must provide: **entry → required inputs → action → visible resul
 | Deployment | Build exact commit → unit and browser gates → deploy to Pages → verify public version stamp | Never publish unrelated changes or bypass a failing gate; preserve last working live release |
 
 Update [the user guide](flowsync-user-guide.md) when a flow changes. For each verification state **exact build**, **role**, **width**, **fixture**, **observed outcome**, and **what was not tested**.
+
+## Verified project lifecycle regression
+
+In a fresh browser-local fixture with **zero projects**, Chromium at 390px and 1440px exercised the whole happy path plus validation: blank/invalid date produced no project; corrected create wrote one record; project member and task assignee were confirmed; due date, progress, attachment bytes and comment survived reload. The task went through review → send back → resubmit → done; the project reached 100% and was explicitly marked Completed. Both exact task and project links reopened. Inline validation fixed old mobile alert toasts covering the first newly created card. Separate staging users, live file providers and production permissions are not part of this check.
