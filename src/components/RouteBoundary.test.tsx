@@ -1,4 +1,4 @@
-import { lazy, useState } from 'react';
+import { lazy, useState, type ReactElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Link, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,8 +7,8 @@ import RouteBoundary from './RouteBoundary';
 afterEach(() => vi.restoreAllMocks());
 
 it('shows a loading status until a deferred page is available', async () => {
-  let resolvePage: (page: { default: () => JSX.Element }) => void;
-  const DeferredPage = lazy(() => new Promise<{ default: () => JSX.Element }>(resolve => { resolvePage = resolve; }));
+  let resolvePage: (page: { default: () => ReactElement }) => void;
+  const DeferredPage = lazy(() => new Promise<{ default: () => ReactElement }>(resolve => { resolvePage = resolve; }));
   render(<MemoryRouter><RouteBoundary><DeferredPage /></RouteBoundary></MemoryRouter>);
   expect(screen.getByRole('status')).toHaveTextContent('Loading page');
   resolvePage!({ default: () => <h1>Loaded page</h1> });
