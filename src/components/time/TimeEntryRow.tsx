@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Pencil, Trash2 } from "lucide-react";
 import type { TimeEntry } from "@/lib/database.types";
-import { entryElapsedSeconds, formatHM } from "@/lib/time";
+import { entryElapsedSeconds, formatHM, localDateKey } from "@/lib/time";
 
 interface TimeEntryRowProps {
   entry: TimeEntry;
@@ -30,6 +30,8 @@ function formatTime(iso: string): string {
 export default function TimeEntryRow({ entry, onEdit, onDelete }: TimeEntryRowProps) {
   const reduceMotion = useReducedMotion();
   const isOpen = !entry.end_time;
+  const endDate = entry.end_time ? new Date(entry.end_time) : null;
+  const isOvernight = endDate && localDateKey(endDate) !== localDateKey(new Date(entry.start_time));
   const isPaused = isOpen && !!entry.paused_at;
   const [now, setNow] = useState(() => new Date());
 
@@ -65,7 +67,7 @@ export default function TimeEntryRow({ entry, onEdit, onDelete }: TimeEntryRowPr
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span>
-            {formatTime(entry.start_time)} – {entry.end_time ? formatTime(entry.end_time) : "now"}
+            {formatTime(entry.start_time)} – {isOvernight ? `${endDate.toLocaleDateString([], { month: "short", day: "numeric" })} ` : ""}{entry.end_time ? formatTime(entry.end_time) : "now"}
           </span>
           {entry.task_title && <Badge variant="secondary" className="text-[10px]">{entry.task_title}</Badge>}
           {entry.project_name && <Badge variant="outline" className="text-[10px]">{entry.project_name}</Badge>}
@@ -75,7 +77,7 @@ export default function TimeEntryRow({ entry, onEdit, onDelete }: TimeEntryRowPr
         {formatHM(entryElapsedSeconds(entry, now))}
       </span>
       <div className="flex items-center gap-1 shrink-0">
-        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onEdit} aria-label="Edit entry">
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onEdit} disabled={isOpen} title={isOpen ? "Stop the timer to edit this entry" : undefined} aria-label="Edit entry">
           <Pencil className="w-4 h-4" />
         </Button>
         <AlertDialog>

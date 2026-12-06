@@ -574,7 +574,25 @@ export const db = {
         .eq('is_direct', true)
         .in('id', channelIds);
       if (error) throw error;
-      return data;
+      if (backendMode !== 'local' || !Array.isArray(data) || !data.length) return data;
+      // Demo rows do not hydrate the member and profile embeds used by the DM list.
+      const { data: members, error: membersError } = await client.from('channel_members')
+        .select('channel_id, user_id, workspace_id').in('channel_id', data.map((channel) => channel.id));
+      if (membersError) throw membersError;
+      const scopedMembers = (members ?? []).filter((member) => member.workspace_id == null || member.workspace_id === workspaceId);
+      const { data: profiles, error: profilesError } = await client.from('profiles')
+        .select('id, name, avatar_url').in('id', [...new Set(scopedMembers.map((member) => member.user_id))]);
+      if (profilesError) throw profilesError;
+      const profileById = new Map<string, { name?: string; avatar_url?: string }>((profiles ?? []).map((profile) => [
+        profile.id, { name: profile.name, avatar_url: profile.avatar_url },
+      ]));
+      const membersByChannel = new Map<string, { user_id: string; profiles?: { name?: string; avatar_url?: string } }[]>();
+      for (const member of scopedMembers) {
+        const current = membersByChannel.get(member.channel_id) ?? [];
+        current.push({ user_id: member.user_id, profiles: profileById.get(member.user_id) });
+        membersByChannel.set(member.channel_id, current);
+      }
+      return data.map((channel) => ({ ...channel, channel_members: membersByChannel.get(channel.id) ?? [] }));
     },
     create: async (data: any) => {
       const { data: result, error } = await client.from('channels').insert([data]).select().single();
@@ -645,7 +663,18 @@ export const db = {
         .eq('channel_id', channelId)
         .order('created_at', { ascending: true });
       if (error) throw error;
-      return data;
+      if (backendMode !== 'local' || !Array.isArray(data) || !data.length) return data;
+      // LocalQueryBuilder returns raw rows, not PostgREST-style relations.
+      const { data: reactions, error: reactionError } = await client.from('message_reactions')
+        .select('id, message_id, emoji, user_id').in('message_id', data.map((message) => message.id));
+      if (reactionError) throw reactionError;
+      const byMessage = new Map<string, typeof reactions>();
+      for (const reaction of reactions ?? []) {
+        const rows = byMessage.get(reaction.message_id) ?? [];
+        rows.push(reaction);
+        byMessage.set(reaction.message_id, rows);
+      }
+      return data.map((message) => ({ ...message, message_reactions: byMessage.get(message.id) ?? [] }));
     },
     create: async (data: any) => {
       const { data: result, error } = await client.from('messages').insert([data]).select().single();
@@ -666,15 +695,39 @@ export const db = {
       const { error } = await client.from('messages').delete().eq('id', id);
       if (error) throw error;
     },
-    addReaction: async (messageId: string, emoji: string) => {
-      const { data: { user } } = await client.auth.getUser();
-      if (!user) return;
-      const { data: existing } = await client.from('message_reactions').select('id').eq('message_id', messageId).eq('user_id', user.id).eq('emoji', emoji).single();
-      if (existing) {
-        await client.from('message_reactions').delete().eq('id', existing.id);
-      } else {
-        await client.from('message_reactions').insert({ message_id: messageId, user_id: user.id, emoji });
+    setReaction: async ({ workspaceId, channelId, userId, messageId, emoji, enabled }: {
+      workspaceId: string; channelId: string; userId: string; messageId: string; emoji: string; enabled: boolean;
+    }) => {
+      if ((await getCurrentUser())?.id !== userId || !workspaceId || !channelId || !messageId) throw new Error('Sign in to react');
+      if (!emoji || [...emoji].length > 16) throw new Error('Invalid emoji');
+      const [{ data: channel, error: channelError }, { data: message, error: messageError }, { data: membership, error: membershipError }] = await Promise.all([
+        client.from('channels').select('id, workspace_id, is_direct, is_private, is_archived').eq('id', channelId).eq('workspace_id', workspaceId).maybeSingle(),
+        client.from('messages').select('id').eq('id', messageId).eq('channel_id', channelId).maybeSingle(),
+        client.from('workspace_members').select('status').eq('workspace_id', workspaceId).eq('user_id', userId).limit(1).maybeSingle(),
+      ]);
+      if (channelError || messageError || membershipError || !channel || channel.is_archived || !message || !membership ||
+        ['pending', 'invited', 'inactive', 'suspended', 'removed', 'revoked'].includes(String(membership.status ?? '').toLowerCase())) {
+        throw new Error('This message is unavailable');
       }
+      if (channel.is_direct === true || channel.is_private !== false) {
+        const { data: member, error } = await client.from('channel_members').select('id, workspace_id')
+          .eq('channel_id', channelId).eq('user_id', userId).limit(1).maybeSingle();
+        if (error || !member || (member.workspace_id != null && member.workspace_id !== workspaceId)) throw new Error('This message is unavailable');
+      }
+      const scoped = () => client.from('message_reactions').eq('message_id', messageId).eq('user_id', userId).eq('emoji', emoji);
+      if (!enabled) {
+        const { error } = await scoped().delete();
+        if (error) throw error;
+        return null;
+      }
+      const { data: previous, error: readError } = await scoped().select('id, emoji, user_id').limit(1).maybeSingle();
+      if (readError) throw readError;
+      if (previous) return previous;
+      const row = { id: [messageId, userId, emoji].map((part) => encodeURIComponent(part)).join('|'), workspace_id: workspaceId,
+        channel_id: channelId, message_id: messageId, user_id: userId, emoji };
+      const { error } = await client.from('message_reactions').upsert(row);
+      if (error) throw error;
+      return row;
     }
   },
 

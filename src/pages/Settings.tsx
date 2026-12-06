@@ -1,4 +1,4 @@
-import { appUrl } from "@/lib/appRouting";
+import { appUrl, isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -93,6 +93,7 @@ function WorkspaceSettings() {
     !!member && member.id !== userProfile?.id && canAssign(member.role);
   const { toast } = useToast();
   const [memberSearch, setMemberSearch] = useState("");
+  const memberSearchRef = useRef<HTMLInputElement>(null);
   const [memberRole, setMemberRole] = useState("");
   const [memberLimit, setMemberLimit] = useState(30);
   useEffect(() => { setMemberLimit(30); }, [memberSearch, memberRole, activeWorkspace?.id]);
@@ -101,6 +102,13 @@ function WorkspaceSettings() {
   const [localBrandColor, setLocalBrandColor] = useState(activeWorkspace?.brandColor || "bg-blue-500");
   const [localAccentColor, setLocalAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const inviteCreationLock = useRef(false);
+  const [inviteError, setInviteError] = useState("");
+  const [inviteShare, setInviteShare] = useState<{ email: string; link: string } | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const inviteShareRef = useRef<HTMLInputElement>(null);
+  const isDemoInvite = backendMode === "local" || isPagesDemo;
   const [memberToDelete, setMemberToDelete] = useState<any>(null);
   const [transferTarget, setTransferTarget] = useState<TeamMember | null>(null);
   const [transferring, setTransferring] = useState(false);
@@ -136,6 +144,8 @@ function WorkspaceSettings() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Member");
   const [inviteName, setInviteName] = useState("");
+  const [editMemberName, setEditMemberName] = useState("");
+  const [editMemberRole, setEditMemberRole] = useState("");
   const [localName, setLocalName] = useState(activeWorkspace?.name || "");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [suggestedColors, setSuggestedColors] = useState<{primary: string, secondary: string, accent: string} | null>(null);
@@ -206,7 +216,7 @@ function WorkspaceSettings() {
       }
       setTeamMembers(teamMembers.filter((m: any) => m.id !== memberToDelete.id));
       setMemberToDelete(null);
-      toast({ title: "Removed", description: "Team member has been removed." });
+      toast(memberWithStatus.status === "Pending" ? { title: "Invitation revoked", description: "The invite link is no longer valid." } : { title: "Removed", description: "Team member has been removed." });
     } catch (e: any) {
       toast({ title: "Error", description: e.message || "Failed to remove member", variant: "destructive" });
     }
@@ -226,85 +236,96 @@ function WorkspaceSettings() {
   };
 
   const handleInvite = async () => {
-    if (!isAdmin || !assignableRoles.includes(inviteRole)) return;
-    if (!inviteName.trim() || !inviteEmail.trim() || !activeWorkspace) {
-      toast({ title: "Error", description: "Please fill in all fields.", variant: "destructive" });
+    if (!isAdmin || !assignableRoles.includes(inviteRole) || inviteCreationLock.current) return;
+    const name = inviteName.trim();
+    const email = inviteEmail.trim();
+    if (!name || !email || !activeWorkspace) {
+      setInviteError("Enter the full name and email address.");
+      return;
+    }
+    if (teamMembers.some(member => member.email?.toLowerCase() === email.toLowerCase())) {
+      setInviteError("This email already has a workspace member or invitation.");
       return;
     }
 
-    if (teamMembers.some(m => m.email?.toLowerCase() === inviteEmail.trim().toLowerCase())) {
-      toast({ title: "Error", description: "This email already has a workspace member or invitation.", variant: "destructive" });
-      return;
-    }
-
+    inviteCreationLock.current = true;
+    setCreatingInvite(true);
+    setInviteError("");
     try {
-      const { db: backendDb } = await import('@/lib/backend');
+      const { db: backendDb } = await import("@/lib/backend");
       const { data: { user } } = await backendDb.auth.getUser();
       if (!user) throw new Error("Not authenticated");
       const invite = await repoDb.invites.create({
         workspace_id: activeWorkspace.id,
-        email: inviteEmail.trim(),
-        name: inviteName.trim(),
+        email,
+        name,
         role: inviteRole,
-        invited_by: user?.id,
+        invited_by: user.id,
       });
 
-      // The repository created the invite row (with its join token). No email
-      // is sent by this layer, so the toast only claims the link is ready.
-      toast({ title: "Invite created", description: `Invitation created for ${inviteEmail} — the invite link is ready to copy and share.` });
-      setInviteOpen(false);
+      if (!invite?.id) throw new Error("Couldn’t verify the invitation. Refresh the directory before retrying.");
+      setTeamMembers(current => [...current, {
+        id: invite.id,
+        name: invite.name || name,
+        email: invite.email || email,
+        role: invite.role || inviteRole,
+        status: "Pending",
+        inviteId: invite.id,
+        token: invite.token,
+      }]);
+      if (!showInviteLink(invite.token, email)) setInviteOpen(false);
       setInviteName("");
       setInviteEmail("");
       setInviteRole("Member");
-
-      if (invite) {
-        setTeamMembers([
-          ...teamMembers,
-          {
-            id: invite.id,
-            name: invite.name || inviteName,
-            email: invite.email || inviteEmail,
-            role: invite.role || inviteRole,
-            status: 'Pending',
-            inviteId: invite.id,
-            token: invite.token,
-          } as any,
-        ]);
-      }
-    } catch (e: any) {
-      toast({ title: "Error", description: e.message || "Failed to create invitation", variant: "destructive" });
+    } catch (error: unknown) {
+      setInviteError(error instanceof Error ? error.message : "Couldn’t create the invitation. Try again.");
+    } finally {
+      inviteCreationLock.current = false;
+      setCreatingInvite(false);
     }
   };
 
-  const buildInviteLink = (member: any) => {
-    const token = member.token;
-    if (!token) return null;
-    return appUrl(`/join/${token}`);
-  };
-
-  const handleCopyInviteLink = (member: any) => {
-    if (!manageable(member) || member.status !== "Pending") return;
-    const link = buildInviteLink(member);
-    if (!link) {
-      toast({ title: "No invite link", description: "This invite has no token yet, so there is no link to copy.", variant: "destructive" });
-      return;
+  function showInviteLink(token?: string, email?: string) {
+    if (!token) {
+      toast({ title: "Invite link unavailable", description: "Refresh the directory before reopening the link.", variant: "destructive" });
+      return false;
     }
-    copyToClipboard(link).then(() => toast({ title: "Copied", description: "Invite link copied to clipboard" }));
-  };
+    setInviteCopied(false);
+    setInviteShare({ email: email ?? "This invite", link: appUrl(`/join/${encodeURIComponent(token)}`) });
+    setInviteOpen(true);
+    return true;
+  }
 
-  const handleResendInvite = async (member: any) => {
-    if (!manageable(member) || member.status !== "Pending") return;
+  const handleCopyInviteLink = async () => {
+    if (!inviteShare) return;
     try {
-      await (repoDb as any).invites.resend(member.inviteId || member.id);
-      toast({ title: "Invite link ready", description: `The invite for ${member.email} has been refreshed — copy the invite link to share it.` });
+      await copyToClipboard(inviteShare.link);
+      setInviteCopied(true);
+    } catch {
+      inviteShareRef.current?.focus();
+      inviteShareRef.current?.select();
+      toast({ title: "Couldn’t copy automatically", description: "The link is selected so you can copy it manually.", variant: "destructive" });
+    }
+  };
+
+  const handleResendInvite = async (member: TeamMember) => {
+    if (!manageable(member) || member.status !== "Pending" || isDemoInvite) return;
+    try {
+      const invite = await repoDb.invites.resend(member.inviteId || member.id);
+      showInviteLink(invite?.token, member.email);
     } catch (e: any) {
-      toast({ title: "Error", description: e.message || "Failed to resend the invite", variant: "destructive" });
+      toast({ title: "Couldn't retry the invitation", description: e.message, variant: "destructive" });
     }
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast({ title: "Logo is too large", description: "Choose an image of 2 MB or smaller.", variant: "destructive" });
+      e.target.value = "";
+      return;
+    }
     const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
       toast({ title: "Invalid File", description: "Please upload a JPG, PNG, or WebP image.", variant: "destructive" });
@@ -335,7 +356,7 @@ function WorkspaceSettings() {
       toast({
         title: "Upload Failed",
         description: isBucketError
-          ? "Storage bucket not found. Click \"Run SQL Fix\" on the Projects page to set it up, then try again."
+          ? "Workspace storage isn’t available. Try again or ask a workspace administrator for help."
           : error.message || "Failed to upload logo. Please try again.",
         variant: "destructive"
       });
@@ -434,13 +455,13 @@ function WorkspaceSettings() {
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Full Name</Label>
-              <Input value={inviteName} disabled={memberToDelete?.status !== "Pending"} onChange={e => setInviteName(e.target.value)} />
+              <Label htmlFor="edit-member-name">Full Name</Label>
+              <Input id="edit-member-name" value={editMemberName} disabled={memberToDelete?.status !== "Pending"} onChange={e => setEditMemberName(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label>Role</Label>
-              <Select value={inviteRole} onValueChange={setInviteRole}>
-                <SelectTrigger>
+              <Label htmlFor="edit-member-role">Role</Label>
+              <Select value={editMemberRole} onValueChange={setEditMemberRole}>
+                <SelectTrigger id="edit-member-role">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -454,18 +475,18 @@ function WorkspaceSettings() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setMemberToDelete(null)}>Cancel</Button>
             <Button onClick={async () => {
-              if (!manageable(memberToDelete) || !assignableRoles.includes(inviteRole)) return;
+              if (!manageable(memberToDelete) || !assignableRoles.includes(editMemberRole) || (memberToDelete.status === "Pending" && !editMemberName.trim())) return;
               try {
                 const { db: backendDb } = await import('@/lib/backend');
                 const pending = memberToDelete.status === "Pending";
                 const query = pending
-                  ? backendDb.from("workspace_invites").update({ name: inviteName.trim(), role: inviteRole })
+                  ? backendDb.from("workspace_invites").update({ name: editMemberName.trim(), role: editMemberRole })
                     .eq("id", memberToDelete.inviteId || memberToDelete.id).eq("status", "Pending")
-                  : backendDb.from("workspace_members").update({ role: inviteRole }).eq("user_id", memberToDelete.id);
+                  : backendDb.from("workspace_members").update({ role: editMemberRole }).eq("user_id", memberToDelete.id);
                 const { error } = await query.eq("workspace_id", activeWorkspace.id);
                 if (error) throw error;
                 setTeamMembers(teamMembers.map(m => m.id === memberToDelete.id ? {
-                  ...m, role: inviteRole, name: pending ? inviteName.trim() : m.name,
+                  ...m, role: editMemberRole, name: pending ? editMemberName.trim() : m.name,
                 } : m));
 
                 setMemberToDelete(null);
@@ -555,13 +576,8 @@ function WorkspaceSettings() {
                   <Input value={localName} onChange={(e) => setLocalName(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Workspace URL</Label>
-                  <div className="flex">
-                    <span className="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-input bg-muted text-muted-foreground text-sm">
-                      OneHivePro.com/
-                    </span>
-                    <Input defaultValue={localName.toLowerCase().replace(/\s+/g, '-')} className="rounded-l-none" />
-                  </div>
+                  <p className="text-sm font-medium">Workspace web address</p>
+                  <p className="text-sm text-muted-foreground">Workspaces open inside FlowSync. Custom workspace addresses aren’t available.</p>
                 </div>
               </div>
             </div>
@@ -728,9 +744,9 @@ function WorkspaceSettings() {
                   <div className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
                     <div>
                       <p className="text-sm font-medium">Custom Login Page</p>
-                      <p className="text-xs text-muted-foreground">Show your logo and colors on the login screen</p>
+                      <p className="text-xs text-muted-foreground">Login branding isn’t available yet. Your logo and colors apply to this workspace.</p>
                     </div>
-                    <Switch defaultChecked />
+                    <Switch aria-label="Custom login page unavailable" disabled checked={false} />
                   </div>
                 </div>
 
@@ -745,57 +761,87 @@ function WorkspaceSettings() {
           <Card className="p-6 glass-panel">
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold text-foreground">Members</h2>
-              <Dialog open={isAdmin && inviteOpen} onOpenChange={setInviteOpen}>
+              <Dialog open={isAdmin && inviteOpen} onOpenChange={(open) => {
+                if (inviteCreationLock.current) return;
+                setInviteOpen(open);
+                setInviteError("");
+                if (!open) setInviteShare(null);
+              }}>
                 <DialogTrigger asChild>
-                  <Button disabled={!isAdmin} className="bg-primary hover:bg-primary/90 text-white">Invite Member</Button>
+                  <Button disabled={!isAdmin} className="bg-primary hover:bg-primary/90 text-primary-foreground">Invite Member</Button>
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>Invite Team Member</DialogTitle>
+                    <DialogTitle>{inviteShare ? "Invite link ready" : "Invite Team Member"}</DialogTitle>
+                    <DialogDescription>
+                      {isDemoInvite
+                        ? "This demo sends no email. Invite links work only in the browser that created them."
+                        : "Create an invitation with a link you can copy and share."}
+                    </DialogDescription>
                   </DialogHeader>
-                  <div className="space-y-4 py-4">
-                    <div className="space-y-2">
-                      <Label>Full Name</Label>
-                      <Input value={inviteName} onChange={e => setInviteName(e.target.value)} placeholder="e.g. John Smith" />
+                  {inviteShare ? (
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="team-invite-link" className="[overflow-wrap:anywhere]">Invite link for {inviteShare.email}</Label>
+                        <Input id="team-invite-link" ref={inviteShareRef} readOnly value={inviteShare.link} onFocus={event => event.currentTarget.select()} />
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <span role="status" className="mr-auto self-center text-sm text-muted-foreground">{inviteCopied ? "Copied" : ""}</span>
+                        <Button type="button" variant="outline" onClick={() => { setInviteOpen(false); setInviteShare(null); }}>Done</Button>
+                        <Button type="button" onClick={handleCopyInviteLink}>Copy Invite Link</Button>
+                      </div>
                     </div>
-                    <div className="space-y-2">
-                      <Label>Email Address</Label>
-                      <Input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="john@company.com" />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Role</Label>
-                      <Select value={inviteRole} onValueChange={setInviteRole}>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select role" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {assignableRoles.map(role => (
-                            <SelectItem key={role} value={role}>{role}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <Button className="w-full" onClick={handleInvite}>Create Invite Link</Button>
-                  </div>
+                  ) : (
+                    <form className="space-y-4 py-2" onSubmit={event => { event.preventDefault(); void handleInvite(); }}>
+                      <div className="space-y-2">
+                        <Label htmlFor="team-invite-name">Full Name</Label>
+                        <Input id="team-invite-name" required value={inviteName} onChange={e => { setInviteName(e.target.value); setInviteError(""); }} placeholder="e.g. John Smith" />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="team-invite-email">Email Address</Label>
+                        <Input id="team-invite-email" type="email" required value={inviteEmail} onChange={e => { setInviteEmail(e.target.value); setInviteError(""); }} placeholder="john@company.com" />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="team-invite-role">Role</Label>
+                        <Select value={inviteRole} onValueChange={setInviteRole}>
+                          <SelectTrigger id="team-invite-role"><SelectValue placeholder="Select role" /></SelectTrigger>
+                          <SelectContent>
+                            {assignableRoles.map(role => <SelectItem key={role} value={role}>{role}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {inviteError && <p role="alert" className="text-sm text-destructive">{inviteError}</p>}
+                      <Button className="w-full" type="submit" disabled={creatingInvite}>{creatingInvite ? "Creating…" : "Create Invite Link"}</Button>
+                    </form>
+                  )}
                 </DialogContent>
               </Dialog>
             </div>
             
             <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-              <Input aria-label="Find a team member" placeholder="Search name, email or department" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} className="w-full sm:max-w-sm" />
+              <Input ref={memberSearchRef} aria-label="Find a team member" placeholder="Search name, email or department" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} className="w-full sm:max-w-sm" />
               <select aria-label="Filter team by role" value={memberRole} onChange={(event) => setMemberRole(event.target.value)} className="h-10 rounded-lg border border-input bg-background px-3 text-sm">
                 <option value="">All roles</option>
                 {availableMemberRoles.map((role) => <option key={role}>{role}</option>)}
               </select>
             </div>
-            <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
-              {filteredDirectory.length ? `Showing ${Math.min(memberLimit, filteredDirectory.length)} of ${filteredDirectory.length} members` : "No members match this search."}
-            </p>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {filteredDirectory.length
+                  ? `Showing ${Math.min(memberLimit, filteredDirectory.length)} of ${filteredDirectory.length} members`
+                  : memberQuery || memberRole ? "No members match this search." : "No members to display."}
+              </p>
+              {(memberQuery || memberRole) && <Button type="button" variant="ghost" size="sm" onClick={() => {
+                setMemberSearch("");
+                setMemberRole("");
+                memberSearchRef.current?.focus();
+              }}>Clear team filters</Button>}
+            </div>
             <div className="space-y-2">
               {filteredDirectory.slice(0, memberLimit).map((member) => (
                 <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 p-3 transition-colors hover:bg-muted/40">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary font-medium overflow-hidden relative">
+                  <div className="flex min-w-0 max-w-full items-start gap-3">
+                    <div className="w-10 h-10 shrink-0 rounded-full bg-primary/20 flex items-center justify-center text-primary font-medium overflow-hidden relative">
                       {member.avatarUrl ? (
                         <img src={member.avatarUrl} alt={member.name} className="w-full h-full object-cover" />
                       ) : (
@@ -808,20 +854,13 @@ function WorkspaceSettings() {
                          <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-red-500 border-2 border-background rounded-full"></div>
                       )}
                     </div>
-                    <div>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
                       <p className="text-sm font-medium text-foreground">{member.name}</p>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>{member.email}</span>
-                        {member.department && (
-                          <>
-                            <span>•</span>
-                            <span>{member.department}</span>
-                          </>
-                        )}
-                      </div>
+                      {member.email && <p className="text-xs text-muted-foreground">{member.email}</p>}
+                      {member.department && <p className="text-xs text-muted-foreground">{member.department}</p>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {member.status === 'Pending' && (
                       <InviteStatusChip status="Pending" />
                     )}
@@ -834,7 +873,7 @@ function WorkspaceSettings() {
                       {member.role}
                     </span>
                     {manageable(member) && (
-                      <DropdownMenu>
+                      <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" aria-label={`Manage ${member.name}`}>
                             <MoreHorizontal className="w-4 h-4" />
@@ -842,15 +881,15 @@ function WorkspaceSettings() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={() => {
-                            setInviteName(member.name);
-                            setInviteRole(member.role);
+                            setEditMemberName(member.name);
+                            setEditMemberRole(member.role);
                             setMemberToDelete({ ...member, editMode: true });
                           }}>Edit Details</DropdownMenuItem>
                           
                           {member.status === 'Pending' && (
                             <>
-                              <DropdownMenuItem onClick={() => handleCopyInviteLink(member)}>Copy Invite Link</DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleResendInvite(member)}>Resend Invitation</DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => showInviteLink(member.token, member.email)}>Open Invite Link</DropdownMenuItem>
+                              <DropdownMenuItem disabled={isDemoInvite} onClick={() => handleResendInvite(member)}>{isDemoInvite ? "Email unavailable in demo" : "Retry invitation email"}</DropdownMenuItem>
                               <DropdownMenuItem className="text-destructive focus:text-destructive dark:text-red-500 dark:focus:text-red-500" onClick={() => setMemberToDelete(member)}>Revoke Invitation</DropdownMenuItem>
                             </>
                           )}
@@ -1145,7 +1184,7 @@ function WorkspaceSettings() {
             </div>
             <div>
               <h3 className="text-xl font-bold text-foreground mb-2">Integrations Hub</h3>
-              <p className="text-muted-foreground max-w-md">Connect Flow-sync with a small set of real integrations — connections are verified, never faked. Manage all your integrations from the dedicated Integrations page.</p>
+              <p className="text-muted-foreground max-w-md">Open built-in FlowSync tools or browse the provider catalogue. External provider setup isn’t available here.</p>
             </div>
             <Button className="bg-primary hover:bg-primary/90 text-primary-foreground px-8" onClick={() => navigate('/integrations')}>
               <Zap className="w-4 h-4 mr-2" /> Open Integrations Hub
@@ -1589,14 +1628,16 @@ function WorkspaceSettings() {
       <AlertDialog open={!!memberToDelete && !memberToDelete.editMode} onOpenChange={(open) => !open && setMemberToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove Team Member</AlertDialogTitle>
+            <AlertDialogTitle>{memberToDelete?.status === "Pending" ? "Revoke Invitation" : "Remove Team Member"}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to remove "{memberToDelete?.name || memberToDelete?.email}" from the workspace? This action cannot be undone.
+              {memberToDelete?.status === "Pending"
+                ? `The invite link for ${memberToDelete.name || memberToDelete.email} will stop working.`
+                : `Remove ${memberToDelete?.name || memberToDelete?.email} from the workspace? This cannot be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteMember} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">Remove</AlertDialogAction>
+            <AlertDialogAction onClick={handleDeleteMember} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">{memberToDelete?.status === "Pending" ? "Revoke Invitation" : "Remove"}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

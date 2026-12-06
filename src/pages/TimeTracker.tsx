@@ -1,7 +1,8 @@
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,6 +13,7 @@ import { toast } from "sonner";
 import type { DailyLog, Project, Task, TimeEntry } from "@/lib/database.types";
 import {
   localDateKey,
+  editedEntryDuration,
   dayRange,
   weekRange,
   monthRange,
@@ -111,6 +113,16 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
   const [eodSubmitting, setEodSubmitting] = useState(false);
 
   const todayKey = localDateKey(new Date());
+  const [params, setParams] = useSearchParams();
+  const entryDate = params.get("date") || todayKey;
+  const setEntryDate = (date: string) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (!date || date === todayKey) next.delete("date");
+      else next.set("date", date);
+      return next;
+    }, { replace: true });
+  };
   const runningEntry = entries.find((e) => !e.end_time) ?? null;
 
   const fetchAll = useCallback(async () => {
@@ -222,9 +234,14 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
     if (!activeWorkspace || !userProfile?.id) return;
     try {
       if (editingEntry) {
-        const updated = (await db.timeEntries.update(editingEntry.id, { ...data })) as TimeEntry | undefined;
+        const patch = { ...data, duration_seconds: editedEntryDuration(editingEntry, data) };
+        const updated = await db.timeEntries.update(editingEntry.id, patch);
+        const labels = {
+          task_title: tasks.find((task) => task.id === data.task_id)?.title ?? null,
+          project_name: projects.find((project) => project.id === data.project_id)?.name ?? null,
+        };
         setEntries((prev) =>
-          prev.map((e) => (e.id === editingEntry.id ? { ...e, ...data, ...(updated ?? {}) } : e))
+          prev.map((e) => (e.id === editingEntry.id ? { ...e, ...patch, ...(updated ?? {}), ...labels } : e))
         );
         toast.success("Time entry updated");
       } else {
@@ -235,12 +252,17 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
           entry_type: "manual",
         })) as TimeEntry | undefined;
         if (created) {
-          setEntries((prev) => [created, ...prev]);
+          setEntries((prev) => [{
+            ...created,
+            task_title: tasks.find((task) => task.id === data.task_id)?.title ?? null,
+            project_name: projects.find((project) => project.id === data.project_id)?.name ?? null,
+          }, ...prev]);
         } else {
           await refreshEntries();
         }
         toast.success("Manual entry added");
       }
+      setEntryDate(localDateKey(new Date(data.start_time)));
       setManualOpen(false);
       setEditingEntry(null);
     } catch (err) {
@@ -340,7 +362,9 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
     { label: "This Week", seconds: sumEntriesSeconds(filterEntriesByRange(entries, week.from, week.to)) },
     { label: "This Month", seconds: sumEntriesSeconds(filterEntriesByRange(entries, month.from, month.to)) },
   ];
-  const todaysEntries = entries.filter((e) => localDateKey(new Date(e.start_time)) === todayKey);
+  const displayedEntries = entries
+    .filter((entry) => localDateKey(new Date(entry.start_time)) === entryDate)
+    .sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
 
   if (loadError && !loading) {
     return (
@@ -528,8 +552,8 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
           <Card className="p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
-                <h2 className="text-lg font-semibold text-foreground">Today&apos;s entries</h2>
-                <p className="text-sm text-muted-foreground mt-1">Everything you tracked today, newest first.</p>
+                <h2 className="text-lg font-semibold text-foreground">{entryDate === todayKey ? "Today's entries" : "Past entries"}</h2>
+                <p className="text-sm text-muted-foreground mt-1">Entries are listed on the day they started, newest first.</p>
               </div>
               <Button
                 variant="outline"
@@ -539,13 +563,20 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
                 <Plus className="w-4 h-4 mr-2" /> Add manual entry
               </Button>
             </div>
-            {todaysEntries.length === 0 ? (
+            <div className="mb-4 flex flex-wrap items-end gap-2">
+              <div className="grid gap-1">
+                <Label htmlFor="time-entry-date">Entry date</Label>
+                <Input id="time-entry-date" className="w-auto" type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
+              </div>
+              {entryDate !== todayKey && <Button variant="ghost" size="sm" onClick={() => setEntryDate(todayKey)}>Back to today</Button>}
+            </div>
+            {displayedEntries.length === 0 ? (
               <div className="py-12 text-center text-muted-foreground">
-                No time entries yet today. Start the timer above or add a manual entry.
+                {entryDate === todayKey ? "No time entries yet today. Start the timer above or add a manual entry." : "No entries on this date."}
               </div>
             ) : (
               <div className="space-y-2">
-                {todaysEntries.map((entry) => (
+                {displayedEntries.map((entry) => (
                   <TimeEntryRow
                     key={entry.id}
                     entry={entry}
@@ -566,6 +597,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
           if (!open) setEditingEntry(null);
         }}
         entry={editingEntry}
+        initialDate={entryDate}
         tasks={tasks}
         projects={projects}
         onSave={handleManualSave}

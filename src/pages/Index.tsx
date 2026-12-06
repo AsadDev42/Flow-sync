@@ -1,3 +1,4 @@
+import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
 import { isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -23,7 +24,6 @@ import {
   CalendarCheck,
   Clock,
   FileText,
-  Layers,
   Layout,
   MessageSquare,
   Plug,
@@ -64,8 +64,8 @@ const STEPS = [
 
 const FAQS = [
   {
-    q: "What is Flow-sync?",
-    a: "Flow-sync is one workspace for a team's communication and operations: channels and direct messages, projects and tasks with kanban boards, calendar and reminders, files, screen recording, time tracking, leave approvals, payroll, SOPs, client records and an AI assistant.",
+    q: "What is FlowSync?",
+    a: "FlowSync is one workspace for a team's communication and operations: channels and direct messages, projects and tasks with kanban boards, calendar and reminders, files, screen recording, time tracking, leave approvals, payroll, SOPs, client records and an AI assistant.",
   },
   {
     q: "What's included?",
@@ -186,10 +186,8 @@ export default function Index() {
       <nav className="fixed top-0 z-50 w-full border-b border-border bg-background">
         <div className="container mx-auto flex h-16 items-center justify-between px-4">
           <Link to="/" className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Layers className="h-5 w-5" />
-            </span>
-            <span className="text-xl font-bold">Flow-sync</span>
+            <FlowSyncMark />
+            <span className="text-xl font-bold">FlowSync</span>
           </Link>
           <div className="hidden items-center gap-6 md:flex">
             <Link to={{ pathname: "/", hash: "#features" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">Features</Link>
@@ -217,7 +215,7 @@ export default function Index() {
               One Workspace. <br className="hidden sm:block" /> Every Workflow.
             </h1>
             <p className="mx-auto mb-10 max-w-2xl text-xl leading-relaxed text-muted-foreground">
-              Flow-sync brings your team&apos;s channels, projects, tasks, calendar, files, time, leave and
+              FlowSync brings your team&apos;s channels, projects, tasks, calendar, files, time, leave and
               payroll into one workspace, so the whole operation runs in one place.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
@@ -241,7 +239,7 @@ export default function Index() {
           <div className="mb-14 text-center">
             <h2 className="mb-4 text-3xl font-bold md:text-4xl">Everything your team runs on</h2>
             <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
-              The modules that are in Flow-sync today — no disconnected tools, no context switching between apps.
+              The modules that are in FlowSync today — no disconnected tools, no context switching between apps.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -369,10 +367,8 @@ export default function Index() {
       <footer className="border-t border-border py-10">
         <div className="container mx-auto flex flex-col items-center gap-5 px-4 text-center">
           <Link to="/" className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Layers className="h-4 w-4" />
-            </span>
-            <span className="text-lg font-bold">Flow-sync</span>
+            <FlowSyncMark className="size-7" />
+            <span className="text-lg font-bold">FlowSync</span>
           </Link>
           <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground">
             <Link to={{ pathname: "/", hash: "#features" }} className="hover:text-foreground">Features</Link>
@@ -381,7 +377,7 @@ export default function Index() {
             <Link to={{ pathname: "/", hash: "#faq" }} className="hover:text-foreground">FAQ</Link>
             {!isPagesDemo && <Link to="/login" className="hover:text-foreground">Log in</Link>}
           </div>
-          <p className="text-sm text-muted-foreground">© 2026 Flow-sync. All rights reserved.</p>
+          <p className="text-sm text-muted-foreground">© 2026 FlowSync. All rights reserved.</p>
         </div>
       </footer>
     </div>

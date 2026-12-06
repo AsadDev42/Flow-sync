@@ -10,6 +10,8 @@ import ScreenRecorder from "@/components/ScreenRecorder";
 import RecordingCard, { type RecordingNode } from "@/components/recordings/RecordingCard";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { copyToClipboard } from "@/lib/utils";
+import { appUrl } from "@/lib/appRouting";
+import { isRecordingVideo } from "@/components/recordings/recordingTypes";
 import { getDisplayUrl, resolveDisplayUrl, downloadFileBlob } from "@/lib/storage";
 import { saveRecording, formatDuration } from "@/lib/recordings";
 import { useDisplayUrl } from "@/hooks/useDisplayUrl";
@@ -18,7 +20,6 @@ type FileNode = {
   id: string;
   name: string;
   type: "folder" | "file";
-  fileType?: string;
   size: string;
   date: string;
   owner: string;
@@ -30,6 +31,11 @@ type FileNode = {
 };
 
 export default function VideoRecording() {
+  const { activeWorkspace, userProfile } = useWorkspace();
+  return <RecordingWorkspace key={JSON.stringify([activeWorkspace?.id, userProfile?.id])} />;
+}
+
+function RecordingWorkspace() {
   const { activeWorkspace } = useWorkspace();
   const [items, setItems] = useState<FileNode[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -41,10 +47,12 @@ export default function VideoRecording() {
   const [isSharing, setIsSharing] = useState(false);
   const [playbackItem, setPlaybackItem] = useState<FileNode | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [recordingToDelete, setRecordingToDelete] = useState<FileNode | null>(null);
 
   const fetchRecordings = useCallback(async () => {
-    if (!activeWorkspace?.id) return;
+    if (!activeWorkspace?.id) { setLoading(false); return; }
+    setLoadError(false);
     try {
       const { db } = await import("@/lib/db");
       const [foldersRes, filesRes] = await Promise.all([
@@ -52,7 +60,7 @@ export default function VideoRecording() {
         db.files.list(activeWorkspace.id),
       ]);
 
-      const folders: FileNode[] = (foldersRes || []).map((f: any) => ({
+      const folders: FileNode[] = (foldersRes || []).filter(f => f.workspace_id === activeWorkspace.id).map((f: any) => ({
         id: f.id,
         name: f.name,
         type: "folder",
@@ -62,11 +70,10 @@ export default function VideoRecording() {
         parentId: f.parent_id,
       }));
 
-      const files: FileNode[] = (filesRes || []).map((f: any) => ({
+      const files: FileNode[] = (filesRes || []).filter(f => f.workspace_id === activeWorkspace.id && isRecordingVideo(f.name, f.file_type)).map((f: any) => ({
         id: f.id,
         name: f.name,
         type: "file",
-        fileType: f.name.split(".").pop() || "file",
         size: f.size_bytes ? `${(f.size_bytes / (1024 * 1024)).toFixed(2)} MB` : "-",
         date: new Date(f.created_at).toLocaleDateString(),
         owner: "User",
@@ -79,7 +86,8 @@ export default function VideoRecording() {
 
       setItems([...folders, ...files]);
     } catch (err) {
-      console.error("Error fetching files:", err);
+      console.error("Error fetching recordings:", err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -220,25 +228,25 @@ export default function VideoRecording() {
   const handleCopyLink = async () => {
     if (!itemToShare) return;
     try {
-      const displayUrl = await freshDisplayUrl(itemToShare);
-      if (!displayUrl) { toast.error("No link available for this recording"); return; }
-      await copyToClipboard(displayUrl);
-      toast.success("Link copied");
+      const query = new URLSearchParams({ file: itemToShare.id });
+      await copyToClipboard(appUrl(`/files?${query}`));
+      toast.success("Workspace recording link copied", {
+        description: "The recipient must have access to the file’s workspace.",
+      });
     } catch (error: any) {
       toast.error("Failed to copy link: " + (error.message || "Unknown error"));
     }
   };
 
-  const recordings = items
-    .filter((i) => i.type === "file" && (i.fileType === "video" || i.name.toLowerCase().endsWith(".webm") || (i.fileType || "").startsWith("video")))
-    .filter((i) => i.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const query = searchQuery.trim().toLowerCase();
+  const recordings = items.filter((i) => i.type === "file" && i.name.toLowerCase().includes(query));
 
   return (
     <div className="h-full flex flex-col space-y-6 animate-in fade-in duration-300">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Video Recording</h1>
-          <p className="text-muted-foreground mt-1">Record your screen and manage your video library</p>
+          <p className="text-muted-foreground mt-1">Record your screen or find videos uploaded in Files.</p>
         </div>
         <ScreenRecorder
           onSave={handleSaveRecording}
@@ -255,6 +263,7 @@ export default function VideoRecording() {
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
+            aria-label="Search recordings"
             placeholder="Search recordings..."
             className="pl-9 bg-card border-border/50"
             value={searchQuery}
@@ -267,13 +276,18 @@ export default function VideoRecording() {
         <div className="p-4 border-b border-border/50 bg-muted/30">
           <h2 className="font-semibold text-foreground flex items-center gap-2">
             <FileVideo className="w-4 h-4 text-primary" />
-            Recent Recordings
+            Workspace videos
           </h2>
         </div>
 
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 overflow-y-auto">
           {loading ? (
             <div className="col-span-full py-12 text-center text-muted-foreground text-sm">Loading recordings…</div>
+          ) : loadError ? (
+            <div className="col-span-full py-12 text-center">
+              <p className="text-sm text-muted-foreground">Couldn’t load recordings.</p>
+              <Button className="mt-3" variant="outline" onClick={() => { setLoading(true); void fetchRecordings(); }}>Retry</Button>
+            </div>
           ) : recordings.length > 0 ? (
             recordings.map((recording) => {
               const node: RecordingNode = {
@@ -298,6 +312,11 @@ export default function VideoRecording() {
                 />
               );
             })
+          ) : query ? (
+            <div className="col-span-full py-12 text-center">
+              <h3 className="text-lg font-medium">No recordings match your search</h3>
+              <Button className="mt-3" variant="outline" onClick={() => setSearchQuery("")}>Clear search</Button>
+            </div>
           ) : (
             <div className="col-span-full py-12 flex flex-col items-center justify-center text-center">
               <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
@@ -305,17 +324,8 @@ export default function VideoRecording() {
               </div>
               <h3 className="text-lg font-medium text-foreground mb-1">No recordings yet</h3>
               <p className="text-muted-foreground text-sm max-w-sm mb-6">
-                Record your screen to create tutorials, presentations, or bug reports.
+                Choose Record Screen above, or upload a video in Files.
               </p>
-              <ScreenRecorder
-                onSave={handleSaveRecording}
-                customTrigger={
-                  <Button>
-                    <MonitorUp className="w-4 h-4 mr-2" />
-                    Start First Recording
-                  </Button>
-                }
-              />
             </div>
           )}
         </div>
@@ -323,7 +333,7 @@ export default function VideoRecording() {
 
       {/* In-page playback */}
       <Dialog open={!!playbackItem} onOpenChange={(open) => !open && setPlaybackItem(null)}>
-        <DialogContent className="max-w-3xl w-full">
+        <DialogContent className="max-w-3xl w-[calc(100%-2rem)] rounded-lg">
           <DialogHeader>
             <DialogTitle className="truncate pr-8">{playbackItem?.name}</DialogTitle>
           </DialogHeader>
@@ -359,7 +369,7 @@ export default function VideoRecording() {
         </DialogContent>
       </Dialog>
 
-      {/* Real share: pick a real channel, or copy a fresh signed link */}
+      {/* Share to a workspace channel or copy the durable workspace file link. */}
       <Dialog open={isShareOpen} onOpenChange={setIsShareOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
@@ -382,7 +392,7 @@ export default function VideoRecording() {
               ))
             )}
             <Button variant="outline" className="w-full justify-start" onClick={handleCopyLink}>
-              <LinkIcon className="w-4 h-4 mr-2" /> Copy link
+              <LinkIcon className="w-4 h-4 mr-2" /> Copy workspace link
             </Button>
           </div>
           <DialogFooter>

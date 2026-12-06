@@ -7,12 +7,14 @@ type Props<T extends ThreadMessage> = {
   channelName: string;
   original: T;
   replies: T[];
+  follow?: { selected: boolean; toggle: () => void };
+  renderReactions?: (message: T) => ReactNode;
   renderContent: (message: T) => ReactNode;
   onClose: () => void;
   onSend: (text: string) => Promise<boolean>;
 };
 
-export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, original, replies, renderContent, onClose, onSend }: Props<T>) {
+export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, original, replies, renderContent, renderReactions, follow, onClose, onSend }: Props<T>) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   return (
@@ -21,12 +23,16 @@ export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, orig
         <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12 text-left">
           <SheetTitle>Thread</SheetTitle>
           <SheetDescription className="break-all">Replies in #{channelName}. New replies also appear in the channel.</SheetDescription>
+          {follow && <Button variant="outline" size="sm" className="mt-2 h-9 w-fit rounded-full" onClick={follow.toggle}>
+            {follow.selected ? "Unfollow thread" : "Follow thread"}
+          </Button>}
         </SheetHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
           <article aria-label="Original message" className="space-y-1 rounded-xl border border-border/60 bg-muted/30 p-3">
             <p className="text-xs font-medium text-muted-foreground">Original message</p>
             <p className="text-sm"><strong>{original.user}</strong> <span className="text-xs text-muted-foreground">{original.time}</span></p>
             {renderContent(original)}
+            {renderReactions?.(original)}
           </article>
           <section aria-label="Replies" className="space-y-3">
             <h3 className="text-sm font-semibold">{replies.length ? `${replies.length} ${replies.length === 1 ? "reply" : "replies"}` : "No replies yet"}</h3>
@@ -35,6 +41,7 @@ export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, orig
                 <li key={reply.id} className="space-y-1 rounded-lg border border-border/50 px-3 py-2">
                   <p className="text-sm"><strong>{reply.user}</strong> <span className="text-xs text-muted-foreground">{reply.time}</span></p>
                   {renderContent(reply)}
+                  {renderReactions?.(reply)}
                 </li>
               ))}
             </ol>

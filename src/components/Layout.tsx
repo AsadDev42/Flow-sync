@@ -1,3 +1,5 @@
+import { WorkspaceQuickFind } from "@/components/search/WorkspaceQuickFind";
+import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
 import RouteBoundary from "./RouteBoundary";
 import { notificationDestination } from "@/components/notifications/notificationRouting";
 import RoleGuideDialog from "@/components/RoleGuideDialog";
@@ -444,14 +446,13 @@ export default function Layout() {
   const renderNavigationSidebar = (compact = false) => (
     <div className="sidebar-container min-w-0 flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
       <div className={`h-16 shrink-0 flex items-center border-b border-border gap-3 ${compact ? "justify-center px-2" : "px-6"}`}>
-        {activeWorkspace?.logoUrl && (
-          <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
-        )}
+        {activeWorkspace?.logoUrl
+          ? <img src={activeWorkspace.logoUrl} alt="" className="h-8 w-8 rounded-lg object-cover bg-white shrink-0" />
+          : <FlowSyncMark /> }
         <div className={compact ? "sr-only" : "min-w-0"}>
           <h2 className="truncate text-sm font-bold text-foreground" title={activeWorkspace?.name}>{activeWorkspace?.name || "FlowSync"}</h2>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</p>
         </div>
-        {compact && !activeWorkspace?.logoUrl && <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">{activeWorkspace?.initials || "FS"}</span>}
       </div>
       <ScrollArea className="min-h-0 flex-1 py-4">
         <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
@@ -569,6 +570,7 @@ export default function Layout() {
           >
             {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
           </Button>
+          <WorkspaceQuickFind />
           <GlobalReminders />
           <GlobalAIAssistant />
           

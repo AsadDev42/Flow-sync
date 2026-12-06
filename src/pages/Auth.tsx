@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowRight, Layers } from "lucide-react";
+import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { backendMode } from "@/lib/backend";
@@ -9,9 +10,7 @@ export default function Auth() {
   return (
     <main className="grid min-h-dvh place-items-center bg-background px-4 py-8 text-foreground">
       <section className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
-        <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden>
-          <Layers className="h-5 w-5" />
-        </div>
+        <div className="flex items-center gap-2 font-bold"><FlowSyncMark className="size-10" /> FlowSync</div>
         <div className="space-y-2">
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
             {isSampleWorkspace ? "Explore the FlowSync demo" : "Sign-in isn’t connected yet"}

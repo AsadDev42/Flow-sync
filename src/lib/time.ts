@@ -57,6 +57,15 @@ export function entryElapsedSeconds(e: TimeEntry, now: Date = new Date()): numbe
   return Math.max(0, Math.floor(seconds));
 }
 
+export function editedEntryDuration(
+  original: TimeEntry, update: Pick<TimeEntry, "start_time" | "end_time">,
+): number {
+  if (original.start_time === update.start_time && original.end_time === update.end_time) {
+    return entryElapsedSeconds(original);
+  }
+  return entryElapsedSeconds({ ...original, ...update, paused_at: null, duration_seconds: null });
+}
+
 export function filterEntriesByRange(entries: TimeEntry[], from: Date, to: Date): TimeEntry[] {
   const f = from.getTime(), t = to.getTime();
   return entries.filter((e) => { const s = new Date(e.start_time).getTime(); return s >= f && s < t; });

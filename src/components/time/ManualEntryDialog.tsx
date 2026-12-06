@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Project, Task, TimeEntry } from "@/lib/database.types";
 import { localDateKey } from "@/lib/time";
@@ -21,6 +21,7 @@ interface ManualEntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry?: TimeEntry | null;
+  initialDate: string;
   tasks: Task[];
   projects: Project[];
   onSave: (data: ManualEntryData) => void | Promise<void>;
@@ -32,12 +33,13 @@ function pad(n: number): string {
 
 function localTimeValue(iso: string): string {
   const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-export default function ManualEntryDialog({ open, onOpenChange, entry, tasks, projects, onSave }: ManualEntryDialogProps) {
+export default function ManualEntryDialog({ open, onOpenChange, entry, initialDate, tasks, projects, onSave }: ManualEntryDialogProps) {
   const isEdit = !!entry;
   const [date, setDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [description, setDescription] = useState("");
@@ -52,71 +54,88 @@ export default function ManualEntryDialog({ open, onOpenChange, entry, tasks, pr
     if (entry) {
       const start = new Date(entry.start_time);
       setDate(localDateKey(start));
+      const end = entry.end_time ? new Date(entry.end_time) : new Date(start.getTime() + 3600000);
+      setEndDate(localDateKey(end));
       setStartTime(localTimeValue(entry.start_time));
-      setEndTime(entry.end_time ? localTimeValue(entry.end_time) : localTimeValue(new Date(start.getTime() + 3600000).toISOString()));
+      setEndTime(localTimeValue(end.toISOString()));
       setDescription(entry.description ?? "");
       setTaskId(entry.task_id ?? NONE);
       setProjectId(entry.project_id ?? NONE);
     } else {
       const now = new Date();
-      setDate(localDateKey(now));
-      setStartTime(`${pad(now.getHours())}:00`);
-      setEndTime(`${pad(now.getHours())}:${pad(now.getMinutes())}`);
+      const today = localDateKey(now);
+      const previousHour = new Date(now.getTime() - 3600000);
+      setDate(initialDate === today ? localDateKey(previousHour) : initialDate);
+      setEndDate(initialDate);
+      setStartTime(initialDate === today ? localTimeValue(previousHour.toISOString()) : "09:00");
+      setEndTime(initialDate === today ? localTimeValue(now.toISOString()) : "10:00");
       setDescription("");
       setTaskId(NONE);
       setProjectId(NONE);
     }
-  }, [open, entry]);
+  }, [open, entry, initialDate]);
 
   const handleSave = async () => {
-    if (!date || !startTime || !endTime) {
-      setError("Date, start time and end time are all required.");
+    if (!date || !endDate || !startTime || !endTime) {
+      setError("Start and end dates and times are required.");
       return;
     }
-    const start = new Date(`${date}T${startTime}:00`);
-    const end = new Date(`${date}T${endTime}:00`);
+    const start = new Date(`${date}T${startTime}`);
+    const end = new Date(`${endDate}T${endTime}`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       setError("Please enter valid times.");
       return;
     }
     if (end.getTime() <= start.getTime()) {
-      setError("End time must be after start time.");
+      setError("End date and time must be after the start.");
       return;
     }
     setError(null);
     setSaving(true);
     try {
       await onSave({
-        start_time: start.toISOString(),
-        end_time: end.toISOString(),
+        start_time: entry && new Date(entry.start_time).setMilliseconds(0) === start.getTime()
+          ? entry.start_time : start.toISOString(),
+        end_time: entry?.end_time && new Date(entry.end_time).setMilliseconds(0) === end.getTime()
+          ? entry.end_time : end.toISOString(),
         description: description.trim() || null,
         task_id: taskId === NONE ? null : taskId,
         project_id: projectId === NONE ? null : projectId,
       });
+    } catch {
+      setError("Could not save the entry. Your changes are still here; try again.");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!saving) onOpenChange(nextOpen); }}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{isEdit ? "Edit time entry" : "Add manual entry"}</DialogTitle>
+          <DialogDescription>Dates and times use this device’s time zone.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 py-4">
-          <div className="grid gap-2">
-            <Label htmlFor="manual-date">Date</Label>
-            <Input id="manual-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="manual-start">Start time</Label>
-              <Input id="manual-start" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="manual-date">Start date</Label>
+              <Input id="manual-date" type="date" value={date} onChange={(e) => {
+                if (endDate === date) setEndDate(e.target.value);
+                setDate(e.target.value);
+              }} />
             </div>
-            <div className="grid gap-2">
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="manual-start">Start time</Label>
+              <Input id="manual-start" type="time" step={1} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+            </div>
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="manual-end-date">End date</Label>
+              <Input id="manual-end-date" type="date" min={date || undefined} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            </div>
+            <div className="grid min-w-0 gap-2">
               <Label htmlFor="manual-end">End time</Label>
-              <Input id="manual-end" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+              <Input id="manual-end" type="time" step={1} value={endTime} onChange={(e) => setEndTime(e.target.value)} />
             </div>
           </div>
           <div className="grid gap-2">
@@ -130,9 +149,9 @@ export default function ManualEntryDialog({ open, onOpenChange, entry, tasks, pr
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="grid gap-2">
-              <Label>Task (optional)</Label>
+              <Label htmlFor="manual-task">Task (optional)</Label>
               <Select value={taskId} onValueChange={setTaskId}>
-                <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                <SelectTrigger id="manual-task"><SelectValue placeholder="None" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>None</SelectItem>
                   {tasks.map((task) => (
@@ -142,9 +161,9 @@ export default function ManualEntryDialog({ open, onOpenChange, entry, tasks, pr
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Project (optional)</Label>
+              <Label htmlFor="manual-project">Project (optional)</Label>
               <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                <SelectTrigger id="manual-project"><SelectValue placeholder="None" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>None</SelectItem>
                   {projects.map((project) => (
@@ -154,10 +173,10 @@ export default function ManualEntryDialog({ open, onOpenChange, entry, tasks, pr
               </Select>
             </div>
           </div>
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : isEdit ? "Save changes" : "Add entry"}</Button>
         </DialogFooter>
       </DialogContent>

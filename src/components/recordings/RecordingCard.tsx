@@ -34,7 +34,7 @@ export default function RecordingCard({ recording, onPlay, onDownload, onShare, 
         ) : (
           <FileVideo className="w-12 h-12 text-white/20" />
         )}
-        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+        <div className="absolute inset-0 flex items-center justify-center opacity-100 transition-opacity bg-black/30 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100">
           <Button
             size="icon"
             variant="secondary"
@@ -64,20 +64,20 @@ export default function RecordingCard({ recording, onPlay, onDownload, onShare, 
             {recording.duration ?? "—"}
           </span>
         </div>
-        <div className="pt-2 flex items-center gap-2 border-t border-border/50">
-          <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={onDownload}>
+        <div className="pt-2 grid grid-cols-2 items-center gap-1 border-t border-border/50">
+          <Button variant="ghost" size="sm" className="justify-start text-xs min-h-10" onClick={onDownload}>
             <Download className="w-3 h-3 mr-1" /> Download
           </Button>
-          <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={onShare}>
+          <Button variant="ghost" size="sm" className="justify-start text-xs min-h-10" onClick={onShare}>
             <Share2 className="w-3 h-3 mr-1" /> Share
           </Button>
-          <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={onMove}>
+          <Button variant="ghost" size="sm" className="justify-start text-xs min-h-10" onClick={onMove}>
             <FolderInput className="w-3 h-3 mr-1" /> Move
           </Button>
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+            className="h-10 w-10 justify-self-end text-destructive hover:text-destructive hover:bg-destructive/10"
             onClick={onDelete}
             aria-label={`Delete ${recording.name}`}
           >

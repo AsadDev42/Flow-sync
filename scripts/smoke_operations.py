@@ -76,6 +76,55 @@ def time_to_report(page, base):
     assert len(team_rows) > 1, "Member filter must not affect the full team's export"
 
 
+def manual_history_and_duration(page, base):
+    note = "Sample operations workflow: overnight manual entry"
+    start = page.evaluate("""() => {
+        const d = new Date();
+        d.setDate(d.getDate() - 2);
+        return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    }""")
+    end = str(date.fromisoformat(start) + timedelta(days=1))
+    open_demo(page, base, "time-tracker")
+    page.get_by_role("button", name="Add manual entry", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Add manual entry", exact=True)
+    dialog.get_by_label("Start date", exact=True).fill(start)
+    dialog.get_by_label("Start time", exact=True).fill("23:30")
+    dialog.get_by_label("End time", exact=True).fill("01:00")
+    dialog.get_by_label("Description", exact=True).fill(note)
+    dialog.get_by_role("button", name="Add entry", exact=True).click()
+    expect(dialog.get_by_role("alert")).to_contain_text("must be after")
+    dialog.get_by_label("End date", exact=True).fill(end)
+    dialog.get_by_role("button", name="Add entry", exact=True).click()
+    entry = page.get_by_text(note, exact=True)
+    row = entry.locator("xpath=../../..")
+    expect(entry).to_be_visible()
+    expect(row).to_contain_text("1h 30m")
+    expect(page.get_by_label("Entry date", exact=True)).to_have_value(start)
+    page.reload()
+    expect(row).to_contain_text("1h 30m")
+    row.get_by_role("button", name="Edit entry", exact=True).click()
+    edit = page.get_by_role("dialog", name="Edit time entry", exact=True)
+    expect(edit.get_by_label("End date", exact=True)).to_have_value(end)
+    edit.get_by_label("End time", exact=True).fill("02:00")
+    edit.get_by_role("button", name="Save changes", exact=True).click()
+    expect(row).to_contain_text("2h 30m")
+    page.get_by_role("button", name="Back to today", exact=True).click()
+    expect(entry).to_have_count(0)
+    page.get_by_label("Entry date", exact=True).fill(start)
+    expect(row).to_contain_text("2h 30m")
+
+    open_demo(page, base, "reports")
+    page.get_by_role("button", name="Custom", exact=True).click()
+    page.get_by_label("Report start date", exact=True).fill(start)
+    page.get_by_label("Report end date", exact=True).fill(start)
+    report = page.get_by_role("row").filter(has_text=note)
+    expect(report).to_be_visible()
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="Export CSV", exact=True).click()
+    exported = csv.DictReader(io.StringIO(downloaded.value.path().read_text()))
+    assert any(x["Description"] == note and x["Duration"] == "02:30:00" for x in exported)
+
+
 def requested_leave(page, base):
     reason = "Sample operations workflow: request and cancel"
     next_day = date.today() + timedelta(days=1)
@@ -218,7 +267,7 @@ def main():
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     try:
-                        for flow in (time_to_report, requested_leave, demo_payroll):
+                        for flow in (time_to_report, manual_history_and_duration, requested_leave, demo_payroll):
                             flow(page, base)
                             assert not errors, errors
                             assert page.evaluate("document.documentElement.scrollWidth === innerWidth")

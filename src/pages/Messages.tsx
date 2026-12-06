@@ -1,3 +1,5 @@
+import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
+import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
 import { savedMessagePath, type SavedChatMessage } from "@/components/chat/later";
@@ -112,7 +114,11 @@ export default function Messages() {
       const map = new Map(prev.map((x: any) => [x.id, x]));
       for (const raw of incoming) {
         const f = raw && raw.user_id !== undefined && !raw.avatar ? formatMsg(raw) : raw;
-        if (f && f.id) map.set(f.id, { ...map.get(f.id), ...f });
+        if (f && f.id) {
+          const existing = map.get(f.id);
+          // Message realtime/edit payloads lack embedded reactions.
+          map.set(f.id, { ...existing, ...f, reactions: raw.message_reactions ?? raw.reactions ?? existing?.reactions ?? [] });
+        }
       }
       return Array.from(map.values()).sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
     });
@@ -223,21 +229,7 @@ export default function Messages() {
       if (currentChatId.current !== channelId) return;
       setThreadError(false);
       
-      const formatted = (data ?? []).map((m: any) => ({
-        id: m.id,
-        user: m.profiles?.name || 'Unknown',
-        time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        content: m.content || '',
-        avatar: (m.profiles?.name || 'U').substring(0, 2).toUpperCase(),
-        isMe: currentUser?.id === m.user_id,
-        type: m.message_type || 'text',
-        fileUrl: m.file_url,
-        filePath: m.file_path ?? null,
-        replyTo: m.parent ? { user: m.parent.profiles?.name || 'Someone', content: m.parent.content || 'Attachment' } : null,
-        attachments: m.file_url ? [{ name: m.file_name || 'Attachment', url: m.file_url, path: m.file_path ?? null }] : [],
-        reactions: m.message_reactions || [],
-        is_pinned: m.is_pinned
-      }));
+      const formatted = (data ?? []).map(formatMsg);
       setMessages(formatted);
     } catch (error: any) {
       if (currentChatId.current === channelId) setThreadError(true);
@@ -257,7 +249,7 @@ export default function Messages() {
     try {
       const existingDm = dms.find(dm => dm.channel_members?.some((m: any) => m.user_id === selectedUserId));
       if (existingDm) {
-        openConversation(existingDm);
+        if (openConversation(existingDm)) setSearchParams({ chat: existingDm.id });
         setNewDmName("");
         setIsCreateDmOpen(false);
         return;
@@ -275,12 +267,13 @@ export default function Messages() {
       
       const formattedDm = {
         ...newDm,
+        channel_members: [{ user_id: currentUser.id }, { user_id: selectedUserId, profiles: { name: selectedUser.name } }],
         displayName: selectedUser.name,
         avatar: selectedUser.name.substring(0, 2).toUpperCase()
       };
       
-      setDms([...dms, formattedDm]);
-      openConversation(formattedDm);
+      setDms((current) => [...current, formattedDm]);
+      if (openConversation(formattedDm)) setSearchParams({ chat: formattedDm.id });
       setNewDmName("");
       setIsCreateDmOpen(false);
       toast.success("Direct message started");
@@ -468,7 +461,8 @@ export default function Messages() {
       }
       if (currentChatId.current !== channelId || currentWorkspaceId.current !== workspaceId) return;
       setAttachments(prev => [...prev, ...newAttachments]);
-      toast.success("Files uploaded");
+      setActiveTab("chat");
+      toast.success("Files attached. Send your message to share them.");
     } catch (error: any) {
       console.error('DM file upload error:', error);
       toast.error("Upload failed: " + (error.message || "Unknown error"));
@@ -577,15 +571,24 @@ export default function Messages() {
     });
   };
 
-  const handleAddReaction = async (msgId: string, emoji: string) => {
-    if (!currentUser) return;
-    try {
-      await db.messages.addReaction(msgId, emoji);
-      if (activeChat) loadMessages(activeChat.id);
-    } catch (error: any) {
-      console.error("Failed to add reaction:", error);
-    }
-  };
+  const reactionUser = currentUser?.id === userProfile?.id ? currentUser?.id : undefined;
+  const reactionActions = useMessageReactionActions({
+    workspaceId: activeWorkspace?.id,
+    channelId: activeChat?.id,
+    userId: reactionUser,
+  }, (id, emoji, userId, row) => {
+    setMessages((previous) => previous.map((message) => message.id === id ? {
+      ...message,
+      reactions: [...(message.reactions ?? []).filter((item: { emoji: string; user_id: string }) => item.emoji !== emoji || item.user_id !== userId),
+        ...(row ? [row] : [])],
+    } : message));
+  });
+  const reactionProps = (message: { id: string; reactions?: { emoji: string; user_id: string }[] }) => ({
+    reactions: message.reactions ?? [],
+    userId: reactionUser,
+    pending: reactionActions.pending(message.id),
+    onChange: (emoji: string, enabled: boolean) => reactionActions.change(message.id, emoji, enabled),
+  });
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
 
@@ -649,6 +652,7 @@ export default function Messages() {
 
   return (
     <div className="flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm">
+      <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
       <aside aria-label="Conversations" className={`${showConversation ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col border-border/50 bg-sidebar xl:w-72 xl:flex-none xl:border-r`}>
         <div className="space-y-3 border-b border-border/50 p-4">
           <div className="flex items-center justify-between gap-2">
@@ -814,38 +818,11 @@ export default function Messages() {
                       )}
                     </div>
 
-                    {msg.reactions && msg.reactions.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-1 px-1">
-                        {Object.entries(
-                          msg.reactions.reduce((acc: any, curr: any) => {
-                            acc[curr.emoji] = (acc[curr.emoji] || 0) + 1;
-                            return acc;
-                          }, {})
-                        ).map(([emoji, count]: any) => (
-                          <button
-                            key={emoji}
-                            onClick={() => handleAddReaction(msg.id, emoji)}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 border border-border/50 hover:bg-accent/10 hover:border-accent/30 transition-colors text-xs"
-                          >
-                            <span>{emoji}</span>
-                            <span className="text-muted-foreground">{count}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <MessageReactionChips {...reactionProps(msg)} />
                   </div>
                   
                   <div className="absolute right-0 top-0 opacity-100 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Smile className="h-4 w-4" /></Button>
-                      </PopoverTrigger>
-                      <PopoverContent side="top" align="end" className="w-auto p-2 flex gap-1 rounded-xl">
-                        {emojis.map(e => (
-                          <button key={e} onClick={() => handleAddReaction(msg.id, e)} className="w-8 h-8 flex items-center justify-center hover:bg-muted rounded-lg text-lg transition-colors">{e}</button>
-                        ))}
-                      </PopoverContent>
-                    </Popover>
+                    <MessageReactionPicker {...reactionProps(msg)} />
                     <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
@@ -972,7 +949,6 @@ export default function Messages() {
                   <div className="flex items-center gap-0.5">
                     {recordingState === 'idle' && (
                       <>
-                        <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(e) => handleFileUpload(e, 'file')} />
                         <input type="file" multiple accept="image/*" ref={imageInputRef} className="hidden" onChange={(e) => handleFileUpload(e, 'image')} />
                         
                         <DropdownMenu>
@@ -1070,7 +1046,7 @@ export default function Messages() {
             <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Upload File</Button>
+                <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
               </div>
               
               {(() => {
