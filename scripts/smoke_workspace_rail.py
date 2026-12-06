@@ -28,8 +28,9 @@ def verify(browser, base):
             assert categories.count() > 0
             assert categories.evaluate_all("""headings => headings.every(heading => {
                 const rect = heading.getBoundingClientRect();
-                return rect.width <= 1 && rect.height <= 1;
-            })"""), "Category headings take visible space"
+                return rect.width <= 1 && rect.height <= 1 &&
+                    parseFloat(getComputedStyle(heading.parentElement).borderBottomWidth) === 0;
+            })"""), "Category headings or group dividers are visible"
 
         expect(close_rail).to_have_attribute("aria-controls", "desktop-workspace-switcher")
         expect(close_rail).to_have_attribute("aria-expanded", "true")
@@ -56,22 +57,23 @@ def verify(browser, base):
         expect(open_rail).to_be_focused()
         expect(open_rail).to_have_attribute("aria-expanded", "false")
         expect(rail).to_be_hidden()
-        expect(close_nav).to_have_count(1)
-        expect(sidebar.locator("#desktop-page-sidebar").get_by_role("button", name="Collapse sidebar", exact=True)).to_be_visible()
-        expect(page.locator(".header-container").get_by_role("button", name="Collapse sidebar", exact=True)).to_have_count(0)
-        expect(close_nav).to_have_attribute("aria-expanded", "true")
+        expect(close_nav).to_have_count(0)
+        expect(open_nav).to_have_count(0)
         buttons_only(nav)
         assert main.bounding_box()["width"] == full_width + 72
 
+        open_rail.press("Space")
+        expect(close_rail).to_be_focused()
+        expect(close_nav).to_be_visible()
         close_nav.press("Enter")
-        expect(open_nav).to_have_attribute("aria-expanded", "false")
         expect(open_nav).to_be_focused()
-        expect(open_rail).to_be_visible()
-        expect(rail).to_be_hidden()
+        close_rail.press("Enter")
+        expect(open_rail).to_be_focused()
+        expect(open_nav).to_have_count(0)
         page.reload()
-        expect(open_nav).to_be_visible()
         expect(open_rail).to_be_visible()
         expect(rail).to_be_hidden()
+        expect(open_nav).to_have_count(0)
 
         for width in (320, 390):
             page.set_viewport_size({"width": width, "height": 850})
@@ -99,7 +101,7 @@ def verify(browser, base):
         page.reload()
         expect(close_rail).to_be_visible()
         expect(close_nav).to_be_visible()
-        print("1440px independent collapse/restore, keyboard focus, 72px gain and reload; 320/390px workspace drawer unchanged PASS", flush=True)
+        print("1440px divider-free buttons, no duplicate control, collapse/restore, keyboard focus, 72px gain and reload; 320/390px workspace drawer unchanged PASS", flush=True)
 
 
 if __name__ == "__main__":

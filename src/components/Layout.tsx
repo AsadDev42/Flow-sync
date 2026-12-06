@@ -250,7 +250,7 @@ export default function Layout() {
     ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
     : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
   const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
-    <div key={title} className="mb-1.5 border-b border-border/50 pb-1.5 last:mb-0 last:border-0 last:pb-0">
+    <div key={title} className="mb-1 last:mb-0">
       <h4 className="sr-only">{title}</h4>
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
@@ -446,7 +446,6 @@ export default function Layout() {
           >
             {desktopWorkspaceRailCollapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}
           </Button>
-          {desktopWorkspaceRailCollapsed && renderPageSidebarToggle("h-8 w-8")}
         </div>}
       </div>
       <ScrollArea className="min-h-0 flex-1 py-4">
