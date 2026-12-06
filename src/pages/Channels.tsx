@@ -1,3 +1,5 @@
+import { ChannelThreadDrawer } from "@/components/chat/ChannelThreadDrawer";
+import { indexThreads } from "@/components/chat/channelThread";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
 import type { SavedMessage } from "@/components/chat/later";
@@ -62,6 +64,9 @@ export default function Channels() {
   const currentWorkspaceId = useRef(activeWorkspace?.id);
   currentWorkspaceId.current = activeWorkspace?.id;
   const [messages, setMessages] = useState<any[]>([]);
+  const [thread, setThread] = useState<{ workspaceId: string; channelId: string; rootId: string } | null>(null);
+  const threadRequest = useRef(0);
+  const threadSending = useRef(false);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [newChannelName, setNewChannelName] = useState("");
@@ -101,6 +106,7 @@ export default function Channels() {
     type: m.message_type || 'text',
     fileUrl: m.file_url,
     filePath: m.file_path ?? null,
+    parentId: m.parent_id ?? null,
     replyTo: m.parent ? { user: m.parent.profiles?.name || 'Someone', content: m.parent.content || 'Attachment' } : null,
     attachments: m.file_url ? [{ name: m.file_name || 'Attachment', url: m.file_url, path: m.file_path ?? null }] : [],
     reactions: m.message_reactions || [],
@@ -329,6 +335,13 @@ export default function Channels() {
   const myPref = activeChat?.channel_members?.find((m: any) => m.user_id === currentUser?.id)?.notification_pref;
   const currentNotif = activeChat ? (channelNotifications[activeChat.id] || myPref || 'mentions') : 'mentions';
   const activeMessages = messages;
+  const threadIndex = useMemo(() => indexThreads(activeMessages), [activeMessages]);
+  const activeThread = thread && thread.workspaceId === activeWorkspace?.id && thread.channelId === activeChat?.id && showChannel
+    ? threadIndex.byId.get(thread.rootId) : null;
+  useEffect(() => {
+    threadRequest.current += 1;
+    setThread(null);
+  }, [activeChat?.id, activeWorkspace?.id, currentUser?.id, showChannel]);
   const naturalStart = Math.max(0, activeMessages.length - messageLimit);
   const linkedIndex = messageParam ? activeMessages.findIndex((message) => message.id === messageParam) : -1;
   const viewingOlderLink = linkedIndex >= 0 && linkedIndex < naturalStart;
@@ -408,6 +421,50 @@ export default function Channels() {
       }
     } catch (error: any) {
       toast.error("Failed to send message: " + error.message);
+    }
+  };
+
+  const openThread = async (messageId: string) => {
+    const root = threadIndex.rootsById.get(messageId);
+    const workspaceId = activeWorkspace?.id;
+    const channelId = activeChat?.id;
+    const userId = currentUser?.id;
+    if (!root || !workspaceId || !channelId || !userId || userProfile?.id !== userId) return;
+    const request = ++threadRequest.current;
+    const allowed = await canOpenSavedMessage(workspaceId, userId, "channel", { conversationId: channelId, messageId: root.id });
+    if (request !== threadRequest.current || currentWorkspaceId.current !== workspaceId || activeChannelId.current !== channelId) return;
+    if (!allowed) {
+      toast.error("This thread is no longer available to you.");
+      return;
+    }
+    setThread({ workspaceId, channelId, rootId: root.id });
+  };
+
+  const sendThreadReply = async (content: string) => {
+    if (threadSending.current || !thread || !activeThread || !currentUser?.id || userProfile?.id !== currentUser.id) return false;
+    const { workspaceId, channelId, rootId } = thread;
+    const userId = currentUser.id;
+    const request = threadRequest.current;
+    threadSending.current = true;
+    try {
+      const allowed = await canOpenSavedMessage(workspaceId, userId, "channel", { conversationId: channelId, messageId: rootId });
+      if (request !== threadRequest.current || workspaceId !== currentWorkspaceId.current || channelId !== activeChannelId.current) return false;
+      if (!allowed) {
+        setThread(null);
+        toast.error("This thread is no longer available to you.");
+        return false;
+      }
+      const row = await db.messages.create({ channel_id: channelId, user_id: userId, content, message_type: "text", parent_id: rootId });
+      if (!row?.id) throw new Error("Missing reply");
+      if (workspaceId === currentWorkspaceId.current && channelId === activeChannelId.current) {
+        mergeMessages([{ ...row, profiles: { name: userProfile?.name || "You" }, parent: { content: activeThread.content, profiles: { name: activeThread.user } } }]);
+      }
+      return true;
+    } catch {
+      toast.error("Couldn’t send the reply. Try again.");
+      return false;
+    } finally {
+      threadSending.current = false;
     }
   };
 
@@ -809,12 +866,12 @@ export default function Channels() {
                           <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                         )}
                       </Avatar>
-                      <div className="flex flex-col items-start w-full max-w-[85%]">
+                      <div className="flex w-full min-w-0 max-w-[85%] flex-col items-start">
                         <div className="flex items-baseline gap-2 mb-1 px-1">
                           <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
                           <span className="text-[11px] text-muted-foreground">{msg.time}</span>
                         </div>
-                        <div className={`p-3.5 rounded-2xl shadow-sm border ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
+                        <div className={`max-w-full p-3.5 rounded-2xl shadow-sm border [overflow-wrap:anywhere] ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
                           {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
                           {msg.replyTo && (
                             <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg border-l-2 border-primary text-xs">
@@ -844,6 +901,12 @@ export default function Channels() {
                           )}
                         </div>
                         
+                        {threadIndex.repliesByRoot.has(msg.id) && (
+                          <Button variant="ghost" size="sm" className="mt-1 h-9 rounded-full text-primary" onClick={() => void openThread(msg.id)}>
+                            <MessageSquare aria-hidden="true" className="size-4" />
+                            {threadIndex.repliesByRoot.get(msg.id)?.length === 1 ? "1 reply" : `${threadIndex.repliesByRoot.get(msg.id)?.length} replies`}
+                          </Button>
+                        )}
                         {msg.reactions && msg.reactions.length > 0 && (
                           <div className="flex flex-wrap gap-1 mt-1 px-1">
                             {Object.entries(
@@ -877,12 +940,13 @@ export default function Channels() {
                             ))}
                           </PopoverContent>
                         </Popover>
-                        <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
+                        <Button aria-label="Reply in channel" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
                         <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
                             <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
+                            <DropdownMenuItem onSelect={() => void openThread(msg.id)}>Reply in thread</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
                             {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
                               {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
@@ -1156,6 +1220,21 @@ export default function Channels() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {activeThread && (
+        <ChannelThreadDrawer key={activeThread.id} channelName={activeChat.name} original={activeThread}
+          replies={threadIndex.repliesByRoot.get(activeThread.id) ?? []}
+          onClose={() => { threadRequest.current += 1; setThread(null); }}
+          onSend={sendThreadReply}
+          renderContent={(message) => (
+            <div className="min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]">
+              {message.content && <p className="whitespace-pre-wrap">{renderMessageContent(message.content)}</p>}
+              {message.attachments.map((file: any, index: number) => (
+                <ResolvedAnchor key={index} value={file.path ?? file.url} className="block text-primary underline">{file.name}</ResolvedAnchor>
+              ))}
+            </div>
+          )}
+        />
+      )}
       {taskSource && <MessageTaskDialog key={taskSource.messageId} source={taskSource} onClose={() => setTaskSource(null)} />}
       <AlertDialog open={!!messageToDelete} onOpenChange={(open) => !open && setMessageToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">

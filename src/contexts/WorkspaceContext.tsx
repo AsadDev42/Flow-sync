@@ -1,10 +1,23 @@
-import { appUrl, currentAppPath } from "@/lib/appRouting";
+import { appUrl, currentAppPath, isPagesDemo } from "@/lib/appRouting";
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { db } from '@/lib/backend';
+import { backendMode, db } from '@/lib/backend';
 import { db as repoDb } from '@/lib/db';
 import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/backend/localData';
 
-export type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Manager' | 'Team Lead' | 'Member' | 'Client';
+const workspaceRoles = ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] as const;
+export type UserRole = (typeof workspaceRoles)[number];
+const canPreviewDemoRoles = isPagesDemo && backendMode === 'local';
+const previewKey = (workspaceId: string) => `flowsync.demo.role.${workspaceId}`;
+
+function readDemoRole(workspaceId: string): UserRole | null {
+  if (!canPreviewDemoRoles) return null;
+  try {
+    const value = sessionStorage.getItem(previewKey(workspaceId));
+    return workspaceRoles.find((role) => role === value) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export interface Workspace {
   id: string;
@@ -102,6 +115,8 @@ export interface Integration {
 interface WorkspaceContextType {
   userRole: UserRole;
   setUserRole: (role: UserRole) => void;
+  isPreviewingRole: boolean;
+  clearRolePreview: () => void;
   userProfile: UserProfile;
   setUserProfile: (profile: UserProfile) => void;
   updateUserProfile: (profile: Partial<UserProfile>) => Promise<void>;
@@ -226,7 +241,7 @@ export async function provisionWorkspace(workspaceId: string, userId: string): P
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [userRole, setUserRole] = useState<UserRole>(() => {
+  const [membershipRole, setMembershipRole] = useState<UserRole>(() => {
     return (localStorage.getItem('oneflow_userRole') as UserRole) || 'Super Admin';
   });
 
@@ -244,6 +259,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
     return localStorage.getItem('oneflow_activeWorkspaceId') || DEFAULT_WORKSPACE.id;
   });
+
+  const [rolePreview, setRolePreview] = useState<{ workspace: string; role: UserRole } | null>(null);
+  const demoRole = rolePreview?.workspace === activeWorkspaceId ? rolePreview.role : readDemoRole(activeWorkspaceId);
+  const userRole = demoRole ?? membershipRole;
+
+  function setUserRole(role: UserRole) {
+    if (!canPreviewDemoRoles || !activeWorkspaceId) return;
+    setRolePreview({ workspace: activeWorkspaceId, role });
+    try { sessionStorage.setItem(previewKey(activeWorkspaceId), role); } catch { /* Keep preview in memory. */ }
+  }
+
+  function clearRolePreview() {
+    if (!canPreviewDemoRoles) return;
+    setRolePreview(null);
+    try { sessionStorage.removeItem(previewKey(activeWorkspaceId)); } catch { /* No stored preview. */ }
+  }
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
     return localStorage.getItem('oneflow_selectedProjectId') || null;
@@ -389,7 +420,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (!membersRes.error && membersRes.data) {
           formatted = (membersRes.data as any[]).map((m: any) => {
             if (user && m.profiles?.id === user.id) {
-              setUserRole(m.role as UserRole);
+              setMembershipRole(m.role as UserRole);
             }
             return {
               id: m.profiles?.id || 'unknown',
@@ -413,7 +444,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             if (orgMembers.data) {
               formatted = (orgMembers.data as any[]).map((m: any) => {
                 if (user && (m.profiles?.id === user.id || m.profile_id === user.id)) {
-                  setUserRole(m.role as UserRole);
+                  setMembershipRole(m.role as UserRole);
                 }
                 return {
                   id: m.profiles?.id || m.profile_id || 'unknown',
@@ -477,7 +508,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const activeWorkspace: Workspace = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0] || (DEFAULT_WORKSPACE as any);
 
   // Persist to localStorage
-  useEffect(() => { localStorage.setItem('oneflow_userRole', userRole); }, [userRole]);
+  useEffect(() => { localStorage.setItem('oneflow_userRole', membershipRole); }, [membershipRole]);
   useEffect(() => { localStorage.setItem('oneflow_userProfile', JSON.stringify(userProfile)); }, [userProfile]);
   useEffect(() => { localStorage.setItem('oneflow_workspaces', JSON.stringify(workspaces)); }, [workspaces]);
   useEffect(() => { localStorage.setItem('oneflow_activeWorkspaceId', activeWorkspaceId); }, [activeWorkspaceId]);
@@ -660,6 +691,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     <WorkspaceContext.Provider value={{
       userRole,
       setUserRole,
+      isPreviewingRole: demoRole !== null,
+      clearRolePreview,
       userProfile,
       setUserProfile,
       updateUserProfile,
