@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { db } from "../db";
 import { DEMO_USER } from "./localData";
 import {
-  answerQuestion, parseModelAction, type WorkspaceSnapshot,
+  answerQuestion, buildWorkspaceSnapshot, parseModelAction, type WorkspaceSnapshot,
 } from "../aiAssistant";
 import type { Task, LeaveRequest, TimeEntry, CalendarEvent } from "../database.types";
 
@@ -33,7 +33,7 @@ function leave(partial: Partial<LeaveRequest>): LeaveRequest {
 function emptySnap(): WorkspaceSnapshot {
   return {
     tasks: [], projects: [], approvedLeave: [], myLeave: [], myBalances: [],
-    pendingApprovalsForMe: [], myEntries: [], meetings: [], myReminders: [],
+    pendingApprovalsForMe: [], myEntries: [], meetings: [], myReminders: [], unavailable: [],
   };
 }
 
@@ -173,6 +173,63 @@ describe("Phase 4i — local demo responder (pure, data-grounded)", () => {
     const r = answerQuestion("What is Sarah's salary?", emptySnap(), ME, NOW);
     expect(r.text).toContain("can't answer that one from workspace data");
     expect(r.text).not.toMatch(/\$|PKR|salary is/i);
+  });
+});
+
+describe("Assistant snapshot availability", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["tasks", "Show overdue tasks", "Tasks"],
+    ["projects", "Are any projects late?", "Projects"],
+    ["myBalances", "What is my leave balance?", "Your leave balances"],
+    ["myLeave", "List my leave requests", "Your leave requests"],
+    ["approvedLeave", "Who is on leave today?", "Approved leave"],
+    ["pendingApprovalsForMe", "Any pending leave approvals?", "Leave approvals"],
+    ["myEntries", "How much time did I track?", "Your time entries"],
+    ["meetings", "What meetings are on the calendar today?", "Calendar"],
+    ["myReminders", "List my reminders", "Your reminders"],
+  ] as const)("distinguishes unavailable %s from empty", (source, question, label) => {
+    const unavailable = answerQuestion(question, { ...emptySnap(), unavailable: [source] }, ME, NOW);
+    const empty = answerQuestion(question, emptySnap(), ME, NOW);
+    expect(unavailable.text).toContain(`Couldn’t load ${label}`);
+    expect(empty.text).not.toContain("Couldn’t load");
+    expect(unavailable.action).toBeUndefined();
+  });
+
+  it("lists checked results and names unavailable sources without making zero claims", () => {
+    const snap = { ...emptySnap(), unavailable: ["tasks", "myEntries"] as const };
+    snap.meetings = [{ id: "ev1", workspace_id: "ws", title: "Design review", start_time: new Date(2026, 0, 7, 14, 30).toISOString() } as CalendarEvent];
+    const reply = answerQuestion("What needs my attention today?", snap, ME, NOW).text;
+    expect(reply).toContain("summary is incomplete");
+    expect(reply).toContain("Meetings today (1)");
+    expect(reply).toContain("Design review");
+    expect(reply).toContain("Couldn’t load: Tasks, Your time entries");
+    expect(reply).not.toContain("No overdue tasks");
+    expect(reply).not.toContain("Time you've tracked today");
+  });
+
+  it("marks rejected and non-array repository results while preserving successful empty reads", async () => {
+    vi.spyOn(db.tasks, "listWorkspaceTasks").mockRejectedValueOnce(new Error("server details must stay private"));
+    vi.spyOn(db.calendar, "list").mockResolvedValueOnce(null);
+    vi.spyOn(db.projects, "list").mockResolvedValueOnce([]);
+    const snap = await buildWorkspaceSnapshot("ws_assistant_availability", ME);
+    expect(snap.unavailable).toEqual(expect.arrayContaining(["tasks", "meetings"]));
+    expect(snap.unavailable).not.toContain("projects");
+    expect(answerQuestion("Show overdue tasks", snap, ME, NOW).text).not.toContain("server details");
+  });
+
+  it("does not ask personal repositories for an unspecified user", async () => {
+    const time = vi.spyOn(db.timeEntries, "list");
+    const balances = vi.spyOn(db.leaveBalances, "forUser");
+    const reminders = vi.spyOn(db.reminders, "list");
+    const leaveRead = vi.spyOn(db.leaveRequests, "list");
+    const snap = await buildWorkspaceSnapshot("ws_assistant_availability", "");
+    expect(time).not.toHaveBeenCalled();
+    expect(balances).not.toHaveBeenCalled();
+    expect(reminders).not.toHaveBeenCalled();
+    expect(leaveRead.mock.calls).toEqual([["ws_assistant_availability", { status: "approved" }]]);
+    expect(snap.unavailable).toEqual(expect.arrayContaining(["myLeave", "myBalances", "pendingApprovalsForMe", "myEntries", "myReminders"]));
   });
 });
 
