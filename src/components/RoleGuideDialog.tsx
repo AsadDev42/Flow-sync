@@ -41,7 +41,7 @@ const GUIDE: Record<UserRole, { heading: string; description: string; steps: str
   },
 };
 
-export default function RoleGuideDialog({ role, onPreviewRole, compact = false }: { role: UserRole; compact?: boolean; onPreviewRole?: (role: UserRole) => void }) {
+export default function RoleGuideDialog({ role, onPreviewRole, onStopPreview, compact = false }: { role: UserRole; compact?: boolean; onPreviewRole?: (role: UserRole) => void; onStopPreview?: () => void }) {
   const guide = GUIDE[role] ?? GUIDE.Member;
   return (
     <Dialog>
@@ -64,7 +64,8 @@ export default function RoleGuideDialog({ role, onPreviewRole, compact = false }
             <select id="demo-preview-role" value={role} onChange={(event) => onPreviewRole(event.target.value as UserRole)} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
               {Object.keys(GUIDE).map((name) => <option key={name}>{name}</option>)}
             </select>
-            <p className="text-xs text-muted-foreground">Changes the sample view only. It does not sign in as another person or grant real access.</p>
+            <p className="text-xs text-muted-foreground">See what this role can do in this tab. It does not change your account.</p>
+            {onStopPreview && <Button type="button" variant="outline" size="sm" onClick={onStopPreview}>Stop role preview</Button>}
           </div>
         )}
         <p className="rounded-xl border border-border bg-muted/40 p-3 text-sm text-muted-foreground">

@@ -1,5 +1,6 @@
 import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
+import { addTaskTemplateNotes, taskTemplates } from "@/lib/taskTemplates";
 import { taskStage } from "@/lib/taskWorkflow";
 import { isOverdueTask as isOverdue } from "@/lib/taskStatus";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -11,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Plus, Search, SlidersHorizontal, MoreHorizontal, LayoutGrid, List, CheckSquare, Clock, ArrowRight, Pencil, Trash, RotateCcw } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -174,6 +175,8 @@ export default function Tasks() {
   // ── Create ──────────────────────────────────────────────────────────────
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [taskTemplateId, setTaskTemplateId] = useState("");
+  const taskTemplate = taskTemplates.find((template) => template.id === taskTemplateId);
   const [newTask, setNewTask] = useState({
     title: "",
     project: "",
@@ -185,7 +188,10 @@ export default function Tasks() {
     tags: "",
   });
 
+  const hasTemplateNotes = !!taskTemplate && newTask.description.includes(taskTemplate.notes);
+
   const openTaskForm = (open: boolean) => {
+    if (creating) return;
     if (open && projectFilter !== "All" && projects.some((project) => project.id === projectFilter)) {
       setNewTask((draft) => ({ ...draft, project: projectFilter }));
     }
@@ -193,6 +199,7 @@ export default function Tasks() {
   };
 
   const handleAddTask = async () => {
+    if (creating) return;
     if (!newTask.title.trim()) {
       toast.error("Please enter a task title");
       return;
@@ -233,6 +240,7 @@ export default function Tasks() {
         ...prev,
       ]);
       setIsAddOpen(false);
+      setTaskTemplateId("");
       setNewTask({ title: "", project: "", status: "To Do", priority: "Medium", due: "", description: "", assignee: "", tags: "" });
       toast.success("Task created successfully");
     } catch (e: any) {
@@ -336,6 +344,10 @@ export default function Tasks() {
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
   const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
+  const hasTaskFilters = Boolean(searchQuery.trim()) || projectFilter !== "All" || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
+  const emptyMine = !hasTaskFilters && scope === "mine";
+  const emptyOverdue = !hasTaskFilters && scope === "overdue";
+  const emptyWorkspace = !hasTaskFilters && scope === "all";
   const selectScope = (next: string) => {
     if (next === "review") setStatusFilter("All");
     setFilter("scope", next);
@@ -356,69 +368,96 @@ export default function Tasks() {
                 <Plus className="mr-1 h-4 w-4" /> New task
               </Button>
             </DialogTrigger>
-            <DialogContent className="text-foreground max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 text-foreground sm:p-6">
               <DialogHeader>
                 <DialogTitle className="text-xl font-semibold text-foreground">Create New Task</DialogTitle>
-                <p className="text-sm text-muted-foreground">Add a new task, assign it to a project, and set priorities.</p>
+                <DialogDescription>Give the task a name and pick a project.</DialogDescription>
               </DialogHeader>
-              <div className="grid grid-cols-2 gap-6 pt-4">
-                <div className="col-span-2 space-y-2">
-                  <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
-                  <Input id="task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
-                  <select id="task-project" value={newTask.project} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
-                    <option value="">Select a project...</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Status</Label>
-                  <select value={newTask.status} onChange={(e) => setNewTask({ ...newTask, status: e.target.value })} className={`${selectClass} w-full`}>
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Priority</Label>
-                  <select value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className={`${selectClass} w-full`}>
-                    {PRIORITIES.map((p) => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Due Date</Label>
-                  <Input type="date" value={newTask.due} onChange={(e) => setNewTask({ ...newTask, due: e.target.value })} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Assignee</Label>
-                  <select value={newTask.assignee} onChange={(e) => setNewTask({ ...newTask, assignee: e.target.value })} className={`${selectClass} w-full`}>
-                    <option value="">Unassigned</option>
-                    {teamMembers.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="col-span-2 space-y-2">
-                  <Label>Tags <span className="text-muted-foreground text-xs">(comma separated)</span></Label>
-                  <Input value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="e.g. design, urgent, frontend" />
-                </div>
-                <div className="col-span-2 space-y-2">
-                  <Label>Task Description</Label>
-                  <Textarea value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} className="min-h-[100px]" placeholder="Add detailed instructions, links, or notes here..." />
-                </div>
+              <form onSubmit={(event) => { event.preventDefault(); void handleAddTask(); }}>
+                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:gap-5">
+                  <fieldset className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/25 p-3 sm:col-span-2" aria-label="Task template">
+                    <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="task-template">Start with</Label>
+                        <select id="task-template" className={selectClass + " w-full"} value={taskTemplateId} onChange={(event) => setTaskTemplateId(event.target.value)} aria-describedby="task-template-help" disabled={creating}>
+                          <option value="">Blank task</option>
+                          {taskTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                        </select>
+                      </div>
+                      {taskTemplate && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={creating || hasTemplateNotes}
+                          onClick={() => setNewTask((draft) => ({ ...draft, description: addTaskTemplateNotes(draft.description, taskTemplate.notes) }))}
+                        >
+                          {hasTemplateNotes ? "Starter notes added" : "Add starter notes"}
+                        </Button>
+                      )}
+                    </div>
+                    <p id="task-template-help" className="text-xs leading-relaxed text-muted-foreground">
+                      {taskTemplate ? taskTemplate.summary + " This adds notes below what you wrote." : "Write your own notes, or choose a template for a head start."}
+                    </p>
+                    <span role="status" className="sr-only">{hasTemplateNotes ? "Starter notes added to Task Description. You can edit them before creating the task." : ""}</span>
+                  </fieldset>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
+                    <Input id="task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
+                    <select id="task-project" value={newTask.project} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
+                      <option value="">Select a project...</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-status">Status</Label>
+                    <select id="task-status" value={newTask.status} onChange={(e) => setNewTask({ ...newTask, status: e.target.value })} className={`${selectClass} w-full`}>
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-priority">Priority</Label>
+                    <select id="task-priority" value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className={`${selectClass} w-full`}>
+                      {PRIORITIES.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-due">Due Date</Label>
+                    <Input id="task-due" type="date" value={newTask.due} onChange={(e) => setNewTask({ ...newTask, due: e.target.value })} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-assignee">Assignee</Label>
+                    <select id="task-assignee" value={newTask.assignee} onChange={(e) => setNewTask({ ...newTask, assignee: e.target.value })} className={`${selectClass} w-full`}>
+                      <option value="">Unassigned</option>
+                      {teamMembers.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="task-tags">Tags <span className="text-muted-foreground text-xs">(comma separated)</span></Label>
+                    <Input id="task-tags" value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="e.g. design, urgent, frontend" />
+                  </div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="task-description">Task Description</Label>
+                    <Textarea id="task-description" value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} className="min-h-[100px]" placeholder="Add detailed instructions, links, or notes here..." />
+                  </div>
               </div>
-              <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-border">
-                <Button variant="outline" onClick={() => setIsAddOpen(false)}>Cancel</Button>
-                <Button onClick={handleAddTask} disabled={creating} className="bg-primary hover:bg-primary/90 text-primary-foreground px-8">
-                  {creating ? "Creating..." : "Create Task"}
-                </Button>
-              </div>
+                <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                  <Button type="button" variant="outline" onClick={() => openTaskForm(false)} disabled={creating}>Cancel</Button>
+                  <Button type="submit" disabled={creating}>
+                    {creating ? "Creating..." : "Create Task"}
+                  </Button>
+                </div>
+              </form>
             </DialogContent>
           </Dialog>
           </div>
@@ -524,8 +563,22 @@ export default function Tasks() {
             </div>
           ) : filteredTasks.length === 0 ? (
             <div className="space-y-2 p-8 text-center">
-              <p className="font-semibold">{scope === "review" ? "Nothing waiting for review" : "No tasks match this view"}</p>
-              <p className="text-sm text-muted-foreground">{scope === "review" ? "Tasks appear here when they’re sent to review." : "Change your filters or create a task to get started."}</p>
+              <p className="font-semibold">{
+                scope === "review" ? "Nothing waiting for review"
+                  : emptyMine ? "No tasks assigned to you yet"
+                  : emptyOverdue ? "No overdue tasks"
+                  : emptyWorkspace ? "No tasks yet"
+                  : "No tasks match this view"
+              }</p>
+              <p className="text-sm text-muted-foreground">{
+                scope === "review" ? "Tasks appear here when they’re sent to review."
+                  : emptyMine ? "When someone assigns you a task, it will show up here."
+                  : emptyOverdue ? "Nothing assigned to you is past its due date."
+                  : emptyWorkspace ? "Create a task to get started."
+                  : "Change your filters or create a task to get started."
+              }</p>
+              {emptyMine && <Button size="sm" variant="outline" onClick={() => selectScope("all")}>See all tasks</Button>}
+              {emptyOverdue && <Button size="sm" variant="outline" onClick={() => selectScope("mine")}>See my tasks</Button>}
             </div>
           ) : (
             <AnimatePresence>

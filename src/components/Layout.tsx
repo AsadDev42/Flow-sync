@@ -71,7 +71,7 @@ export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
-  const { userRole, setUserRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
+  const { userRole, setUserRole, isPreviewingRole, clearRolePreview, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -438,7 +438,7 @@ export default function Layout() {
         {isPagesDemo && backendMode === "local" && <Button variant="ghost" aria-label={compact ? "Scale demo" : undefined} title={compact ? "Scale demo" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`} onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
           <Database aria-hidden className="h-4 w-4" /> {!compact && "Scale demo"}
         </Button>}
-        <RoleGuideDialog compact={compact} role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
+        <RoleGuideDialog compact={compact} role={userRole} onStopPreview={isPreviewingRole ? clearRolePreview : undefined} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
       </div>
     </div>
   );
