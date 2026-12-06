@@ -232,10 +232,10 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
   }
 
   return (
-    <Card className="fixed bottom-3 right-3 w-[min(20rem,calc(100dvw-1.5rem))] p-4 glass shadow-2xl z-50 sm:bottom-6 sm:right-6 flex flex-col gap-4 animate-in slide-in-from-bottom-5">
+    <Card className="fixed bottom-3 right-3 w-[min(20rem,calc(100dvw-1.5rem))] p-4 glass shadow-2xl z-50 sm:bottom-6 sm:right-6 flex flex-col gap-4 motion-safe:animate-in motion-safe:slide-in-from-bottom-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className={`w-3 h-3 rounded-full ${isRecording && !isPaused ? "bg-destructive animate-pulse" : "bg-muted-foreground"}`} />
+          <div className={`w-3 h-3 rounded-full ${isRecording && !isPaused ? "bg-destructive motion-safe:animate-pulse" : "bg-muted-foreground"}`} />
           <span className="font-medium text-sm text-foreground">
             {showSourcePicker && !isRecording
               ? "Choose a source"

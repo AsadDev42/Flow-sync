@@ -1,4 +1,5 @@
-import { db as client } from './backend';
+import { backendMode, db as client } from './backend';
+import { isPagesDemo } from './appRouting';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
 import { extractStoragePath } from './storagePaths';
@@ -70,11 +71,12 @@ function generateInviteToken(): string {
  * onInviteCreated Firestore trigger in functions/src/email.ts emails the
  * invitee when a workspace_invites doc is created in Firebase mode). This
  * client helper additionally POSTs to a configured functions endpoint when
- * VITE_FUNCTIONS_BASE_URL is set; without it, it only logs — it never
- * pretends an email was sent.
+ * VITE_FUNCTIONS_BASE_URL is set on a non-demo backend. Local and
+ * GitHub Pages demo invitations remain link-only regardless of configuration.
  */
 async function requestInviteEmail(invite: Record<string, any>): Promise<{ sent: boolean }> {
-  const base = (import.meta as any).env?.VITE_FUNCTIONS_BASE_URL as string | undefined;
+  if (isPagesDemo || backendMode === 'local') return { sent: false };
+  const base = import.meta.env.VITE_FUNCTIONS_BASE_URL as string | undefined;
   if (!base) {
     console.log('[invites] email sending not configured — invite link only');
     return { sent: false };

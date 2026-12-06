@@ -20,10 +20,10 @@ export default function GlobalReminders() {
   // `${reminderId}:${scheduleId ?? 'due'}:${date}` — even if the
   // markScheduleNotified write fails, the 5-min poll cannot re-fire it.
   const fired = useRef<Set<string>>(new Set());
-  const permissionRequested = useRef(false);
 
   useEffect(() => {
     if (!activeWorkspace || !userProfile?.id) return;
+    const scheduled = timers.current;
     let cancelled = false;
 
     const fire = (reminder: Reminder, scheduleId: string | null, key: string) => {
@@ -67,12 +67,12 @@ export default function GlobalReminders() {
       if (delay <= 0 && delay > -PAST_WINDOW_MS) {
         fire(reminder, scheduleId, key);
       } else if (delay > 0 && delay < FUTURE_WINDOW_MS) {
-        if (!timers.current.has(key)) {
+        if (!scheduled.has(key)) {
           const t = setTimeout(() => {
-            timers.current.delete(key);
+            scheduled.delete(key);
             fire(reminder, scheduleId, key);
           }, delay);
-          timers.current.set(key, t);
+          scheduled.set(key, t);
         }
       }
     };
@@ -90,22 +90,8 @@ export default function GlobalReminders() {
       const active = reminders.filter((r) => r.status !== "Completed");
       if (active.length === 0) return;
 
-      // (a) Ask for Notification permission once per session when there is
-      // at least one upcoming reminder. Some browsers ignore
-      // requestPermission() without a user gesture — the "Enable browser
-      // notifications" button on the Reminders page is the gesture-based
-      // fallback for that case.
-      if (
-        !permissionRequested.current &&
-        "Notification" in window &&
-        Notification.permission === "default"
-      ) {
-        permissionRequested.current = true;
-        Notification.requestPermission().catch((err: unknown) => {
-          console.error("[GlobalReminders] Notification permission request failed:", err);
-        });
-      }
-
+      // Only explicit controls on Calendar and Reminders may request OS
+      // permission. Polling still delivers in-app reminders without it.
       active.forEach((reminder) => {
         const schedules = reminder.schedules ?? [];
         if (schedules.length === 0) {
@@ -133,8 +119,8 @@ export default function GlobalReminders() {
     return () => {
       cancelled = true;
       clearInterval(interval);
-      timers.current.forEach((t) => clearTimeout(t));
-      timers.current.clear();
+      scheduled.forEach((t) => clearTimeout(t));
+      scheduled.clear();
     };
   }, [activeWorkspace, userProfile]);
 
