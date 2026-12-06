@@ -70,6 +70,9 @@ def exercise(browser, base, width):
     if other.get_attribute("aria-pressed") != "true":
         other.click()
     expect(other).to_have_attribute("aria-pressed", "true")
+    if page.get_by_role("dialog", name="Workspace navigation").is_visible():
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
     page.goto(original_channel)
     expect(page.get_by_role("button", name="New channel", exact=True)).to_be_visible()
     expect(page.get_by_text("Sample proposal to discuss", exact=True)).to_have_count(0)
