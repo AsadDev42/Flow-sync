@@ -8,13 +8,13 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, PanelLeftClose, PanelLeftOpen, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -27,6 +27,7 @@ import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
 const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
+const WORKSPACE_RAIL_PREFERENCE = "flowsync.workspaceRail.collapsed";
 const THEME_PREFERENCE = "flowsync.theme.preference";
 type ThemePreference = "workspace" | "light" | "dark";
 
@@ -68,6 +69,12 @@ export default function Layout() {
   useEffect(() => {
     try { localStorage.setItem(SIDEBAR_PREFERENCE, String(desktopNavCollapsed)); } catch { /* In-memory preference still works. */ }
   }, [desktopNavCollapsed]);
+  const [desktopWorkspaceRailCollapsed, setDesktopWorkspaceRailCollapsed] = useState(() => {
+    try { return localStorage.getItem(WORKSPACE_RAIL_PREFERENCE) === "true"; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(WORKSPACE_RAIL_PREFERENCE, String(desktopWorkspaceRailCollapsed)); } catch { /* In-memory preference still works. */ }
+  }, [desktopWorkspaceRailCollapsed]);
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
@@ -234,14 +241,17 @@ export default function Layout() {
     } catch { /* The in-memory preference still works. */ }
   };
 
+  const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
+  const themeAction = `Switch to ${nextTheme} theme`;
+
   const navGroups = getWorkspaceNavigation(userRole);
 
   const navBadgeClass = (compact: boolean) => compact
     ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
     : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
   const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
-    <div key={title} className={compact ? "mb-2 border-b border-border pb-2 last:border-0" : "mb-4"}>
-      <h4 className={compact ? "sr-only" : "mb-1.5 px-4 text-[11px] font-semibold text-muted-foreground tracking-wider uppercase"}>{title}</h4>
+    <div key={title} className="mb-1.5 border-b border-border/50 pb-1.5 last:mb-0 last:border-0 last:pb-0">
+      <h4 className="sr-only">{title}</h4>
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
           const [path, search] = item.href.split("?");
@@ -317,7 +327,24 @@ export default function Layout() {
     }
   };
 
-  const WorkspaceRail = () => (
+  const pageSidebarAction = desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar";
+  const renderPageSidebarToggle = (className: string) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={pageSidebarAction}
+      aria-expanded={!desktopNavCollapsed}
+      aria-controls="desktop-page-sidebar"
+      title={pageSidebarAction}
+      onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
+      className={`shrink-0 text-muted-foreground ${className}`}
+    >
+      {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
+    </Button>
+  );
+
+  const renderWorkspaceRail = (desktop = false) => (
     <div className="sidebar-container w-[72px] shrink-0 flex flex-col items-center py-4 bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border h-full">
       <TooltipProvider delayDuration={0}>
         <div className="space-y-4 flex-1 flex flex-col items-center w-full">
@@ -343,18 +370,21 @@ export default function Layout() {
 
           <div className="w-8 h-px bg-border my-2" />
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button 
-                onClick={() => setIsCreateWorkspaceOpen(true)}
-                aria-label="Add workspace"
-                className="w-12 h-12 rounded-2xl border-2 border-dashed border-border flex items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
-              >
-                <Plus className="w-5 h-5" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Add Workspace</TooltipContent>
-          </Tooltip>
+          <div className="flex flex-col items-center gap-1.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => setIsCreateWorkspaceOpen(true)}
+                  aria-label="Add workspace"
+                  className="w-12 h-12 rounded-2xl border-2 border-dashed border-border flex items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Add Workspace</TooltipContent>
+            </Tooltip>
+            {desktop && renderPageSidebarToggle("h-10 w-10")}
+          </div>
         </div>
       </TooltipProvider>
 
@@ -385,9 +415,16 @@ export default function Layout() {
     </div>
   );
 
-  const renderNavigationSidebar = (compact = false) => (
-    <div className="sidebar-container min-w-0 flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
-      <div className={`h-16 shrink-0 flex items-center border-b border-border gap-3 ${compact ? "justify-center px-2" : "px-6"}`}>
+  const workspaceRailAction = desktopWorkspaceRailCollapsed ? "Expand workspace switcher" : "Collapse workspace switcher";
+  const desktopNavigationWidth = desktopNavCollapsed ? 56 :
+    activeWorkspace?.appearance?.sidebarLayout === "Compact" ? 168 :
+    activeWorkspace?.appearance?.sidebarLayout === "Expanded" ? 308 : 216;
+
+  const renderNavigationSidebar = (compact = false, desktop = false) => (
+    <div id={desktop ? "desktop-page-sidebar" : undefined} className="sidebar-container flex h-full min-w-0 flex-1 flex-col border-r border-border bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))]">
+      <div className={`shrink-0 flex items-center border-b border-border ${compact && desktop
+        ? "min-h-16 flex-col justify-center gap-0.5 px-2 py-1.5"
+        : desktop ? "h-16 gap-2 px-3" : "h-16 gap-3 px-6"}`}>
         {activeWorkspace?.logoUrl
           ? <img src={activeWorkspace.logoUrl} alt="" className="h-8 w-8 rounded-lg object-cover bg-white shrink-0" />
           : <FlowSyncMark /> }
@@ -395,6 +432,22 @@ export default function Layout() {
           <h2 className="truncate text-sm font-bold text-foreground" title={activeWorkspace?.name}>{activeWorkspace?.name || "FlowSync"}</h2>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</p>
         </div>
+        {desktop && <div className={compact ? "flex flex-col items-center gap-0.5" : "ml-auto flex shrink-0 items-center gap-0.5"}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={workspaceRailAction}
+            aria-expanded={!desktopWorkspaceRailCollapsed}
+            aria-controls="desktop-workspace-switcher"
+            title={workspaceRailAction}
+            onClick={() => setDesktopWorkspaceRailCollapsed((collapsed) => !collapsed)}
+            className="h-8 w-8 shrink-0 text-muted-foreground"
+          >
+            {desktopWorkspaceRailCollapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}
+          </Button>
+          {desktopWorkspaceRailCollapsed && renderPageSidebarToggle("h-8 w-8")}
+        </div>}
       </div>
       <ScrollArea className="min-h-0 flex-1 py-4">
         <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
@@ -480,39 +533,30 @@ export default function Layout() {
         <SheetContent side="left" className="w-[min(320px,100vw)] p-0 flex">
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
-          <WorkspaceRail />
+          {renderWorkspaceRail()}
           {renderNavigationSidebar()}
         </SheetContent>
       </Sheet>
 
       {/* Desktop Sidebar */}
-      <div id="desktop-workspace-sidebar" className={`hidden lg:flex h-full shrink-0 ${
-        desktopNavCollapsed ? "w-[128px]" :
-        activeWorkspace?.appearance?.sidebarLayout === 'Compact' ? 'w-[240px]' : 
-        activeWorkspace?.appearance?.sidebarLayout === 'Expanded' ? 'w-[380px]' : 
-        'w-[288px]'
-      }`}>
-        <WorkspaceRail />
-        {renderNavigationSidebar(desktopNavCollapsed)}
+      <div
+        id="desktop-workspace-sidebar"
+        className="hidden h-full shrink-0 lg:flex"
+        style={{ width: desktopNavigationWidth + (desktopWorkspaceRailCollapsed ? 0 : 72) }}
+      >
+        <div id="desktop-workspace-switcher" role="group" aria-label="Workspace switcher" hidden={desktopWorkspaceRailCollapsed} className="h-full shrink-0">
+          {renderWorkspaceRail(!desktopWorkspaceRailCollapsed)}
+        </div>
+        {renderNavigationSidebar(desktopNavCollapsed, true)}
       </div>
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
-<header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 lg:px-6 gap-1 sm:gap-2 bg-background border-b border-border shadow-sm z-40">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!desktopNavCollapsed}
-            aria-controls="desktop-workspace-sidebar"
-            title={desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
-            className="mr-auto hidden shrink-0 text-muted-foreground lg:inline-flex"
-          >
-            {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
-          </Button>
-          <WorkspaceQuickFind />
+        <header className="header-container z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-background pl-14 pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_28rem)))_minmax(max-content,1fr)] md:px-4 lg:px-6">
+          <div className="min-w-0 justify-self-center md:col-start-2 md:row-start-1 md:w-full">
+            <WorkspaceQuickFind />
+          </div>
+          <div className="flex items-center justify-end gap-0.5 justify-self-end sm:gap-2 md:col-start-3 md:row-start-1">
           <GlobalReminders />
           <GlobalAIAssistant />
           
@@ -536,21 +580,17 @@ export default function Layout() {
             }
           }} />
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Color theme" title="Color theme" className="text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
-                {resolvedTheme === "dark" ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-40">
-              <DropdownMenuLabel>Color theme on this device</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={themePreference} onValueChange={(value) => chooseTheme(value as ThemePreference)}>
-                <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="workspace">Use workspace default</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={themeAction}
+            title={themeAction}
+            onClick={() => chooseTheme(nextTheme)}
+            className="text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10"
+          >
+            {nextTheme === "light" ? <Sun aria-hidden="true" className="w-5 h-5" /> : <Moon aria-hidden="true" className="w-5 h-5" />}
+          </Button>
 
           <Popover open={notificationMenuOpen} onOpenChange={setNotificationMenuOpen}>
             <PopoverTrigger asChild>
@@ -657,6 +697,12 @@ export default function Layout() {
                 <FileText className="mr-2 h-4 w-4" />
                 <span>SOPs</span>
               </DropdownMenuItem>
+              {themePreference !== "workspace" && (
+                <DropdownMenuItem onSelect={() => chooseTheme("workspace")}>
+                  <Sun aria-hidden="true" className="mr-2 h-4 w-4" />
+                  <span>Use workspace theme</span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
                 await db.auth.signOut();
@@ -667,6 +713,7 @@ export default function Layout() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         </header>
         {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
         <div id="workspace-main-content" ref={mainContentRef} tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${

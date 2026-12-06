@@ -68,24 +68,24 @@ def exercise(browser, base, width, color_scheme):
         start = page.get_by_text("This is a sample workspace.", exact=False).first
         expect(start).to_be_visible()
         expect(page.locator("html")).to_have_class("dark")
-        menu = page.get_by_role("button", name="Color theme", exact=True)
-        if menu.count():
-            menu.click()
-            page.get_by_role("menuitemradio", name=color_scheme.capitalize(), exact=True).click()
-            expect(page.locator("html")).to_have_class(color_scheme)
+        switch = page.get_by_role("button", name="Switch to light theme", exact=True)
+        is_direct = switch.count() > 0
+        if is_direct:
+            from smoke_theme_toggle import set_theme
+            # Always make an explicit personal choice, even if the target matches the default.
+            switch.click()
+            set_theme(page, color_scheme)
             page.reload()
             expect(start).to_be_visible()
             expect(page.locator("html")).to_have_class(color_scheme)
-            menu.click()
-            expect(page.get_by_role("menuitemradio", name=color_scheme.capitalize(), exact=True)).to_have_attribute("aria-checked", "true")
-            page.get_by_role("menuitemradio", name="Use workspace default").click()
+            page.get_by_role("button", name="Account menu").click()
+            page.get_by_role("menuitem", name="Use workspace theme", exact=True).click()
             expect(page.locator("html")).to_have_class("dark")
-            menu.click()
-            page.get_by_role("menuitemradio", name=color_scheme.capitalize(), exact=True).click()
+            set_theme(page, color_scheme)
         def settle_theme():
             # The old preview cannot persist its quick toggle. Force the matching
             # CSS class only for baseline measurements, never for the candidate.
-            if not menu.count():
+            if not is_direct:
                 page.locator("html").evaluate(
                     "(element, scheme) => { element.classList.remove('light', 'dark'); element.classList.add(scheme); }",
                     color_scheme,
