@@ -29,7 +29,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Build Project
         env:
@@ -39,6 +39,13 @@ jobs:
 
       - name: Prepare SPA 404 Fallback
         run: cp dist/index.html dist/404.html
+
+      - name: Verify and stamp the Pages artifact
+        env:
+          PAGES_REPOSITORY: ${{ github.event.repository.name }}
+        run: |
+          node --test scripts/verify-pages-artifact.test.mjs
+          node scripts/verify-pages-artifact.mjs dist "$PAGES_REPOSITORY" "$GITHUB_SHA"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

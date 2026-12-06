@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { LocalQueryBuilder } from "./local";
 import { DEMO_USER } from "./localData";
 import { db, computeProjectProgress } from "../db";
@@ -146,6 +146,57 @@ describe("Phase 4b — tasks", () => {
     const afterDelete = await db.tasks.list(project.id);
     expect(afterDelete.some((t: any) => t.id === task.id)).toBe(false);
   });
+
+  it("remaps a project-only transfer without changing the task status", async () => {
+    const ws = uniq("ws_task_transfer");
+    const source = await makeProject(ws);
+    const destination = await makeProject(ws);
+    const sourceColumns = await db.kanbanColumns.ensureDefaults(source.id, ws);
+    const targetColumns = await db.kanbanColumns.ensureDefaults(destination.id, ws);
+    const task = await db.tasks.create({
+      project_id: source.id, workspace_id: ws, title: "Handoff notes",
+      status: "In Review", column_id: sourceColumns[2].id,
+    });
+    const moved = await db.tasks.update(task.id, { project_id: destination.id });
+    expect(moved).toMatchObject({ project_id: destination.id, status: "In Review", column_id: targetColumns[2].id });
+    expect((await db.tasks.list(source.id)).some((row: any) => row.id === task.id)).toBe(false);
+    expect((await db.tasks.list(destination.id)).find((row: any) => row.id === task.id)).toMatchObject({
+      column_id: targetColumns[2].id, status: "In Review",
+    });
+  });
+
+  it("clears an unmatched placement and reconciles a repeated status after its column exists", async () => {
+    const ws = uniq("ws_task_custom_stage");
+    const project = await makeProject(ws);
+    const columns = await db.kanbanColumns.ensureDefaults(project.id, ws);
+    const task = await db.tasks.create({
+      project_id: project.id, workspace_id: ws, title: "Prepare approval notes",
+      status: "To Do", column_id: columns[0].id,
+    });
+    const changed = await db.tasks.update(task.id, { status: "Customer check" });
+    expect(changed).toMatchObject({ status: "Customer check", column_id: null });
+    const custom = await db.kanbanColumns.create({
+      project_id: project.id, workspace_id: ws, name: "Client Review", status_key: "Customer check", position: 4,
+    });
+    const retried = await db.tasks.update(task.id, { status: "Customer check" });
+    expect(retried).toMatchObject({ status: "Customer check", column_id: custom.id });
+    const again = await db.tasks.update(task.id, { status: "Customer check" });
+    expect(again).toMatchObject({ status: "Customer check", column_id: custom.id });
+  });
+
+  it("surfaces a project lookup failure instead of an empty workspace task list", async () => {
+    const failure = new Error("Could not read projects");
+    const mock = vi.spyOn(db.client, "from").mockReturnValueOnce({
+      select: () => ({ eq: async () => ({ data: null, error: failure }) }),
+    });
+    try {
+      await expect(db.tasks.listWorkspaceTasks("demo-workspace")).rejects.toBe(failure);
+      expect(mock).toHaveBeenCalledWith("projects");
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
 });
 
 describe("Phase 4b — project progress", () => {

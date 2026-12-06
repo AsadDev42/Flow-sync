@@ -242,6 +242,77 @@ describe("Phase 4g — payroll repos (local backend)", () => {
     expect(await db.payroll.components.listForProfile(profile.id)).toHaveLength(1);
   });
 
+  it("recovers a demo payment record saved before its payslip, without rewriting the evidence", async () => {
+    const ws = uniq("ws_payment_retry");
+    await seedProfileWithLeave(ws);
+    const run = await db.payroll.runs.createDraft({
+      workspaceId: ws, periodStart: "2026-02-01", periodEnd: "2026-02-28",
+      overtimeEnabled: false, overtimeMultiplier: 1.5, createdBy: ME,
+    });
+    await db.payroll.runs.finalise(run.id, { by: ME });
+    const [item] = await db.payroll.runs.items(run.id);
+    const firstWriteAt = "2026-03-02T11:15:00.000Z";
+    await new LocalQueryBuilder("payroll_items").update({
+      status: "paid", paid_at: firstWriteAt, payment_reference: "SAMPLE-ORIGINAL",
+    }).eq("id", item.id);
+    expect((await db.payroll.payslips.listForRun(run.id))[0].status).toBe("issued");
+
+    const settled = await db.payroll.runs.markAllPaid(run.id, { by: ME, reference: "SAMPLE-RETRY" });
+    expect(settled.status).toBe("paid");
+    const [slip] = await db.payroll.payslips.listForRun(run.id);
+    const [paidItem] = await db.payroll.runs.items(run.id);
+    expect(slip).toMatchObject({ status: "paid", paid_at: firstWriteAt });
+    expect(paidItem).toMatchObject({ status: "paid", paid_at: firstWriteAt, payment_reference: "SAMPLE-ORIGINAL" });
+
+    await db.payroll.runs.markItemPaid(item.id, { by: ME, reference: "SAMPLE-SECOND-RETRY" });
+    expect((await db.payroll.runs.get(run.id))?.status_history.map((h) => h.status)).toEqual(["draft", "finalised", "paid"]);
+    expect((await rows("notifications", "workspace_id", ws)).filter((n) => n.type === "payroll")).toHaveLength(1);
+  });
+
+  it("does not close a demo run until another item's interrupted slip is reconciled", async () => {
+    const ws = uniq("ws_payment_pair_retry");
+    await seedProfileWithLeave(ws);
+    await db.payroll.profiles.create({
+      workspace_id: ws, user_id: OTHER, basic_salary: 100, currency: "PKR",
+      pay_schedule: "monthly", employment_type: "full-time", status: "active",
+    });
+    const run = await db.payroll.runs.createDraft({
+      workspaceId: ws, periodStart: "2026-02-01", periodEnd: "2026-02-28",
+      overtimeEnabled: false, overtimeMultiplier: 1.5, createdBy: ME,
+    });
+    await db.payroll.runs.finalise(run.id, { by: ME });
+    const items = await db.payroll.runs.items(run.id);
+    const first = items.find((item) => item.user_id === ME)!;
+    const second = items.find((item) => item.user_id === OTHER)!;
+    await new LocalQueryBuilder("payroll_items").update({
+      status: "paid", paid_at: "2026-03-02T11:15:00.000Z", payment_reference: "SAMPLE-ORIGINAL",
+    }).eq("id", first.id);
+
+    await db.payroll.runs.markItemPaid(second.id, { by: ME, reference: "SAMPLE-OTHER" });
+    expect((await db.payroll.runs.get(run.id))?.status).toBe("finalised");
+    expect((await rows("notifications", "workspace_id", ws)).filter((n) => n.type === "payroll")).toHaveLength(0);
+
+    expect((await db.payroll.runs.markAllPaid(run.id, { by: ME })).status).toBe("paid");
+    expect((await db.payroll.payslips.listForRun(run.id)).map((slip) => slip.status)).toEqual(["paid", "paid"]);
+    expect((await rows("notifications", "workspace_id", ws)).filter((n) => n.type === "payroll")).toHaveLength(2);
+  });
+
+  it("leaves an item pending when its issued payslip is missing", async () => {
+    const ws = uniq("ws_missing_slip");
+    await seedProfileWithLeave(ws);
+    const run = await db.payroll.runs.createDraft({
+      workspaceId: ws, periodStart: "2026-02-01", periodEnd: "2026-02-28",
+      overtimeEnabled: false, overtimeMultiplier: 1.5, createdBy: ME,
+    });
+    await db.payroll.runs.finalise(run.id, { by: ME });
+    const [item] = await db.payroll.runs.items(run.id);
+    await new LocalQueryBuilder("payslips").delete().eq("payroll_item_id", item.id);
+
+    await expect(db.payroll.runs.markItemPaid(item.id, { by: ME })).rejects.toThrow(/expected one issued payslip/);
+    expect((await db.payroll.runs.items(run.id))[0].status).toBe("pending");
+    expect((await db.payroll.runs.get(run.id))?.status).toBe("finalised");
+  });
+
   it("createDraft assembles structure + unpaid leave; duplicate period throws; full lifecycle to paid", async () => {
     const ws = uniq("ws_run");
     await seedProfileWithLeave(ws);

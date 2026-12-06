@@ -1,11 +1,12 @@
 import { appUrl, currentAppPath, isPagesDemo } from "@/lib/appRouting";
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { backendMode, db } from '@/lib/backend';
 import { db as repoDb } from '@/lib/db';
 import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/backend/localData';
 
-const workspaceRoles = ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] as const;
-export type UserRole = (typeof workspaceRoles)[number];
+import { mayLoadPendingInvites, scopedWorkspaceRole, verifyWorkspaceRole, workspaceMembershipStatus, workspaceRoles, type WorkspaceRole } from "@/lib/backend/workspaceMembership";
+
+export type UserRole = WorkspaceRole;
 const canPreviewDemoRoles = isPagesDemo && backendMode === 'local';
 const previewKey = (workspaceId: string) => `flowsync.demo.role.${workspaceId}`;
 
@@ -241,9 +242,9 @@ export async function provisionWorkspace(workspaceId: string, userId: string): P
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [membershipRole, setMembershipRole] = useState<UserRole>(() => {
-    return (localStorage.getItem('oneflow_userRole') as UserRole) || 'Super Admin';
-  });
+  const [verifiedMembership, setVerifiedMembership] = useState<ReturnType<typeof verifyWorkspaceRole>>(null);
+  const membershipRequest = useRef(0);
+  const [sessionUserId, setSessionUserId] = useState<string>();
 
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     const saved = localStorage.getItem('oneflow_userProfile');
@@ -260,6 +261,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return localStorage.getItem('oneflow_activeWorkspaceId') || DEFAULT_WORKSPACE.id;
   });
 
+  const roleScope = useRef<{ workspaceId: string; userId?: string }>({ workspaceId: activeWorkspaceId, userId: sessionUserId });
+  roleScope.current = { workspaceId: activeWorkspaceId, userId: sessionUserId };
+  const membershipRole = scopedWorkspaceRole(verifiedMembership, activeWorkspaceId, sessionUserId);
   const [rolePreview, setRolePreview] = useState<{ workspace: string; role: UserRole } | null>(null);
   const demoRole = rolePreview?.workspace === activeWorkspaceId ? rolePreview.role : readDemoRole(activeWorkspaceId);
   const userRole = demoRole ?? membershipRole;
@@ -376,125 +380,125 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    db.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
+    let disposed = false;
+    let receivedAuthEvent = false;
+    const applySession = (session: { user?: { id: string; email?: string | null } } | null) => {
+      if (disposed) return;
+      const user = session?.user;
+      if (user) {
+        setSessionUserId(user.id);
         setUserProfile(prev => ({
           ...prev,
-          id: session.user.id,
-          email: session.user.email || prev.email
+          id: user.id,
+          email: user.email || prev.email,
         }));
-        fetchWorkspaces(session.user.id);
+        void fetchWorkspaces(user.id);
       } else {
+        membershipRequest.current += 1;
+        setSessionUserId(undefined);
+        setVerifiedMembership(null);
+        setTeamMembers([]);
+        setUserProfile(prev => ({ ...prev, id: undefined }));
         setIsLoadingWorkspaces(false);
       }
-    });
+    };
+
+    void db.auth.getSession()
+      .then(({ data: { session } }) => { if (!receivedAuthEvent) applySession(session); })
+      .catch(() => { if (!receivedAuthEvent) applySession(null); });
 
     const { data: { subscription } } = db.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setUserProfile(prev => ({
-          ...prev,
-          id: session.user.id,
-          email: session.user.email || prev.email
-        }));
-        fetchWorkspaces(session.user.id);
-      } else {
-        setIsLoadingWorkspaces(false);
-      }
+      receivedAuthEvent = true;
+      applySession(session);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      disposed = true;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const fetchTeamMembers = async () => {
-      if (!activeWorkspaceId) return;
-      try {
-        const { data: { user } } = await db.auth.getUser();
+    const workspaceId = activeWorkspaceId;
+    const scopedUserId = sessionUserId;
+    if (!workspaceId || !scopedUserId) return;
 
-        // Try workspace_members first
-        const membersRes = await db          .from('workspace_members')
-          .select('role, status, profiles(id, name, email, avatar_url, status, department)')
-          .eq('workspace_id', activeWorkspaceId);
+    const attempt = ++membershipRequest.current;
+    const current = () => attempt === membershipRequest.current &&
+      roleScope.current.workspaceId === workspaceId && roleScope.current.userId === scopedUserId;
 
-        let formatted: TeamMember[] = [];
+    try {
+      const { data: { user }, error: authError } = await db.auth.getUser();
+      if (!current()) return;
+      if (authError || user?.id !== scopedUserId) throw new Error("Workspace session unavailable");
 
-        if (!membersRes.error && membersRes.data) {
-          formatted = (membersRes.data as any[]).map((m: any) => {
-            if (user && m.profiles?.id === user.id) {
-              setMembershipRole(m.role as UserRole);
-            }
-            return {
-              id: m.profiles?.id || 'unknown',
-              name: m.profiles?.name || 'Unknown User',
-              email: m.profiles?.email,
-              role: m.role,
-              avatarUrl: m.profiles?.avatar_url,
-              department: typeof m.profiles?.department === 'string' ? m.profiles.department : undefined,
-              status: m.status || 'Active',
-              presence: m.profiles?.status || undefined
-            };
-          });
-        } else {
-          // Fallback via organization_members
-          const ws = await db.from('workspaces').select('organization_id').eq('id', activeWorkspaceId).maybeSingle();
-          const orgId = ws.data?.organization_id;
-          if (orgId) {
-            const orgMembers = await db              .from('organization_members')
-              .select('role, profile_id, profiles(id, name, email, avatar_url, status)')
-              .eq('organization_id', orgId);
-            if (orgMembers.data) {
-              formatted = (orgMembers.data as any[]).map((m: any) => {
-                if (user && (m.profiles?.id === user.id || m.profile_id === user.id)) {
-                  setMembershipRole(m.role as UserRole);
-                }
-                return {
-                  id: m.profiles?.id || m.profile_id || 'unknown',
-                  name: m.profiles?.name || 'Unknown User',
-                  email: m.profiles?.email,
-                  role: m.role,
-                  avatarUrl: m.profiles?.avatar_url,
-                  status: 'Active',
-                  presence: m.profiles?.status || undefined
-                };
-              });
-            }
-          }
-        }
+      const { data: rows, error } = await db.from('workspace_members')
+        .select('workspace_id, user_id, role, status, profiles(id, name, email, avatar_url, status, department)')
+        .eq('workspace_id', workspaceId);
 
-        // Fetch pending invites via the invites repository. A person who is
-        // already a member (e.g. their invite was accepted) must not also
-        // appear as a pending invite — dedupe by email and by member id.
-        try {
-          const invites = await (repoDb as any).invites.list(activeWorkspaceId);
-          const memberEmails = new Set(formatted.map(m => (m.email || '').toLowerCase()).filter(Boolean));
-          const memberIds = new Set(formatted.map(m => m.id));
-          const pendingInvites: TeamMember[] = (invites as any[])
-            .filter((inv: any) => inv.status === 'Pending')
-            .filter((inv: any) => !memberEmails.has((inv.email || '').toLowerCase()) && !memberIds.has(inv.id))
-            .map((inv: any) => ({
-              id: inv.id,
-              name: inv.name || 'Pending Invite',
-              email: inv.email,
-              role: inv.role,
-              avatarUrl: undefined,
-              status: 'Pending',
-              inviteId: inv.id,
-              token: inv.token,
-            }));
-          formatted = [...formatted, ...pendingInvites];
-        } catch (inviteErr) {
-          console.error('Error fetching pending invites:', inviteErr);
-        }
-
-        setTeamMembers(formatted);
-      } catch (err) {
-        console.error('Error fetching team members:', err);
+      if (!current()) return;
+      if (error) throw error;
+      const members = Array.isArray(rows) ? rows : [];
+      const legacyDemo = backendMode === "local";
+      const verified = verifyWorkspaceRole(members, workspaceId, scopedUserId, legacyDemo);
+      // Membership governs advertised demo capabilities; organizational roster
+      // records and browser preferences are never substitutes for workspace role.
+      setVerifiedMembership(verified);
+      if (!verified) {
+        setTeamMembers([]);
+        return;
       }
+
+      const formatted: TeamMember[] = members.filter(row => row.workspace_id === workspaceId && row.user_id)
+        .map(row => ({
+          id: row.user_id,
+          name: row.profiles?.name || (row.user_id === scopedUserId ? userProfile.name : "Workspace member"),
+          email: row.profiles?.email,
+          role: row.role,
+          avatarUrl: row.profiles?.avatar_url ?? row.profiles?.avatarUrl,
+          department: typeof row.profiles?.department === 'string' ? row.profiles.department : undefined,
+          status: workspaceMembershipStatus(row.status, legacyDemo),
+          presence: row.profiles?.status || undefined,
+        }));
+      setTeamMembers(formatted);
+      if (!mayLoadPendingInvites(verified)) return;
+
+      try {
+        const invites = await repoDb.invites.list(workspaceId);
+        if (!current()) return;
+        const memberEmails = new Set(formatted.map(m => (m.email || '').toLowerCase()).filter(Boolean));
+        const memberIds = new Set(formatted.map(m => m.id));
+        const pendingInvites: TeamMember[] = (invites ?? [])
+          .filter(invite => invite.workspace_id === workspaceId && invite.status === 'Pending')
+          .filter(invite => !memberEmails.has((invite.email || '').toLowerCase()) && !memberIds.has(invite.id))
+          .map(invite => ({
+            id: invite.id,
+            name: invite.name || 'Pending Invite',
+            email: invite.email,
+            role: invite.role,
+            status: 'Pending',
+            inviteId: invite.id,
+            token: invite.token,
+          }));
+        setTeamMembers([...formatted, ...pendingInvites]);
+      } catch (inviteErr) {
+        console.error('Error fetching pending invites:', inviteErr);
+      }
+    } catch (err) {
+      if (current()) {
+        setVerifiedMembership(null);
+        setTeamMembers([]);
+      }
+      console.error('Error fetching team members:', err);
+    }
   };
 
   useEffect(() => {
-    fetchTeamMembers();
+    setVerifiedMembership(null);
+    setTeamMembers([]);
+    void fetchTeamMembers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId]);
+  }, [activeWorkspaceId, sessionUserId]);
 
   const refreshWorkspaces = async () => {
     const { data: { user } } = await db.auth.getUser();
@@ -508,7 +512,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const activeWorkspace: Workspace = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0] || (DEFAULT_WORKSPACE as any);
 
   // Persist to localStorage
-  useEffect(() => { localStorage.setItem('oneflow_userRole', membershipRole); }, [membershipRole]);
   useEffect(() => { localStorage.setItem('oneflow_userProfile', JSON.stringify(userProfile)); }, [userProfile]);
   useEffect(() => { localStorage.setItem('oneflow_workspaces', JSON.stringify(workspaces)); }, [workspaces]);
   useEffect(() => { localStorage.setItem('oneflow_activeWorkspaceId', activeWorkspaceId); }, [activeWorkspaceId]);

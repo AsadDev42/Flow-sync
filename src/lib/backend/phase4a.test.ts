@@ -134,6 +134,41 @@ describe("Phase 4a — mention notification generation", () => {
     expect(sarahNotifs).toHaveLength(1);
   });
 
+  it("does not count mention-shaped email/prefix text or send a full-name mention to other people with the same first name", async () => {
+    const channel = await db.channels.create({
+      workspace_id: WS, name: "exact-mentions", is_direct: false, is_private: false,
+    });
+    const otherSarah = "sample-sarah-test";
+    await new LocalQueryBuilder("profiles").insert({ id: otherSarah, name: "Sarah Iqbal" });
+    await new LocalQueryBuilder("workspace_members").insert({ workspace_id: WS, user_id: otherSarah, status: "Active" });
+    const send = (content: string) => db.messages.create({ channel_id: channel.id, workspace_id: WS, user_id: ME, content });
+
+    await send("sample@sarah.test and @Sarahson. @Sarah, please review.");
+    expect(await rows("notifications", "workspace_id", WS)).toHaveLength(0);
+    await send("(@Sarah Khan), please review. Thanks @Sarah Khan!");
+    expect(await rows("notifications", "workspace_id", WS)).toMatchObject([{ user_id: SARAH, type: "mention", is_read: false }]);
+    await send("Following up with @Sarah Iqbal.");
+    expect(await rows("notifications", "workspace_id", WS)).toMatchObject([
+      { user_id: SARAH, type: "mention" }, { user_id: otherSarah, type: "mention" },
+    ]);
+  });
+
+  it("keeps regular DM alerts for false mentions and never double-counts a true mention", async () => {
+    const channel = await db.channels.create({
+      workspace_id: WS, name: "exact-mentions-dm", is_direct: true, is_private: true,
+    });
+    await db.channels.addMember(channel.id, ME);
+    await db.channels.addMember(channel.id, SARAH);
+    const send = (content: string) => db.messages.create({ channel_id: channel.id, workspace_id: WS, user_id: ME, content });
+    await send("FYI, @Sarahson.");
+    await send("@Sarah Khan, thanks! @Sarah Khan");
+    const notifications = await rows("notifications", "user_id", SARAH);
+    expect(notifications).toMatchObject([
+      { type: "message", is_read: false, link: "/messages", content: "Open Messages to view this update." },
+      { type: "mention", is_read: false, link: "/messages", content: "Open Messages to view this update." },
+    ]);
+  });
+
   it.each([
     [true, "/messages"],
     [false, "/channels"],
