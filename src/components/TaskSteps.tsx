@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { CheckSquare, ChevronDown, ChevronUp, MoreHorizontal, Pencil, Plus, Sparkles, Trash } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -37,8 +37,20 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
   const addInput = useRef<HTMLInputElement>(null);
   const renameInput = useRef<HTMLInputElement>(null);
   const movingFocusToRename = useRef(false);
+  const focusAfterWrite = useRef<"add" | "rename" | null>(null);
+  const [focusVersion, setFocusVersion] = useState(0);
   canWriteRef.current = canWrite;
   const completed = rows?.filter(isTaskStepComplete).length ?? 0;
+  const disabled = busy || loading || !!loadError;
+
+  // Save disables the inputs while writing and reading data back. Focus only
+  // after React has committed the enabled inputs, rather than racing a frame.
+  useLayoutEffect(() => {
+    if (disabled || !canWrite || !focusAfterWrite.current) return;
+    const focusTarget = focusAfterWrite.current;
+    focusAfterWrite.current = null;
+    (focusTarget === "rename" ? renameInput.current ?? addInput.current : addInput.current)?.focus();
+  }, [canWrite, disabled, focusVersion]);
 
   useEffect(() => {
     active.current = true;
@@ -71,7 +83,7 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
     }
   }
 
-  async function save(action: () => Promise<void>, failure: string) {
+  async function save(action: () => Promise<void>, failure: string, focusTarget?: "add" | "rename") {
     if (!canWriteRef.current || !rows || loading || loadError || writeLock.current) return;
     writeLock.current = true;
     setBusy(true);
@@ -84,7 +96,13 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
       // Read back even after a partial legacy position repair or AI batch.
       if (active.current) {
         await refresh();
-        if (active.current) setBusy(false);
+        if (active.current) {
+          if (focusTarget) {
+            focusAfterWrite.current = focusTarget;
+            setFocusVersion((value) => value + 1);
+          }
+          setBusy(false);
+        }
       }
       writeLock.current = false;
     }
@@ -113,7 +131,7 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
         setDraft("");
         onActivity(`Added step: ${title}`);
       }
-    }, "Couldn’t add the step. Review the list before trying again.").then(focusAdd);
+    }, "Couldn’t add the step. Review the list before trying again.", "add");
   }
 
   function submitRename(event: FormEvent, row: Subtask) {
@@ -127,9 +145,7 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
         setRename(null);
         onActivity(`Renamed step: ${title}`);
       }
-    }, "Couldn’t rename the step. Try again.").then(() => {
-      requestAnimationFrame(() => { if (active.current) (renameInput.current ?? addInput.current)?.focus(); });
-    });
+    }, "Couldn’t rename the step. Try again.", "rename");
   }
 
   function generate() {
@@ -150,7 +166,6 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
     }, "Couldn’t finish generating steps. Check which steps were added before retrying.");
   }
 
-  const disabled = busy || loading || !!loadError;
   return (
     <section className="space-y-3" aria-labelledby={headingId} aria-busy={busy || loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
