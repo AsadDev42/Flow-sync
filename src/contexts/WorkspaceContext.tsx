@@ -65,6 +65,7 @@ export interface TeamMember {
   id: string;
   name: string;
   email: string;
+  department?: string;
   role: string;
   avatarUrl?: string;
   /** Membership status (workspace_members.status): 'Active' | 'Suspended' | 'Pending'.
@@ -380,7 +381,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
         // Try workspace_members first
         const membersRes = await db          .from('workspace_members')
-          .select('role, status, profiles(id, name, email, avatar_url, status)')
+          .select('role, status, profiles(id, name, email, avatar_url, status, department)')
           .eq('workspace_id', activeWorkspaceId);
 
         let formatted: TeamMember[] = [];
@@ -396,6 +397,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               email: m.profiles?.email,
               role: m.role,
               avatarUrl: m.profiles?.avatar_url,
+              department: typeof m.profiles?.department === 'string' ? m.profiles.department : undefined,
               status: m.status || 'Active',
               presence: m.profiles?.status || undefined
             };

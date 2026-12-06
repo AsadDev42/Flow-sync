@@ -111,6 +111,10 @@ export default function Tasks() {
   const [assigneeFilter, setAssigneeFilter] = useState("All");
   const [sortBy, setSortBy] = useState("due-date");
   const [showFilters, setShowFilters] = useState(false);
+  const [visibleTaskLimit, setVisibleTaskLimit] = useState(30);
+  useEffect(() => {
+    setVisibleTaskLimit(30);
+  }, [scope, projectFilter, searchQuery, statusFilter, priorityFilter, assigneeFilter, sortBy, activeWorkspace?.id]);
 
   const loadTasks = useCallback(async () => {
     if (!activeWorkspace?.id) {
@@ -307,6 +311,7 @@ export default function Tasks() {
     profiles: { name: m.name, email: m.email },
   }));
 
+  const shownTaskCount = Math.min(filteredTasks.length, visibleTaskLimit);
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
   const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
@@ -453,7 +458,7 @@ export default function Tasks() {
       </header>
 
       <div className="flex items-center justify-between px-1 text-sm text-muted-foreground" aria-live="polite">
-        <span>{loading ? "Loading tasks…" : `${filteredTasks.length} ${filteredTasks.length === 1 ? "task" : "tasks"}`}</span>
+        <span>{loading ? "Loading tasks…" : filteredTasks.length > shownTaskCount ? `Showing ${shownTaskCount} of ${filteredTasks.length} tasks` : `${filteredTasks.length} ${filteredTasks.length === 1 ? "task" : "tasks"}`}</span>
         <span>{scope === "review" ? "Waiting for review" : projectName || "Workspace tasks"}</span>
       </div>
       <Card className="overflow-hidden">
@@ -493,7 +498,7 @@ export default function Tasks() {
             </div>
           ) : (
             <AnimatePresence>
-              {filteredTasks.map((task, i) => (
+              {filteredTasks.slice(0, visibleTaskLimit).map((task, i) => (
                 <motion.div
                   key={task.id}
                   initial={reduceMotion ? false : { opacity: 0, y: 6 }}
@@ -579,6 +584,11 @@ export default function Tasks() {
             </AnimatePresence>
           )}
         </div>
+        {!loading && filteredTasks.length > shownTaskCount && (
+          <div className="border-t border-border px-4 py-3 text-center">
+            <Button variant="outline" className="rounded-full" onClick={() => setVisibleTaskLimit((limit) => limit + 30)}>Show more tasks</Button>
+          </div>
+        )}
       </Card>
 
       <TaskDetailSheet

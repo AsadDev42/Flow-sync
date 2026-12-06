@@ -2,7 +2,7 @@ import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -66,6 +66,16 @@ export default function Channels() {
   const [channelNotifications, setChannelNotifications] = useState<Record<string, string>>({});
   const [dbError, setDbError] = useState<{ code: string; message: string; type: 'missing_table' | 'rls' | 'other' } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [channelLimit, setChannelLimit] = useState(40);
+  const [messageLimit, setMessageLimit] = useState(60);
+  const [messageSearchOpen, setMessageSearchOpen] = useState(false);
+  const [messageSearch, setMessageSearch] = useState("");
+  useEffect(() => setChannelLimit(40), [searchQuery, activeWorkspace?.id]);
+  useEffect(() => {
+    setMessageLimit(60);
+    setMessageSearchOpen(false);
+    setMessageSearch("");
+  }, [activeChat?.id]);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -172,7 +182,7 @@ export default function Channels() {
     setLoading(true);
     try {
       const { data, error } = await client.from('channels')
-        .select('*, channel_members(user_id, notification_pref), messages(created_at)')
+        .select('*, channel_members(user_id, notification_pref)')
         .eq('workspace_id', workspaceId);
       if (currentWorkspaceId.current !== workspaceId) return;
         
@@ -314,6 +324,16 @@ export default function Channels() {
   const myPref = activeChat?.channel_members?.find((m: any) => m.user_id === currentUser?.id)?.notification_pref;
   const currentNotif = activeChat ? (channelNotifications[activeChat.id] || myPref || 'mentions') : 'mentions';
   const activeMessages = messages;
+  const naturalStart = Math.max(0, activeMessages.length - messageLimit);
+  const linkedIndex = messageParam ? activeMessages.findIndex((message) => message.id === messageParam) : -1;
+  const viewingOlderLink = linkedIndex >= 0 && linkedIndex < naturalStart;
+  const transcriptStart = viewingOlderLink ? Math.max(0, linkedIndex - 10) : naturalStart;
+  const transcriptEnd = viewingOlderLink ? Math.min(activeMessages.length, transcriptStart + messageLimit) : activeMessages.length;
+  const messageQuery = messageSearch.trim().toLowerCase();
+  const messageMatches = useMemo(() => messageQuery
+    ? activeMessages.filter((message) => String(message.content || "").toLowerCase().includes(messageQuery))
+    : [], [activeMessages, messageQuery]);
+  const shownMessages = messageQuery ? messageMatches.slice(-messageLimit) : activeMessages.slice(transcriptStart, transcriptEnd);
 
   const [newMessage, setNewMessage] = useState("");
   const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'reports'>('chat');
@@ -339,13 +359,13 @@ export default function Channels() {
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && !messageQuery) {
       const target = activeChat?.id === channelParam && messageParam
         ? document.getElementById(`channel-message-${messageParam}`) : null;
       if (target) target.scrollIntoView({ block: "center" });
       else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeChat, activeMessages, channelParam, messageParam]);
+  }, [activeChat, activeMessages, channelParam, messageParam, messageQuery]);
 
   const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
     if (!content.trim() && type === 'text' && attachments.length === 0) return;
@@ -562,7 +582,9 @@ export default function Channels() {
     setParams({ channel: channel.id });
   };
 
-  const visibleChannels = channels.filter((channel) => !channel.is_archived && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const visibleChannels = useMemo(() => channels.filter((channel) =>
+    !channel.is_archived && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  ), [channels, searchQuery]);
 
   return (
     <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
@@ -619,7 +641,7 @@ export default function Channels() {
                     </div>
                   )}
                   {!loading && !!searchQuery.trim() && !visibleChannels.length && <p className="px-3 py-2 text-sm text-muted-foreground">No matching channels.</p>}
-                  {visibleChannels.map((channel) => {
+                  {visibleChannels.slice(0, channelLimit).map((channel) => {
                     const unread = activeChat?.id === channel.id ? 0 : (unreadCounts[channel.id] || 0);
                     return (
                     <button
@@ -638,6 +660,7 @@ export default function Channels() {
                     </button>
                     );
                   })}
+                  {visibleChannels.length > channelLimit && <Button variant="ghost" className="w-full rounded-lg" onClick={() => setChannelLimit((limit) => limit + 40)}>Show more channels ({visibleChannels.length - channelLimit})</Button>}
                   {channels.some((c: any) => c.is_archived) && (
                     <div className="pt-3">
                       <p className="px-3 pb-1 text-[11px] font-[600] text-muted-foreground uppercase tracking-[0.08em]">Archived</p>
@@ -666,6 +689,11 @@ export default function Channels() {
                   <h2 className="truncate font-bold text-foreground text-base sm:text-lg">{activeChat.name} {activeChat.is_archived && <Badge variant="secondary" className="ml-2 text-xs">Archived</Badge>}</h2>
                 </div>
                 <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="icon" aria-label="Search this channel" aria-pressed={messageSearchOpen} className="rounded-xl" onClick={() => {
+                    setActiveTab("chat");
+                    if (messageSearchOpen) setMessageSearch("");
+                    setMessageSearchOpen(!messageSearchOpen);
+                  }}><Search className="h-4 w-4" /></Button>
                   {backendMode !== "local" && <Button variant="ghost" size="icon" aria-label="Summarize channel" className="text-primary hover:text-primary hover:bg-primary/10 rounded-xl" onClick={async () => {
                     try {
                       toast.info("Generating channel summary...");
@@ -717,6 +745,10 @@ export default function Channels() {
                   </DropdownMenu>
                 </div>
               </div>
+              {messageSearchOpen && <div className="space-y-1 px-3 pb-2 sm:px-5">
+                <Input autoFocus aria-label="Search channel messages" placeholder="Find text in this channel" value={messageSearch} onChange={(event) => setMessageSearch(event.target.value)} />
+                {messageQuery && <p className="text-xs text-muted-foreground" aria-live="polite">{messageMatches.length} matching {messageMatches.length === 1 ? "message" : "messages"}</p>}
+              </div>}
               <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
                 <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
                 <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
@@ -740,7 +772,15 @@ export default function Channels() {
                       </div>
                     </div>
                   )}
-                  {activeMessages.map((msg) => (
+                  {(!messageQuery && (transcriptStart > 0 || viewingOlderLink)) && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {!viewingOlderLink && transcriptStart > 0 && <Button variant="outline" size="sm" onClick={() => setMessageLimit((limit) => limit + 60)}>Show earlier messages</Button>}
+                      {viewingOlderLink && <Button variant="outline" size="sm" onClick={() => setParams({ channel: activeChat.id })}>Jump to newest messages</Button>}
+                    </div>
+                  )}
+                  {messageQuery && messageMatches.length > messageLimit && <Button variant="outline" size="sm" onClick={() => setMessageLimit((limit) => limit + 60)}>Show more matches</Button>}
+                  {messageQuery && !shownMessages.length && <p className="p-4 text-sm text-muted-foreground">No matching messages in this channel.</p>}
+                  {shownMessages.map((msg) => (
                     <motion.div key={msg.id} id={`channel-message-${msg.id}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
                       <Avatar className="h-10 w-10 shrink-0 shadow-sm mt-1">
                         {msg.isMe && userProfile?.avatarUrl ? (
