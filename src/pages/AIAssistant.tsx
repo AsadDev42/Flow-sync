@@ -53,7 +53,6 @@ import { db as backendDb } from "@/lib/backend";
 import { askAssistant, assistantMode, type AssistantAction } from "@/lib/aiAssistant";
 import type { AIConversation } from "@/lib/database.types";
 import AiMessageBubble from "@/components/ai/AiMessageBubble";
-import AssistantStatusBanner from "@/components/ai/AssistantStatusBanner";
 import AiSuggestionChips from "@/components/ai/AiSuggestionChips";
 
 interface UiMessage {
@@ -542,7 +541,6 @@ function WorkspaceAssistant() {
           })}
         </nav>
       </ScrollArea>
-      <div className="shrink-0 border-t border-border/60 p-3"><AssistantStatusBanner mode={mode} /></div>
     </div>
   );
 

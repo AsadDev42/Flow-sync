@@ -98,6 +98,7 @@ def integrations_and_assistant(page, base, width):
     assistant = page.get_by_role("link", name="AI Assistant", exact=False).filter(has_text="Ask about workspace")
     assistant.click()
     expect(page).to_have_url(base + "ai")
+    expect(page.get_by_text("no AI model is connected yet", exact=False)).to_have_count(1)
     expect(page.get_by_role("region", name="AI chat").get_by_text("no AI model is connected yet", exact=False)).to_be_visible()
     page.get_by_role("button", name="Show overdue tasks", exact=True).click()
     log = page.get_by_role("log", name="Chat messages")

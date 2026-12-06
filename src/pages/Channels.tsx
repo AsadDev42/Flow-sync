@@ -1,3 +1,4 @@
+import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { newReplyCount, newestReply } from "@/components/chat/followedThreads";
 import { useFollowedThreads } from "@/components/chat/useFollowedThreads";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
@@ -161,13 +162,21 @@ export default function Channels() {
       setShowChannel(false);
       return;
     }
-    const linked = channels.find((channel) => channel.id === channelParam && !channel.is_archived);
-    if (linked && linked.id !== activeChat?.id) {
+    const linked = channels.find((channel) => channel.id === channelParam && channel.workspace_id === activeWorkspace?.id && !channel.is_archived);
+    if (linked && linked.id !== activeChannelId.current) {
       setMessages([]);
       setActiveChat(linked);
       setShowChannel(true);
     }
-  }, [channels, channelParam, activeChat?.id]);
+  }, [channels, channelParam, activeWorkspace?.id]);
+
+  useEffect(() => {
+    if (!channelParam || !messageParam) return;
+    setActiveTab("chat");
+    setMessageSearch("");
+    setMessageSearchOpen(false);
+    setShowChannel(true);
+  }, [channelParam, messageParam]);
 
   useEffect(() => {
     if (activeChat) {
@@ -821,6 +830,7 @@ export default function Channels() {
                   <h2 className="truncate font-bold text-foreground text-base sm:text-lg">{activeChat.name} {activeChat.is_archived && <Badge variant="secondary" className="ml-2 text-xs">Archived</Badge>}</h2>
                 </div>
                 <div className="flex items-center gap-1">
+                  <div className="xl:hidden"><ChatCatchUp /></div>
                   <Button variant="ghost" size="icon" aria-label="Search this channel" aria-pressed={messageSearchOpen} className="rounded-xl" onClick={() => {
                     setActiveTab("chat");
                     if (messageSearchOpen) setMessageSearch("");

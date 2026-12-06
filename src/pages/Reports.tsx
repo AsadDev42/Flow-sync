@@ -315,7 +315,6 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
               entriesInRange={myEntriesInRange}
               now={now}
               onExport={() => downloadCsv('my-time-report.csv', entriesToCsv(myEntriesInRange, { userName: () => userProfile?.name ?? 'Me' }))}
-              onOpenTracker={() => navigate('/time-tracker')}
             />
           )}
           {activeTab === 'attendance' && (
@@ -389,13 +388,11 @@ function MyTimeTab({
   entriesInRange,
   now,
   onExport,
-  onOpenTracker,
 }: {
   rangeControl: React.ReactNode;
   entriesInRange: TimeEntry[];
   now: Date;
   onExport: () => void;
-  onOpenTracker: () => void;
 }) {
   const totalSeconds = sumEntriesSeconds(entriesInRange, now);
   const byDay = dailySeconds(entriesInRange, now);
@@ -429,11 +426,8 @@ function MyTimeTab({
       {entriesInRange.length === 0 ? (
         <Card className="p-12 text-center">
           <Clock className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-          <h3 className="text-lg font-semibold text-foreground mb-2">No time recorded in this range yet</h3>
-          <p className="text-sm text-muted-foreground mb-6">Track time in the Time Tracker and it will show up here.</p>
-          <Button onClick={onOpenTracker}>
-            <Timer className="w-4 h-4 mr-2" /> Open Time Tracker
-          </Button>
+          <h3 className="text-lg font-semibold text-foreground mb-2">No entries in this date range</h3>
+          <p className="text-sm text-muted-foreground">Try different dates, or open Time Tracker to record time.</p>
         </Card>
       ) : (
         <>

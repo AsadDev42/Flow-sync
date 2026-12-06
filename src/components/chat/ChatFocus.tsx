@@ -1,3 +1,4 @@
+import { ChatCatchUp } from "./ChatCatchUp";
 import { useEffect, useMemo, useState } from "react";
 import { Bookmark, ChevronRight, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -150,6 +151,7 @@ export function ChatFocus({ unreadOnly, onFilter, unread, later, openMessage }: 
         <Button variant={unreadOnly ? "ghost" : "secondary"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={!unreadOnly} onClick={() => onFilter(false)}>All</Button>
         <Button variant={unreadOnly ? "secondary" : "ghost"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={unreadOnly} onClick={() => onFilter(true)}>Unread{unread > 0 && <span className="tabular-nums">{unread}</span>}</Button>
       </div>
+      <ChatCatchUp />
       <SavedList key={JSON.stringify([later.workspaceId, later.userId])} later={later} openMessage={openMessage} />
     </div>
   );

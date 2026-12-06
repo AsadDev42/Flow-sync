@@ -28,3 +28,9 @@ Release scope is the sample workspace, separate from staging or production. Test
 | Guided offboarding | Preview and reassign open work before suspension; preserve past authorship and record who made the change. |
 
 Real identity/permission tests, payment sandbox, load testing and provider delivery need an authorized staging target with test accounts and clean sample data.
+
+## Follow-up: clearer pages and Chat Catch-up
+
+In the sample, **Chat Catch-up** opens the exact first unread item in an allowed channel or DM and relies on the existing read flow. It is not a server-synchronized queue. Keep one overview link on the Dashboard; the attention preview shows how many items it lists. Empty/filtered Projects has one create action and a separate recovery path. Reports keeps the global tracker action rather than repeating it inside the empty card. Video Recording keeps its own Record Screen button; global recording already in progress is not discarded. The AI assistant keeps its demo disclaimer next to the composer.
+
+Weekly timesheet review has a tested domain model for locked snapshots, assigned decisions and preserved revisions. The persistent adapter and employee/manager screens are still pending, so this is not **My Approvals** yet.

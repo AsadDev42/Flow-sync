@@ -574,7 +574,7 @@ export default function Layout() {
           <GlobalReminders />
           <GlobalAIAssistant />
           
-          <ScreenRecorder onSave={async (file) => {
+          <ScreenRecorder hideIdleTrigger={location.pathname === "/video-recording"} onSave={async (file) => {
             if (!activeWorkspace || !file.blob) return;
             try {
               const { data: { user } } = await db.auth.getUser();

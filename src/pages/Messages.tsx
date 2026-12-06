@@ -1,3 +1,4 @@
+import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
 import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
@@ -7,7 +8,7 @@ import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -209,8 +210,6 @@ export default function Messages() {
       });
       
       setDms(formattedDms);
-      const linked = formattedDms.find((dm: any) => dm.id === linkedChatId);
-      if (linked && !currentChatId.current) openConversation(linked);
       try {
         const fn = (db.channels as any).unreadCounts;
         if (typeof fn === 'function') { const c = await fn(activeWorkspace.id); if (c) setUnreadCounts(c); }
@@ -596,7 +595,7 @@ export default function Messages() {
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
 
-  const openConversation = (conversation: any) => {
+  const openConversation = useCallback((conversation: any) => {
     if (currentChatId.current !== conversation.id) {
       if (recordingState !== "idle" || videoState !== "idle") {
         toast.info("Finish or cancel your recording before switching conversations.");
@@ -618,7 +617,18 @@ export default function Messages() {
     }
     setShowConversation(true);
     return true;
-  };
+  }, [recordingState, videoState]);
+
+  // Header entry points may navigate from one DM directly to another.
+  useEffect(() => {
+    if (!linkedChatId || !activeWorkspace?.id) return;
+    const linked = dms.find((dm) => dm.id === linkedChatId && dm.workspace_id === activeWorkspace.id && !dm.is_archived);
+    if (linked && openConversation(linked) && linkedMessageId) {
+      setActiveTab("chat");
+      setThreadSearch("");
+      setThreadSearchOpen(false);
+    }
+  }, [dms, linkedChatId, linkedMessageId, activeWorkspace?.id, openConversation]);
 
   const isUnreadDm = (dm: any) => dm.id !== activeChat?.id && (unreadCounts[dm.id] || 0) > 0;
   const visibleDms = dms.filter((dm) => (!unreadOnly || isUnreadDm(dm)) && dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
@@ -748,7 +758,10 @@ export default function Messages() {
                   <p className="text-xs text-muted-foreground">{presenceFor(activeChat).status}</p>
                 </div>
               </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <div className="xl:hidden"><ChatCatchUp /></div>
               <Button variant="ghost" size="icon" aria-label="Search this conversation" aria-pressed={threadSearchOpen} className="shrink-0 rounded-full text-muted-foreground" onClick={() => { setActiveTab("chat"); setThreadSearchOpen(!threadSearchOpen); if (threadSearchOpen) setThreadSearch(""); }}><Search className="h-4 w-4" /></Button>
+              </div>
             </div>
             {threadSearchOpen && <div className="px-3 pb-2 sm:px-5"><Input autoFocus value={threadSearch} onChange={(e) => setThreadSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setThreadSearch(""); setThreadSearchOpen(false); } }} aria-label="Search conversation messages" placeholder="Search the loaded messages…" /></div>}
             <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
