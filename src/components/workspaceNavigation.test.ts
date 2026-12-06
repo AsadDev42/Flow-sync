@@ -9,11 +9,11 @@ const existing = ["/dashboard", "/projects", "/kanban", "/tasks", "/channels", "
 const flattened = (role: UserRole) => getWorkspaceNavigation(role).flatMap((group) => group.items);
 
 describe("role-aware sidebar", () => {
-  it.each(roles.filter((role) => role !== "Client"))("%s retains every previous route and starts at Home and real Inbox", (role) => {
+  it.each(roles.filter((role) => role !== "Client"))("%s retains every previous route and starts at Home without a duplicate Inbox shortcut", (role) => {
     const hrefs = flattened(role).map(({ href }) => href);
-    expect(hrefs.slice(0, 2)).toEqual(["/dashboard", "/notifications"]);
+    expect(hrefs[0]).toBe("/dashboard");
     const expected = role === "Member" ? existing.map((href) => href === "/tasks" ? "/tasks?scope=mine" : href) : existing;
-    expect(new Set(hrefs)).toEqual(new Set([...expected, "/notifications"]));
+    expect(new Set(hrefs)).toEqual(new Set(expected));
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
   it("makes existing personal payslips distinct from admin Payroll", () => {
@@ -21,7 +21,7 @@ describe("role-aware sidebar", () => {
     expect(flattened("Manager").find(({ href }) => href === "/payroll")?.title).toBe("My payslips");
     expect(flattened("Admin").find(({ href }) => href === "/payroll")?.title).toBe("Payroll");
   });
-  it("keeps client sidebar scoped to its previous shared routes and own Notifications", () => {
-    expect(flattened("Client").map(({ href }) => href)).toEqual(["/notifications", "/projects", "/kanban", "/messages", "/files", "/calendar"]);
+  it("keeps client sidebar scoped to its previous shared routes without a duplicate Inbox shortcut", () => {
+    expect(flattened("Client").map(({ href }) => href)).toEqual(["/projects", "/kanban", "/messages", "/files", "/calendar"]);
   });
 });
