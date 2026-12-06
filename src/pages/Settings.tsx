@@ -22,9 +22,13 @@ import { uploadFile } from "@/lib/storage";
 import { profileAssetPath, workspaceAssetPath, uniqueFileName } from "@/lib/storagePaths";
 import { QRCodeSVG } from "qrcode.react";
 
+const SETTINGS_TABS = ["general", "workspace", "profile", "team", "permissions", "integrations", "appearance", "region", "security"];
+
 export default function Settings() {
-  const [searchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState("general");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab") ?? "general";
+  const activeTab = SETTINGS_TABS.includes(tab) ? tab : "general";
+  const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
   const navigate = useNavigate();
   const { userRole, activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, teamMembers, setTeamMembers, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
   const { toast } = useToast();
@@ -346,13 +350,6 @@ export default function Settings() {
     }
   }, [localBrandColor, localAccentColor]);
 
-  useEffect(() => {
-    const tab = searchParams.get("tab");
-    if (tab) {
-      setActiveTab(tab);
-    }
-  }, [searchParams]);
-
   const handleSaveWorkspace = () => {
     if (!activeWorkspace) return;
     updateWorkspace(activeWorkspace.id, {
@@ -522,8 +519,8 @@ export default function Settings() {
       </Dialog>
 
       <div>
-        <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Settings</h1>
-        <p className="text-muted-foreground text-lg">Manage your workspace preferences and configurations.</p>
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">{activeTab === "team" ? "Team directory" : "Settings"}</h1>
+        <p className="text-muted-foreground">{activeTab === "team" ? "Find teammates, review workspace access, and manage invitations." : "Manage your profile, workspace preferences, and access."}</p>
       </div>
 
 
@@ -735,11 +732,8 @@ export default function Settings() {
 
         <TabsContent value="team" className="space-y-6">
           <Card className="p-6 glass-panel">
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h3 className="text-lg font-medium text-foreground">Team Members</h3>
-                <p className="text-sm text-muted-foreground">Manage who has access to this workspace.</p>
-              </div>
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-foreground">Members</h2>
               <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
                 <DialogTrigger asChild>
                   <Button className="bg-primary hover:bg-primary/90 text-white">Invite Member</Button>

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -358,12 +359,26 @@ export default function Integrations() {
         </p>
       </div>
 
+      <section aria-labelledby="workspace-tools" className="space-y-3">
+        <h2 id="workspace-tools" className="text-lg font-semibold tracking-tight">Built-in workspace tools</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Link to="/ai" className="block rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring">
+            <h3 className="font-semibold">AI Assistant</h3>
+            <p className="mt-1 text-sm text-muted-foreground">Ask about workspace tasks, projects, and schedules.</p>
+          </Link>
+          <Link to="/sops" className="block rounded-xl border border-border bg-card p-4 hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring">
+            <h3 className="font-semibold">SOPs &amp; knowledge</h3>
+            <p className="mt-1 text-sm text-muted-foreground">Write, find, and share your team’s procedures.</p>
+          </Link>
+        </div>
+      </section>
+
       {backendMode === "local" && (
         <div className="flex gap-3 rounded-xl border border-border bg-muted/50 p-4">
           <AlertCircle className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" />
           <p className="text-sm text-muted-foreground leading-relaxed">
             Demo mode: OAuth integrations (Slack, Google Calendar, Google Drive) can't be connected here — they need the
-            live backend. API-key integrations can be configured and, where a check exists, verified from this page.
+            live backend. Use sample values in this demo, not real API keys.
           </p>
         </div>
       )}

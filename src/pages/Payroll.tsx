@@ -240,6 +240,17 @@ export default function Payroll() {
     }
   }, [workspaceId, selectedRun, fetchRunDetail]);
 
+  const latestClosedRun = runs.reduce<PayrollRun | undefined>((latest, run) =>
+    run.status !== "draft" && (!latest || run.period_end > latest.period_end) ? run : latest, undefined);
+
+  const openMonthlyDraft = () => {
+    setRunMonth(now.getMonth() + 1);
+    setRunYear(now.getFullYear());
+    setOvertimeEnabled(false);
+    setOvertimeMultiplier("1.5");
+    setNewRunOpen(true);
+  };
+
   // ── Run actions ──────────────────────────────────────────────────────────
   const createRun = async () => {
     if (!workspaceId || !myId) return;
@@ -507,7 +518,7 @@ export default function Payroll() {
         loadingSkeleton
       ) : (
         <Tabs defaultValue="profiles" className="space-y-4">
-          <TabsList>
+          <TabsList className="h-auto flex-wrap gap-1">
             <TabsTrigger value="profiles">Pay Profiles</TabsTrigger>
             <TabsTrigger value="runs">Payroll Runs</TabsTrigger>
             <TabsTrigger value="advances">Advances</TabsTrigger>
@@ -575,7 +586,7 @@ export default function Payroll() {
               <>
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold text-foreground">Runs</h2>
-                  <Button size="sm" onClick={() => setNewRunOpen(true)}>
+                  <Button size="sm" className="rounded-full" onClick={openMonthlyDraft}>
                     <Plus className="w-4 h-4 mr-2" /> New payroll run
                   </Button>
                 </div>
@@ -867,6 +878,15 @@ export default function Payroll() {
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
+            {latestClosedRun && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                <p className="text-xs text-muted-foreground">Use overtime settings from {latestClosedRun.period_label}. Pay and hours use the new month’s records.</p>
+                <Button variant="outline" size="sm" onClick={() => {
+                  setOvertimeEnabled(latestClosedRun.overtime_enabled);
+                  setOvertimeMultiplier(String(latestClosedRun.overtime_multiplier));
+                }}>Use last run’s settings</Button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label>Month</Label>
