@@ -17,6 +17,7 @@ import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
 import { effectiveStatus } from "@/lib/integrations";
 import type { IntegrationRecord } from "@/lib/database.types";
+import { calendarEventStart, calendarReminderDelay } from "@/lib/calendarTime";
 import { occurrenceStarts } from "@/lib/recurrence";
 import { copyToClipboard } from "@/lib/utils";
 import { parseCalendarLinkDate, reminderPath } from "@/components/reminders/reminderLinks";
@@ -250,7 +251,6 @@ function CalendarWorkspace() {
   const [googleCalendarRecord, setGoogleCalendarRecord] = useState<IntegrationRecord | null>(null);
 
   // Map of eventId -> timeout ids for pending reminders
-  const reminderTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
@@ -345,38 +345,36 @@ function CalendarWorkspace() {
     }
   }, []);
 
-  // Schedule push reminders whenever events change — uses the persisted
-  // reminder_offset carried on each event.
+  // In-app reminders are scheduled only while Calendar is open. Long
+  // delays are checked again instead of overflowing a browser timer.
   useEffect(() => {
-    reminderTimers.current.forEach(t => clearTimeout(t));
-    reminderTimers.current.clear();
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const schedule = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      events.forEach(event => {
+        if (event.source !== 'event' || !event.reminder || event.reminder === 'none') return;
+        if (event.status === 'Completed' || event.status === 'Cancelled') return;
+        const offset = REMINDER_OFFSETS[event.reminder];
+        if (!offset) return;
+        const delay = calendarReminderDelay(event.date, offset);
+        if (delay === null) return;
 
-    events.forEach(event => {
-      if (event.source !== 'event') return;
-      if (!event.reminder || event.reminder === 'none') return;
-      if (event.status === 'Completed' || event.status === 'Cancelled') return;
-      const offset = REMINDER_OFFSETS[event.reminder];
-      if (!offset) return;
-
-      const eventTime = new Date(event.date);
-      const fireAt = eventTime.getTime() - offset;
-      const delay = fireAt - Date.now();
-      if (delay <= 0) return;
-
-      const timer = setTimeout(() => {
-        const title = `Reminder: ${event.title}`;
-        const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
-        }
-        toast(title, { description: body });
-      }, delay);
-
-      reminderTimers.current.set(event.id, timer);
-    });
-
+        timers.push(setTimeout(() => {
+          const title = `Reminder: ${event.title}`;
+          const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
+          }
+          toast(title, { description: body });
+        }, delay));
+      });
+    };
+    schedule();
+    const rescan = setInterval(schedule, 60 * 60 * 1000);
     return () => {
-      reminderTimers.current.forEach(t => clearTimeout(t));
+      clearInterval(rescan);
+      timers.forEach(clearTimeout);
     };
   }, [events]);
 
@@ -401,30 +399,6 @@ function CalendarWorkspace() {
     if (view === "Month") setCurrentDate(subMonths(currentDate, 1));
     else if (view === "Week") setCurrentDate(subWeeks(currentDate, 1));
     else if (view === "Day") setCurrentDate(subDays(currentDate, 1));
-  };
-
-  // Schedule a single reminder for a newly saved event (persisted offset).
-  const scheduleImmediateReminder = (event: CalendarEvent) => {
-    if (event.source !== 'event') return;
-    if (!event.reminder || event.reminder === 'none') return;
-    const offset = REMINDER_OFFSETS[event.reminder];
-    if (!offset) return;
-    const fireAt = event.date.getTime() - offset;
-    const delay = fireAt - Date.now();
-    if (delay <= 0) return;
-
-    const existing = reminderTimers.current.get(event.id);
-    if (existing) clearTimeout(existing);
-
-    const timer = setTimeout(() => {
-      const title = `Reminder: ${event.title}`;
-      const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
-      }
-      toast(title, { description: body });
-    }, delay);
-    reminderTimers.current.set(event.id, timer);
   };
 
   /** Merge a row returned by db.calendar into local state (no full refetch). */
@@ -460,12 +434,14 @@ function CalendarWorkspace() {
       }
     }
 
+    const startTime = calendarEventStart(newEvent.date, newEvent.time);
+    if (!startTime) {
+      toast.error("Choose a valid date and time.");
+      return;
+    }
+
     try {
       if (!activeWorkspace?.id) return;
-
-      const [hours, minutes] = newEvent.time?.split(':') || ['10', '00'];
-      const startTime = new Date(newEvent.date || new Date());
-      startTime.setHours(parseInt(hours) || 10, parseInt(minutes) || 0, 0, 0);
 
       // Real duration: end = start + the chosen duration (never hardcoded).
       const durationMinutes = durationToMinutes(newEvent.duration);
@@ -490,7 +466,8 @@ function CalendarWorkspace() {
 
       if (newEvent.id) {
         const row = await db.calendar.update(newEvent.id, payload, newEvent.participants);
-        const updated = row ? mergeEventRow(row) : (() => {
+        if (row) mergeEventRow(row);
+        else {
           const local: CalendarEvent = {
             ...(newEvent as CalendarEvent), date: startTime, endDate: endTime,
             durationMinutes, duration: minutesToDurationLabel(durationMinutes),
@@ -498,10 +475,8 @@ function CalendarWorkspace() {
             recurrence: payload.recurrence, repeat,
           };
           setEvents(prev => prev.map(e => e.id === local.id ? local : e));
-          return local;
-        })();
+        }
         toast.success("Event updated");
-        scheduleImmediateReminder(updated);
       } else {
         const res = await db.calendar.create({
           ...payload,
@@ -512,7 +487,6 @@ function CalendarWorkspace() {
         const created = mapDbEvent(res, { ...(newEvent as CalendarEvent), date: startTime, endDate: endTime });
         setEvents(prev => [...prev, created]);
         toast.success("Event created" + (payload.reminder_offset !== 'none' ? ` — reminder set for ${payload.reminder_offset} before` : ''));
-        scheduleImmediateReminder(created);
       }
       setIsAddOpen(false);
       setNewEvent(emptyEventForm());
@@ -1298,20 +1272,17 @@ function CalendarWorkspace() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Date</Label>
+                    <Label htmlFor="calendar-event-date">Date</Label>
                     <Input
+                      id="calendar-event-date"
                       type="date"
                       value={newEvent.date ? format(newEvent.date, 'yyyy-MM-dd') : ''}
-                      onChange={e => {
-                        const d = new Date(e.target.value);
-                        d.setMinutes(d.getMinutes() + d.getTimezoneOffset());
-                        setNewEvent({ ...newEvent, date: d });
-                      }}
+                      onChange={e => setNewEvent({ ...newEvent, date: parseCalendarLinkDate(e.target.value) ?? undefined })}
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Time</Label>
-                    <Input type="time" value={newEvent.time} onChange={e => setNewEvent({ ...newEvent, time: e.target.value })} />
+                    <Label htmlFor="calendar-event-time">Time</Label>
+                    <Input id="calendar-event-time" type="time" value={newEvent.time} onChange={e => setNewEvent({ ...newEvent, time: e.target.value })} />
                   </div>
                 </div>
 
