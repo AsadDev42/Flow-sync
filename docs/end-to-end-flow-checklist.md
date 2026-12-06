@@ -40,3 +40,8 @@ In a fresh browser-local fixture with **zero projects**, Chromium at 390px and 1
 ## Verified Calendar and reminder regression
 
 Chromium demo checks used 390px (America/Los_Angeles) and 1440px (Asia/Karachi): create a titled event with a real start/end, reject invalid input without losing draft, reopen 00:30 and the expected 45-minute duration, edit via the exact event link, persist completion and cancel/confirm delete. The in-app scheduler no longer overflows a far-future reminder into an immediate alert. Reminder checks at 360/768/1440 verified exact Calendar links, snooze/undo and reload. External calendar delivery, closed-tab notification scheduling and physical device permissions were not verified.
+
+
+## Weekly timesheet review regression
+
+From **Time Tracker → Weekly timesheets → Try a fictional walkthrough**, review a fictional completed entry and its pause-adjusted duration, then submit. Reload to confirm revision 1 is locked; as the fictional reviewer, verify returning without a note is rejected, then return with a note. As the fictional employee change the sample entry note and submit revision 2. Approve only the current revision, then reload and open revision 1 to check its original entry and return note were preserved. The walkthrough does not change the workspace account, queue Leave approvals, or create a production record. For actual hosted use, still verify separate-account access, persisted reviewer assignments and staging authorization.

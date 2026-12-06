@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AlertTriangle, Clock, Pencil, Plus, Sunrise, Sunset } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { backendMode } from "@/lib/backend";
 import { toast } from "sonner";
 import type { DailyLog, Project, Task, TimeEntry } from "@/lib/database.types";
 import {
@@ -390,9 +391,10 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
           <p className="text-muted-foreground mt-1">Track your work, log your day, and see where your time goes.</p>
         </div>
         {activeWorkspace && userProfile?.id && (
-          <Button asChild variant="outline">
-            <Link to="/reports?view=today-log">View today’s report</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {backendMode === "local" && <Button asChild variant="outline"><Link to="/timesheets">Weekly timesheets</Link></Button>}
+            <Button asChild variant="outline"><Link to="/reports?view=today-log">View today’s report</Link></Button>
+          </div>
         )}
       </div>
 

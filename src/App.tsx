@@ -35,6 +35,7 @@ const SopReader = lazy(() => import("./pages/SopReader"));
 const Integrations = lazy(() => import("./pages/Integrations"));
 const Reports = lazy(() => import("./pages/Reports"));
 const TimeTracker = lazy(() => import("./pages/TimeTracker"));
+const WeeklyTimesheets = lazy(() => import("./pages/WeeklyTimesheets"));
 const Leave = lazy(() => import("./pages/Leave"));
 const Payroll = lazy(() => import("./pages/Payroll"));
 const Index = lazy(() => import("./pages/Index"));
@@ -81,6 +82,7 @@ const App = () => (
               <Route path="/sops/:sopId" element={<SopReader />} />
               <Route path="/reports" element={<Reports />} />
               <Route path="/time-tracker" element={<TimeTracker />} />
+              <Route path="/timesheets" element={<WeeklyTimesheets />} />
               <Route path="/leave" element={<Leave />} />
               <Route path="/payroll" element={<Payroll />} />
             </Route>
