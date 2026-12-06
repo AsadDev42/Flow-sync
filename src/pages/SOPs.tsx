@@ -131,7 +131,7 @@ function SopWorkspace() {
           category: values.category,
           content: values.content,
           version_note: values.version_note || undefined,
-        });
+        }, { workspaceId: editingDoc.workspace_id, version: editingDoc.version ?? 1 });
         toast.success("Document updated");
       } else {
         await db.sops.create({

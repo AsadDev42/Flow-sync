@@ -1,5 +1,6 @@
 import { backendMode, db as client } from './backend';
 import { isPagesDemo } from './appRouting';
+import { resolveMentionedMembers } from './messageMentions';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
 import { extractStoragePath } from './storagePaths';
@@ -156,16 +157,8 @@ async function generateMessageNotifications(message: any) {
   }
   const authorName = nameById.get(authorId) ?? 'A teammate';
 
-  const lower = content.toLowerCase();
-  const mentioned = new Set<string>();
-  for (const userId of memberIds) {
-    const name = nameById.get(userId);
-    if (!name) continue;
-    const firstName = name.split(' ')[0];
-    if (lower.includes(`@${name.toLowerCase()}`) || lower.includes(`@${firstName.toLowerCase()}`)) {
-      mentioned.add(userId);
-    }
-  }
+  const mentioned = resolveMentionedMembers(content, nameById);
+  mentioned.delete(authorId);
 
   const preview = isPublic ? (content.length > 80 ? `${content.slice(0, 80)}…` : content)
     : isDirect ? 'Open Messages to view this update.' : 'Open Channels to view this update.';
@@ -410,20 +403,25 @@ export const db = {
     },
     update: async (id: string, data: any) => {
       let patch = data;
-      // Tasks, Dashboard and the detail sheet can change status outside the
-      // board. Keep an existing board placement consistent with that status.
-      if (typeof data.status === 'string' && !Object.prototype.hasOwnProperty.call(data, 'column_id')) {
+      // A status or project edited outside the board must not leave behind
+      // a column belonging to a different stage/project. A caller supplying
+      // column_id explicitly owns the full placement (e.g. board drag).
+      const explicitColumn = Object.prototype.hasOwnProperty.call(data, 'column_id');
+      const changesProject = Object.prototype.hasOwnProperty.call(data, 'project_id');
+      if (!explicitColumn && (typeof data.status === 'string' || changesProject)) {
         const { data: task, error: taskError } = await client.from('tasks')
           .select('project_id, status, column_id').eq('id', id).maybeSingle();
         if (taskError) throw taskError;
-        if (task?.project_id && (task.status !== data.status || (data.project_id && data.project_id !== task.project_id))) {
-          const projectId = data.project_id || task.project_id;
-          const columns = (await db.kanbanColumns.list(projectId)) ?? [];
-          const status = data.status.trim().toLowerCase();
-          const target = columns.find((column: any) => String(column.status_key || column.name || '').trim().toLowerCase() === status);
-          if (target) patch = { ...data, column_id: target.id };
-          else if (projectId !== task.project_id) patch = { ...data, column_id: null };
-        }
+        if (!task) throw new Error("Update failed or unauthorized");
+        const projectId = changesProject ? data.project_id : task.project_id;
+        const status = String(typeof data.status === 'string' ? data.status : task.status || '').trim().toLowerCase();
+        // Prefer the current column if it still represents this stage. That
+        // keeps repeated updates stable even if legacy columns share a label.
+        const columns = projectId ? (await db.kanbanColumns.list(projectId)) ?? [] : [];
+        const matching = columns.filter((column: any) =>
+          status && String(column.status_key || column.name || '').trim().toLowerCase() === status);
+        const target = matching.find((column: any) => column.id === task.column_id) ?? matching[0];
+        patch = { ...data, column_id: target?.id ?? null };
       }
       const { data: result, error } = await client.from('tasks').update(patch).eq('id', id).select();
       if (error) throw error;
@@ -435,7 +433,8 @@ export const db = {
       if (error) throw error;
     },
     listWorkspaceTasks: async (workspaceId: string) => {
-      const { data: projects } = await client.from('projects').select('id').eq('workspace_id', workspaceId);
+      const { data: projects, error: projectError } = await client.from('projects').select('id').eq('workspace_id', workspaceId);
+      if (projectError) throw projectError;
       if (!projects || projects.length === 0) return [];
       const projectIds = projects.map((p: any) => p.id);
       const { data, error } = await client.from('tasks').select('*, projects(name), profiles:assignee_id(name, avatar_url)').in('project_id', projectIds).order('created_at', { ascending: false });
@@ -1188,21 +1187,31 @@ export const db = {
     },
     update: async (id: string, data: {
       title?: string; category?: string | null; content?: string | null; version_note?: string | null;
-    }): Promise<SopDocument> => {
-      const { data: current, error: findError } = await client.from('sop_documents').select('*').eq('id', id).maybeSingle();
+    }, expected?: { workspaceId: string; version: number }): Promise<SopDocument> => {
+      const query = client.from('sop_documents').select('*').eq('id', id);
+      if (expected) query.eq('workspace_id', expected.workspaceId);
+      const { data: current, error: findError } = await query.maybeSingle();
       if (findError) throw findError;
       if (!current) throw new Error('SOP not found');
+      const version = current.version ?? 1;
+      const changed = 'This SOP changed while you were editing. Copy your edits, then refresh and reopen the SOP.';
+      if (expected && version !== expected.version) throw new Error(changed);
       const patch: Record<string, any> = {
-        version: (current.version ?? 1) + 1,
+        version: version + 1,
         updated_at: new Date().toISOString(),
       };
       if (data.title !== undefined) patch.title = data.title;
       if (data.category !== undefined) patch.category = data.category;
       if (data.content !== undefined) patch.content = data.content;
       if (data.version_note !== undefined) patch.version_note = data.version_note?.trim() || null;
-      const { data: result, error } = await client.from('sop_documents').update(patch).eq('id', id).select();
+      const write = client.from('sop_documents').update(patch)
+        .eq('id', id).eq('workspace_id', current.workspace_id);
+      // Legacy records may not yet have a persisted version. Created SOPs always do.
+      if (current.version != null) write.eq('version', current.version);
+      const { data: result, error } = await write.select();
       if (error) throw error;
-      const updated = result?.[0] ?? { ...current, ...patch };
+      const updated = result?.[0];
+      if (!updated) throw new Error(changed);
       const [doc] = await enrichSopAuthors([updated]);
       return doc ?? (updated as SopDocument);
     },
@@ -2042,6 +2051,15 @@ export const db = {
         if (run.status !== 'finalised' && run.status !== 'paid') {
           throw new Error('Payroll run must be finalised before items can be marked paid');
         }
+        // Recording a payment requires one matching payslip. If a previous
+        // attempt saved the item but not the slip, retry using the original
+        // payment evidence instead of recording a second payment.
+        const { data: slips, error: slipFindError } = await client.from('payslips').select('*')
+          .eq('workspace_id', run.workspace_id).eq('payroll_run_id', run.id)
+          .eq('payroll_item_id', itemId).eq('user_id', item.user_id);
+        if (slipFindError) throw slipFindError;
+        if (slips?.length !== 1) throw new Error('Payment cannot be recorded: expected one issued payslip for this item.');
+        const slip = slips[0];
         const now = new Date().toISOString();
         let updated = item;
         if (item.status !== 'paid') {
@@ -2050,28 +2068,51 @@ export const db = {
             payment_method: opts.method ?? null,
             payment_reference: opts.reference ?? null,
           };
-          const { data: result, error } = await client.from('payroll_items').update(patch).eq('id', itemId).select();
+          const { data: result, error } = await client.from('payroll_items')
+            .update(patch).eq('id', itemId).eq('status', 'pending').select();
           if (error) throw error;
-          updated = result?.[0] ?? { ...item, ...patch };
-
-          const { data: slips, error: slipFindError } = await client.from('payslips').select('*').eq('payroll_item_id', itemId);
-          if (slipFindError) throw slipFindError;
-          if (slips && slips.length > 0) {
-            const { error: slipError } = await client.from('payslips')
-              .update({ status: 'paid', paid_at: now }).eq('id', slips[0].id);
-            if (slipError) throw slipError;
+          if (result?.[0]) {
+            updated = result[0];
+          } else {
+            const { data: saved, error: reloadError } = await client.from('payroll_items')
+              .select('*').eq('id', itemId).maybeSingle();
+            if (reloadError) throw reloadError;
+            if (saved?.status !== 'paid') throw new Error('The payment record changed. Refresh this run before trying again.');
+            updated = saved;
           }
         }
+        if (slip.status !== 'paid') {
+          const { data: saved, error: slipError } = await client.from('payslips')
+            .update({ status: 'paid', paid_at: updated.paid_at ?? now }).eq('id', slip.id).select();
+          if (slipError) throw slipError;
+          if (!saved?.length) throw new Error('The payment was recorded but the payslip did not update. Retry to sync the payslip.');
+        }
 
-        // Run completes when every item is paid.
+        // Complete only once and only when every item has a paid payslip.
+        // A partial write is recoverable on retry; this is not a provider payout.
         const allItems = await db.payroll.runs.items(run.id);
         if (run.status !== 'paid' && allItems.length > 0 && allItems.every((i) => i.status === 'paid')) {
+          const { data: paidSlips, error: paidSlipsError } = await client.from('payslips').select('payroll_item_id')
+            .eq('workspace_id', run.workspace_id).eq('payroll_run_id', run.id).eq('status', 'paid');
+          if (paidSlipsError) throw paidSlipsError;
+          const paidItemIds = new Set((paidSlips ?? []).map((p: any) => p.payroll_item_id));
+          if (!allItems.every((i) => paidItemIds.has(i.id))) {
+            const names = await profileNameMap();
+            return { ...updated, user_name: names.get(updated.user_id) ?? null } as PayrollItem;
+          }
           const patch = {
             status: 'paid', paid_by: opts.by, paid_at: now,
             status_history: [...(run.status_history ?? []), { status: 'paid', by: opts.by, by_name: opts.byName, at: now }],
           };
-          const { error: runError } = await client.from('payroll_runs').update(patch).eq('id', run.id);
+          const { data: changedRuns, error: runError } = await client.from('payroll_runs')
+            .update(patch).eq('id', run.id).eq('status', 'finalised').select();
           if (runError) throw runError;
+          if (!changedRuns?.length) {
+            const settled = await db.payroll.runs.get(run.id);
+            if (settled?.status !== 'paid') throw new Error('Payments are recorded but the run did not close. Refresh and retry.');
+            const names = await profileNameMap();
+            return { ...updated, user_name: names.get(updated.user_id) ?? null } as PayrollItem;
+          }
           await db.activity.log(run.workspace_id, 'payroll.run_paid', 'payroll_run', run.id, { period_label: run.period_label });
 
           // Notify every employee — failure-isolated, like the leave pattern.
@@ -2089,13 +2130,24 @@ export const db = {
         return { ...updated, user_name: names.get(updated.user_id) ?? null } as PayrollItem;
       },
       markAllPaid: async (runId: string, opts: { method?: string; reference?: string; by: string; byName?: string }): Promise<PayrollRun> => {
-        const items = await db.payroll.runs.items(runId);
-        for (const item of items.filter((i) => i.status !== 'paid')) {
-          await db.payroll.runs.markItemPaid(item.id, opts);
-        }
         const run = await db.payroll.runs.get(runId);
         if (!run) throw new Error('Payroll run not found');
-        return run;
+        if (run.status !== 'finalised' && run.status !== 'paid') {
+          throw new Error('Payroll run must be finalised before items can be marked paid');
+        }
+        const items = await db.payroll.runs.items(runId);
+        const { data: slips, error } = await client.from('payslips').select('payroll_item_id, status')
+          .eq('workspace_id', run.workspace_id).eq('payroll_run_id', run.id);
+        if (error) throw error;
+        const paidSlipIds = new Set((slips ?? []).filter((p: any) => p.status === 'paid').map((p: any) => p.payroll_item_id));
+        const outstanding = items.filter((i) => i.status !== 'paid' || !paidSlipIds.has(i.id));
+        // Also retry a final transition interrupted after all items and slips
+        // were synced. Skip already-complete items in a normal bulk record.
+        const review = outstanding.length === 0 && run.status === 'finalised' ? items.slice(-1) : outstanding;
+        for (const item of review) await db.payroll.runs.markItemPaid(item.id, opts);
+        const settled = await db.payroll.runs.get(runId);
+        if (!settled) throw new Error('Payroll run not found');
+        return settled;
       },
       removeDraft: async (runId: string) => {
         const run = await db.payroll.runs.get(runId);

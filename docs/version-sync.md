@@ -13,7 +13,7 @@ Local changes retained on top:
 
 Local hash-route links continue to work alongside main's browser routing and Pages hash routing.
 
-`public/version.json` identifies this integrated release independently of a browser's saved demo data. Main's deployment workflow builds the public demo on push. Firebase services and rules require their own configured deployment; a Pages deployment does not deploy them.
+`public/version.json` contains the original integration metadata. The Pages build additionally stamps its exact checkout SHA as `commit` in the generated `version.json`, so an operator can compare the public demo URL’s `version.json` with GitHub Actions independently of the browser’s saved demo data. A pre-upload gate checks that entrypoint files exist under the correct repository path and the SPA fallback matches the entrypoint. Main's deployment workflow builds the public demo on push. Firebase services and rules require their own configured deployment; a Pages deployment does not deploy them.
 
 See [launch-checklist.md](launch-checklist.md) for remaining production service requirements and [workflow-audit.md](workflow-audit.md) for module details.
 

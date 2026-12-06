@@ -107,7 +107,7 @@ function ScopedSopReader({ workspaceId, sopId, userRole }: {
         category: values.category,
         content: values.content,
         version_note: values.version_note || undefined,
-      });
+      }, { workspaceId: doc.workspace_id, version: doc.version ?? 1 });
       toast.success("Document updated");
       await fetchDoc();
     } catch (err) {

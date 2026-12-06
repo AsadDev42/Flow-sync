@@ -145,6 +145,31 @@ describe("Phase 4h — sops repo (local backend)", () => {
     await expect(db.sops.update("sop_missing_id", { title: "x" })).rejects.toThrow("SOP not found");
   });
 
+  it("rejects a stale editor and preserves the latest stored SOP", async () => {
+    const workspaceId = uniq("ws_sop_stale");
+    const doc = await db.sops.create({ workspace_id: workspaceId, title: "Support Playbook", content: "Original" });
+    const latest = await db.sops.update(doc.id, { content: "Latest edit" }, { workspaceId, version: 1 });
+    expect(latest.version).toBe(2);
+
+    await expect(db.sops.update(doc.id, { content: "Stale draft" }, { workspaceId, version: 1 })).rejects.toThrow("changed while you were editing");
+    await expect(db.sops.update(doc.id, { content: "Wrong workspace" }, { workspaceId: uniq("different_ws"), version: 2 })).rejects.toThrow("SOP not found");
+    expect(await db.sops.getById(doc.id, workspaceId)).toMatchObject({ version: 2, content: "Latest edit" });
+  });
+
+  it("only one local repository write can claim the same starting version", async () => {
+    const workspaceId = uniq("ws_sop_overlap");
+    const doc = await db.sops.create({ workspace_id: workspaceId, title: "Handoff" });
+    const edits = await Promise.allSettled([
+      db.sops.update(doc.id, { content: "First draft" }, { workspaceId, version: 1 }),
+      db.sops.update(doc.id, { content: "Second draft" }, { workspaceId, version: 1 }),
+    ]);
+    expect(edits.filter(edit => edit.status === "fulfilled")).toHaveLength(1);
+    expect(edits.filter(edit => edit.status === "rejected")).toHaveLength(1);
+    const saved = edits.find(edit => edit.status === "fulfilled");
+    if (saved?.status !== "fulfilled") throw new Error("Expected a successful edit");
+    expect(await db.sops.getById(doc.id, workspaceId)).toMatchObject({ version: 2, content: saved.value.content });
+  });
+
   it("delete removes the doc (list and getById confirm)", async () => {
     const ws = uniq("ws_sops_delete");
     const doc = await db.sops.create({ workspace_id: ws, title: "Temp SOP", created_by: ME });
