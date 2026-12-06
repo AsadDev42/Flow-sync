@@ -51,26 +51,31 @@ def verify(browser, base, width, theme):
             return (high + .05) / (low + .05);
         }""")
         assert ratio >= 4.5, ratio
+        if width == 320:
+            # Block only the fictional database write; no real service is involved.
+            before = page.evaluate("""() => {
+                const original = Storage.prototype.setItem;
+                window.restoreDemoStorage = () => { Storage.prototype.setItem = original; };
+                Storage.prototype.setItem = function (key, value) {
+                    if (key === "flowsync_local_db_v1") throw new DOMException("Test quota", "QuotaExceededError");
+                    return original.call(this, key, value);
+                };
+                return localStorage.getItem("flowsync_local_db_v1");
+            }""")
+            save.click()
+            expect(general.get_by_role("alert")).to_have_text("Browser storage is full. Free up space and try again.")
+            expect(page.get_by_text("Settings Saved", exact=True)).to_have_count(0)
+            expect(name).to_have_value(new_name)
+            assert page.evaluate('localStorage.getItem("flowsync_local_db_v1")') == before
+            page.evaluate("window.restoreDemoStorage()")
+
         save.click()
         expect(page.get_by_text("Settings Saved", exact=True)).to_be_visible()
-        # Existing Settings saves optimistic UI first and debounces its local write.
-        page.wait_for_function("""label => {
-            const db = JSON.parse(localStorage.getItem("flowsync_local_db_v1"));
-            const workspace = db?.workspaces.find(row => row.name === label);
-            return Boolean(workspace && db.workspace_settings.some(row =>
-                row.workspace_id === workspace.id && row.settings?.brandColor === "bg-emerald-500"));
-        }""", arg=new_name)
+        # No waiting for a debounce after the confirmation.
         page.reload()
         expect(name).to_have_value(new_name)
-        # A pre-existing hydration issue can show the fallback swatch even
-        # though the saved color survives in the browser database.
-        assert page.evaluate("""label => {
-            const db = JSON.parse(localStorage.getItem("flowsync_local_db_v1"));
-            const workspace = db?.workspaces.find(row => row.name === label);
-            return Boolean(workspace && db.workspace_settings.some(row =>
-                row.workspace_id === workspace.id && row.settings?.brandColor === "bg-emerald-500"));
-        }""", new_name)
-        print(f"{width}px {theme}: panel layout, save contrast {ratio:.2f}, saved name and local color storage survive reload PASS")
+        expect(color).to_have_attribute("aria-pressed", "true")
+        print(f"{width}px {theme}: panel layout, save contrast {ratio:.2f}, saved name and selected swatch restored immediately PASS")
 
 
 

@@ -19,6 +19,9 @@ import {
   localStore,
 } from './localData';
 
+import { verifyWorkspaceRole } from "./workspaceMembership";
+import { canSaveWorkspaceGeneral, workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
+
 const DB_KEY = 'flowsync_local_db_v1';
 
 const EMPTY_TABLES = [
@@ -104,6 +107,42 @@ function loadDb(): Record<string, Row[]> {
 
 function saveDb(tables: Record<string, Row[]>) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); } catch { /* quota */ }
+}
+
+/** Replace only the selected demo workspace's General fields in one strict write. */
+export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, values: WorkspaceGeneralValues) {
+  const previous = localStorage.getItem(DB_KEY);
+  if (!previous || actorId !== DEMO_USER.id) throw new Error("Open the workspace again before saving.");
+  const tables = JSON.parse(previous) as Record<string, Row[]>;
+  const match = tables.workspaces.filter(row => row.id === workspaceId);
+  const role = verifyWorkspaceRole(tables.workspace_members, workspaceId, actorId, true);
+  if (match.length !== 1 || !canSaveWorkspaceGeneral(role?.role)) {
+    throw new Error("You no longer have permission to change this workspace.");
+  }
+  const { name, ...settings } = values;
+  const oldRows = tables.workspace_settings.filter(row => row.workspace_id === workspaceId);
+  const previousSettings = Object.assign({}, ...oldRows.map(row => workspaceSettingsRecord(row.settings)));
+  const latestRow = oldRows.at(-1);
+  tables.workspaces = tables.workspaces.map(row => row.id === workspaceId ? { ...row, name } : row);
+  tables.workspace_settings = tables.workspace_settings
+    .filter(row => row.workspace_id !== workspaceId)
+    .concat({ ...latestRow, id: latestRow?.id ?? workspaceId, workspace_id: workspaceId, settings: { ...previousSettings, ...settings } });
+  // Do not use the generic adapter's best-effort save; quota failures must reject.
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+}
+
+export function readLocalWorkspaceSettings(workspaceIds: readonly string[], actorId: string) {
+  if (actorId !== DEMO_USER.id) return new Map<string, Record<string, unknown>>();
+  const tables = loadDb();
+  const all = new Map<string, Record<string, unknown>>();
+  const allowed = new Set(workspaceIds.filter(id => verifyWorkspaceRole(tables.workspace_members, id, actorId, true)));
+  for (const row of tables.workspace_settings) {
+    if (allowed.has(row.workspace_id)) {
+      const previous = all.get(row.workspace_id);
+      all.set(row.workspace_id, { ...previous, ...workspaceSettingsRecord(row.settings) });
+    }
+  }
+  return all;
 }
 
 /**
