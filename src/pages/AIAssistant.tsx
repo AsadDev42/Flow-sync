@@ -653,6 +653,7 @@ export default function AIAssistant() {
             />
             <Button
               onClick={() => handleSend(inputValue)}
+              aria-label="Send to AI Assistant"
               size="icon"
               className="absolute right-3 top-3 w-10 h-10 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm transition-all"
               disabled={!inputValue.trim() || sending}

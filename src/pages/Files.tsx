@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { copyToClipboard } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
@@ -517,11 +518,8 @@ export default function Files() {
                 <Folder className="w-4 h-4 mr-2" /> Create Folder
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => {
-                const btn = document.querySelector('[title="Record Screen"]') as HTMLButtonElement;
-                if (btn) btn.click();
-              }}>
-                <MonitorUp className="w-4 h-4 mr-2" /> Record Screen
+              <DropdownMenuItem asChild>
+                <Link to="/video-recording"><MonitorUp className="w-4 h-4 mr-2" /> Open screen recorder</Link>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
