@@ -2,9 +2,9 @@ import { notificationDestination } from "@/components/notifications/notification
 import RoleGuideDialog from "@/components/RoleGuideDialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
-import { Suspense, useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
+import { Database, LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -21,6 +21,8 @@ import { Label } from "@/components/ui/label";
 import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
+
+const WorkloadDemoDialog = lazy(() => import("./WorkloadDemoDialog"));
 
 const workspaceItems = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -71,6 +73,7 @@ export default function Layout() {
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
@@ -412,7 +415,12 @@ export default function Layout() {
           {navGroups.filter((group) => group.items.length > 0).map((group) => <NavGroup key={group.title} title={group.title} items={group.items} />)}
         </nav>
       </ScrollArea>
-      <div className="border-t border-border p-2"><RoleGuideDialog role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? setUserRole : undefined} /></div>
+      <div className="space-y-0.5 border-t border-border p-2">
+        {isPagesDemo && backendMode === "local" && <Button variant="ghost" className="w-full justify-start gap-2 text-muted-foreground" onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
+          <Database aria-hidden className="h-4 w-4" /> Scale demo
+        </Button>}
+        <RoleGuideDialog role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
+      </div>
     </div>
   );
 
@@ -647,6 +655,11 @@ export default function Layout() {
           </Suspense>
         </div>
       </main>
+      {workloadDemoOpen && (
+        <Suspense fallback={null}>
+          <WorkloadDemoDialog open onOpenChange={setWorkloadDemoOpen} />
+        </Suspense>
+      )}
     </div>
   );
 }

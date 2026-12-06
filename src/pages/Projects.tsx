@@ -144,6 +144,8 @@ export default function Projects() {
   const [clientRecords, setClientRecords] = useState<ClientRecord[]>([]);
   const [clientFilter, setClientFilter] = useState("");
   const [myProjects, setMyProjects] = useState(false);
+  const [activeProjectLimit, setActiveProjectLimit] = useState(24);
+  const [archivedProjectLimit, setArchivedProjectLimit] = useState(12);
   const [clientsReady, setClientsReady] = useState(false);
   const [clientDialog, setClientDialog] = useState(false);
   const [clientName, setClientName] = useState("");
@@ -523,6 +525,11 @@ export default function Projects() {
 
   // ── Filtering / sorting ───────────────────────────────────────────────────
 
+  useEffect(() => {
+    setActiveProjectLimit(24);
+    setArchivedProjectLimit(12);
+  }, [workspaceId, searchQuery, statusFilter, sortBy, clientFilter, myProjects]);
+
   const { visibleProjects, archivedProjects } = useMemo(() => {
     const matches = (p: Project) => {
       const query = searchQuery.toLowerCase();
@@ -683,7 +690,13 @@ export default function Projects() {
           <Button onClick={() => openCreate()} disabled={!projectManager}>Create Project</Button>
         </div>
       ) : (
-        statusFilter !== "Archived" && renderGrid(mainProjects)
+        statusFilter !== "Archived" && <>
+          {renderGrid(mainProjects.slice(0, activeProjectLimit))}
+          {mainProjects.length > activeProjectLimit && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+            <span>Showing {activeProjectLimit} of {mainProjects.length} projects</span>
+            <Button variant="outline" className="rounded-full" onClick={() => setActiveProjectLimit((limit) => limit + 24)}>Show more projects</Button>
+          </div>}
+        </>
       )}
 
       {showArchivedSection && statusFilter === "All" && (
@@ -691,10 +704,15 @@ export default function Projects() {
           <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
             <Archive className="h-5 w-5 text-muted-foreground" /> Archived
           </h2>
-          {renderGrid(archivedProjects, mainProjects.length)}
+          {renderGrid(archivedProjects.slice(0, archivedProjectLimit), activeProjectLimit)}
         </div>
       )}
-      {statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects)}
+      {statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects.slice(0, archivedProjectLimit))}
+
+      {showArchivedSection && archivedProjects.length > archivedProjectLimit && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>Showing {archivedProjectLimit} of {archivedProjects.length} archived projects</span>
+        <Button variant="outline" className="rounded-full" onClick={() => setArchivedProjectLimit((limit) => limit + 12)}>Show more archived projects</Button>
+      </div>}
 
       <Dialog open={clientDialog} onOpenChange={(open) => { if (!savingClient) setClientDialog(open); }}>
         <DialogContent className="max-w-md">

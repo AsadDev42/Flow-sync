@@ -1,5 +1,5 @@
 import { appUrl } from "@/lib/appRouting";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +32,11 @@ export default function Settings() {
   const navigate = useNavigate();
   const { userRole, activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, teamMembers, setTeamMembers, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
   const { toast } = useToast();
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberRole, setMemberRole] = useState("");
+  const [memberLimit, setMemberLimit] = useState(30);
+  useEffect(() => { setMemberLimit(30); }, [memberSearch, memberRole, activeWorkspace?.id]);
+  useEffect(() => { setMemberSearch(""); setMemberRole(""); }, [activeWorkspace?.id]);
   
   const [localBrandColor, setLocalBrandColor] = useState(activeWorkspace?.brandColor || "bg-blue-500");
   const [localAccentColor, setLocalAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
@@ -363,6 +368,19 @@ export default function Settings() {
       description: "Workspace settings have been updated successfully.",
     });
   };
+  const directory = useMemo(() => [
+    ...(userProfile?.id && !teamMembers.some((member) => member.id === userProfile.id)
+      ? [{ id: userProfile.id, name: userProfile.name || "Workspace member", email: userProfile.email || "", role: userRole, avatarUrl: userProfile.avatarUrl, status: "Active", department: "" }]
+      : []),
+    ...teamMembers,
+  ], [teamMembers, userProfile, userRole]);
+  const memberQuery = memberSearch.trim().toLowerCase();
+  const filteredDirectory = useMemo(() => directory.filter((member) =>
+    (!memberRole || member.role === memberRole) &&
+    [member.name, member.email, member.department].some((value) => value?.toLowerCase().includes(memberQuery)),
+  ), [directory, memberQuery, memberRole]);
+  const availableMemberRoles = useMemo(() => [...new Set(directory.map((member) => member.role))].sort(), [directory]);
+
   if (!activeWorkspace) {
     return <div className="p-8 text-center text-muted-foreground">No active workspace. Please create one to manage settings.</div>;
   }
@@ -775,16 +793,19 @@ export default function Settings() {
               </Dialog>
             </div>
             
-            <div className="space-y-4">
-              {[
-                // Only prepend the synthetic owner row when the current user
-                // is not already in teamMembers — otherwise they'd be listed twice.
-                ...(teamMembers.some((m: any) => (userProfile?.id && m.id === userProfile.id) || (userProfile?.email && m.email === userProfile.email))
-                  ? []
-                  : [{ id: userProfile?.id || 'owner', name: userProfile?.name || "Workspace Owner", email: userProfile?.email || "", role: userRole || "Owner", avatarUrl: userProfile?.avatarUrl, status: 'Active', department: 'Management' }]),
-                ...teamMembers
-              ].map((member: any, i) => (
-                <div key={i} className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50 hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+            <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+              <Input aria-label="Find a team member" placeholder="Search name, email or department" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} className="w-full sm:max-w-sm" />
+              <select aria-label="Filter team by role" value={memberRole} onChange={(event) => setMemberRole(event.target.value)} className="h-10 rounded-lg border border-input bg-background px-3 text-sm">
+                <option value="">All roles</option>
+                {availableMemberRoles.map((role) => <option key={role}>{role}</option>)}
+              </select>
+            </div>
+            <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
+              {filteredDirectory.length ? `Showing ${Math.min(memberLimit, filteredDirectory.length)} of ${filteredDirectory.length} members` : "No members match this search."}
+            </p>
+            <div className="space-y-2">
+              {filteredDirectory.slice(0, memberLimit).map((member) => (
+                <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 p-3 transition-colors hover:bg-muted/40">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary font-medium overflow-hidden relative">
                       {member.avatarUrl ? (
@@ -824,7 +845,7 @@ export default function Settings() {
                     <span className="text-xs px-2 py-1 rounded-full bg-background border border-border/50 text-muted-foreground">
                       {member.role}
                     </span>
-                    {i > 0 && (
+                    {member.id !== userProfile?.id && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground">
@@ -900,6 +921,7 @@ export default function Settings() {
                 </div>
               ))}
             </div>
+            {filteredDirectory.length > memberLimit && <Button variant="outline" className="mt-3 rounded-full" onClick={() => setMemberLimit((limit) => limit + 30)}>Show more members</Button>}
           </Card>
         </TabsContent>
 

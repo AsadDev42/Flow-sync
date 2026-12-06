@@ -106,6 +106,40 @@ function saveDb(tables: Record<string, Row[]>) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); } catch { /* quota */ }
 }
 
+/**
+ * Bulk opt-in fixture installation. Unlike normal demo saves, a rejected
+ * write must be observable. Don't initialise/reseed storage before the
+ * single commit, so a quota failure leaves the previous bytes intact.
+ */
+export function installLocalSampleWorkspace(workspaceId: string, build: () => Record<string, Row[]>) {
+  const previous = localStorage.getItem(DB_KEY);
+  if (!previous) throw new Error('The local workspace has not loaded yet.');
+  const tables: Record<string, Row[]> = JSON.parse(previous);
+  if (tables.workspaces?.some((row) => row.id === workspaceId)) {
+    return { created: false, addedCharacters: 0 };
+  }
+
+  for (const [name, rows] of Object.entries(build())) {
+    const existing = tables[name] ?? [];
+    const ids = new Set(existing.map((row) => row.id));
+    tables[name] = [...existing, ...rows.filter((row) => !ids.has(row.id))];
+  }
+  const next = JSON.stringify(tables);
+  const addedCharacters = next.length - previous.length;
+  let originCharacters = 0;
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (key != null) originCharacters += key.length + (localStorage.getItem(key)?.length ?? 0);
+  }
+  // Reserve room for normal app preferences and the context's team snapshot.
+  // Actual browser quotas vary; setItem remains the definitive check.
+  if (originCharacters + addedCharacters > 4_250_000) {
+    throw new DOMException('Not enough reserved browser storage.', 'QuotaExceededError');
+  }
+  localStorage.setItem(DB_KEY, next);
+  return { created: true, addedCharacters };
+}
+
 function genId(): string {
   return `id_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
 }
