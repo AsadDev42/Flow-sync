@@ -1,3 +1,4 @@
+import RouteBoundary from "./RouteBoundary";
 import { notificationDestination } from "@/components/notifications/notificationRouting";
 import RoleGuideDialog from "@/components/RoleGuideDialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -730,7 +731,7 @@ export default function Layout() {
           'p-4 md:p-8'
         }`}>
           <Suspense fallback={<p className="py-4 text-sm text-muted-foreground" role="status">Loading workspace page…</p>}>
-            <Outlet />
+            <RouteBoundary><Outlet /></RouteBoundary>
           </Suspense>
         </div>
       </main>
@@ -742,3 +743,4 @@ export default function Layout() {
     </div>
   );
 }
+

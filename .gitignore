@@ -18,3 +18,7 @@ coverage/
 tables.json
 
 storybook-static/
+.flowsync-mcp-*.json
+mcp/dist/
+
+.integration/

@@ -66,6 +66,7 @@ export default function Integrations() {
           </Link>
         </div>
         <McpSnapshotCard />
+        {import.meta.env.DEV && <Button variant="outline" asChild><Link to="/local-mcp">Local MCP setup</Link></Button>}
       </section>
 
       <section aria-labelledby="providers" className="space-y-4">
@@ -133,3 +134,4 @@ export default function Integrations() {
     </div>
   );
 }
+

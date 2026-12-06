@@ -34,6 +34,9 @@ export const aiChat = onCall({ secrets: [openaiApiKey] }, async (request) => {
   if (messages.length === 0) {
     throw new HttpsError("invalid-argument", "messages must be a non-empty array.");
   }
+  if (messages.length > 20 || messages.some(m => !['system', 'user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 200000)) {
+    throw new HttpsError('invalid-argument', 'Invalid or oversized conversation.');
+  }
   const model = typeof data.model === "string" && data.model ? data.model : "gpt-4o-mini";
 
   let response: Response;

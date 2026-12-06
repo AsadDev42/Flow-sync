@@ -518,6 +518,13 @@ service cloud.firestore {
       allow delete: if existingAdminScoped();
     }
 
+    match /payroll_templates/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
     match /advances/{docId} {
       allow read: if existingAdminScoped();
       allow create: if incomingAdminScoped();
@@ -570,3 +577,4 @@ service cloud.firestore {
     }
   }
 }
+

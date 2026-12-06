@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -6,7 +6,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, HashRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
-import Layout from "./components/Layout";
+import RouteBoundary from "./components/RouteBoundary";
+const Layout = lazy(() => import("./components/Layout"));
+const LocalMcp = lazy(() => import("./pages/LocalMcp"));
+const ProjectWorkspace = lazy(() => import("./pages/ProjectWorkspace"));
 
 import { isPagesDemo } from "@/lib/appRouting";
 
@@ -37,7 +40,7 @@ const Payroll = lazy(() => import("./pages/Payroll"));
 const Index = lazy(() => import("./pages/Index"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
-const Router = isPagesDemo ? HashRouter : BrowserRouter;
+const Router = isPagesDemo || window.location.hash.startsWith("#/") ? HashRouter : BrowserRouter;
 
 const queryClient = new QueryClient();
 
@@ -49,7 +52,7 @@ const App = () => (
         <Toaster />
         <Sonner />
         <Router>
-          <Suspense fallback={<p className="p-6 text-sm text-muted-foreground" role="status">Loading Flow-sync…</p>}>
+          <RouteBoundary>
             <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/login" element={<Auth />} />
@@ -59,6 +62,7 @@ const App = () => (
             <Route element={<Layout />}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/projects" element={<Projects />} />
+              <Route path="/projects/:projectId" element={<ProjectWorkspace />} />
               <Route path="/tasks" element={<Tasks />} />
               <Route path="/kanban" element={<Kanban />} />
               <Route path="/channels" element={<Channels />} />
@@ -71,6 +75,7 @@ const App = () => (
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/integrations" element={<Integrations />} />
+              {import.meta.env.DEV && <Route path="/local-mcp" element={<LocalMcp />} />}
               <Route path="/billing" element={<Billing />} />
               <Route path="/sops" element={<SOPs />} />
               <Route path="/sops/:sopId" element={<SopReader />} />
@@ -81,7 +86,7 @@ const App = () => (
             </Route>
             <Route path="*" element={<NotFound />} />
             </Routes>
-          </Suspense>
+          </RouteBoundary>
         </Router>
         </TooltipProvider>
       </WorkspaceProvider>
@@ -90,4 +95,5 @@ const App = () => (
 );
 
 export default App;
+
 

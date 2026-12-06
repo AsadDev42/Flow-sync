@@ -1,3 +1,5 @@
+import PayrollTemplateLibrary from "@/components/payroll/PayrollTemplateLibrary";
+import type { PayrollTemplate } from "@/lib/payrollTemplates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -145,6 +147,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [profileTarget, setProfileTarget] = useState<{ member: { id: string; name: string; email?: string }; profile: PayProfile | null } | null>(null);
+  const [salaryTemplate, setSalaryTemplate] = useState<PayrollTemplate | null>(null);
   const [viewPayslip, setViewPayslip] = useState<Payslip | null>(null);
 
   // Runs
@@ -556,12 +559,14 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
         <Tabs value={payrollTab} onValueChange={setPayrollTab} className="space-y-4">
           <TabsList className="h-auto flex-wrap gap-1">
             <TabsTrigger value="profiles">Pay Profiles</TabsTrigger>
+            <TabsTrigger value="templates">Salary Templates</TabsTrigger>
             <TabsTrigger value="runs">Payroll Runs</TabsTrigger>
             <TabsTrigger value="advances">Advances</TabsTrigger>
             <TabsTrigger value="mine">My Payslips</TabsTrigger>
           </TabsList>
 
           {/* ── Pay Profiles ─────────────────────────────────────────── */}
+          <TabsContent value="templates"><PayrollTemplateLibrary workspaceId={workspaceId} workspaceName={activeWorkspace?.name || "FlowSync"} members={teamMembers.filter(m => !m.inviteId && !profiles.some(p => p.user_id === m.id))} onAssign={(template, member) => { setSalaryTemplate(template); setProfileTarget({ member, profile: null }); }} /></TabsContent>
           <TabsContent value="profiles" className="space-y-4">
             {teamMembers.length === 0 ? (
               <Card className="p-8 text-center text-muted-foreground">No team members in this workspace yet.</Card>
@@ -944,8 +949,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       {/* ── Dialogs ──────────────────────────────────────────────────── */}
       {profileTarget && (
         <PayProfileDialog
+          template={salaryTemplate}
           open={!!profileTarget}
-          onOpenChange={(o) => !o && setProfileTarget(null)}
+          onOpenChange={(o) => { if (!o) { setProfileTarget(null); setSalaryTemplate(null); } }}
           workspaceId={workspaceId ?? ""}
           member={profileTarget.member}
           profile={profileTarget.profile}
@@ -1484,3 +1490,4 @@ function AdjustItemDialog({
     </Dialog>
   );
 }
+

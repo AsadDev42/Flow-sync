@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionMetric, roleHome } from "./roleHome";
+import { actionMetric, roleHome } from "./roleHomeModel";
 
 describe("role-aware dashboard starting points", () => {
   it("separates Super Admin access from Admin team operations", () => {
@@ -29,3 +29,4 @@ describe("role-aware dashboard starting points", () => {
     expect(actionMetric(mine, { myWork: 0 })).toBe(0);
   });
 });
+

@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { UserRole } from "@/contexts/WorkspaceContext";
-import { actionMetric, roleHome, assignedApprovalAction, type HomeMetrics } from "./roleHome";
+import { actionMetric, roleHome, assignedApprovalAction, type HomeMetrics } from "./roleHomeModel";
 
 export default function RoleHome({ role, metrics, hasAssignedApprovals = false }: { role: UserRole; metrics: HomeMetrics; hasAssignedApprovals?: boolean }) {
   const home = roleHome(role);
@@ -49,3 +49,4 @@ export default function RoleHome({ role, metrics, hasAssignedApprovals = false }
     </section>
   );
 }
+

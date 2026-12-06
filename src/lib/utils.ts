@@ -22,7 +22,10 @@ export async function copyToClipboard(text: string): Promise<void> {
     document.body.appendChild(textarea);
     textarea.focus();
     textarea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textarea);
+    try {
+      if (!document.execCommand('copy')) throw new Error('Clipboard access is unavailable.');
+    } finally {
+      document.body.removeChild(textarea);
+    }
   }
 }

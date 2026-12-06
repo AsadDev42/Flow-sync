@@ -34,7 +34,10 @@ interface DraftComponent {
   amount: string;
 }
 
+import type { PayrollTemplate } from "@/lib/payrollTemplates";
+
 interface PayProfileDialogProps {
+  template?: PayrollTemplate | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
@@ -52,6 +55,7 @@ function toDraft(c: SalaryComponent): DraftComponent {
 
 export default function PayProfileDialog({
   open,
+  template,
   onOpenChange,
   workspaceId,
   member,
@@ -75,8 +79,8 @@ export default function PayProfileDialog({
 
   useEffect(() => {
     if (!open) return;
-    setBasicSalary(profile ? String(profile.basic_salary) : "");
-    setCurrency(profile?.currency || "PKR");
+    setBasicSalary(template ? String(template.basic_salary) : profile ? String(profile.basic_salary) : "");
+    setCurrency(template?.currency || profile?.currency || "PKR");
     setEmploymentType(profile?.employment_type ?? "full-time");
     setJoiningDate(profile?.joining_date ?? "");
     setIsActive(profile ? profile.status === "active" : true);
@@ -86,7 +90,9 @@ export default function PayProfileDialog({
     setComponents([]);
     setRemovedIds([]);
     setCopyFromId("");
-    if (profile) {
+    if (template) {
+      setComponents([...(template.components || []), ...(template.allowance ? [{ name: "Fixed allowance", kind: "earning" as const, type: "fixed" as const, amount: template.allowance }] : []), ...(template.deduction ? [{ name: "Fixed deduction", kind: "deduction" as const, type: "fixed" as const, amount: template.deduction }] : [])].map(c => ({ name: c.name, kind: c.kind, type: c.type, amount: String(c.amount) })));
+    } else if (profile) {
       setLoadingComponents(true);
       db.payroll.components
         .listForProfile(profile.id)
@@ -94,7 +100,7 @@ export default function PayProfileDialog({
         .catch((err) => toast.error("Failed to load salary structure: " + errMessage(err)))
         .finally(() => setLoadingComponents(false));
     }
-  }, [open, profile]);
+  }, [open, profile, template]);
 
   const addComponent = (kind: "earning" | "deduction") =>
     setComponents((prev) => [...prev, { name: "", kind, type: "fixed", amount: "" }]);
@@ -264,6 +270,7 @@ export default function PayProfileDialog({
         </DialogHeader>
 
         <div className="grid gap-4 py-2">
+          {template && <p className="text-sm text-muted-foreground">Starting from {template.name}. Review the salary and components before saving.</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="grid gap-2">
               <Label>Basic salary</Label>
@@ -386,3 +393,4 @@ export default function PayProfileDialog({
     </Dialog>
   );
 }
+

@@ -365,6 +365,14 @@ export default function Projects() {
     setFormOpen(true);
   };
 
+  useEffect(() => {
+    const editId = params.get("edit");
+    const target = projects.find(p => p.id === editId);
+    if (!target || !projectManager) return;
+    openEdit(target);
+    setParams(previous => { const next = new URLSearchParams(previous); next.delete("edit"); return next; }, { replace: true });
+  }, [params, projects, projectManager]);
+
   const toggleFormMember = (userId: string, checked: boolean) => {
     setForm((prev) => ({
       ...prev,
@@ -930,6 +938,7 @@ export default function Projects() {
                   <Badge variant="outline">{detailProject.priority || "Normal"} priority</Badge>
                 </div>
                 <DialogTitle className="text-left text-2xl font-semibold [overflow-wrap:anywhere]">{detailProject.name}</DialogTitle>
+                <Button variant="outline" size="sm" asChild><Link to={`/projects/${encodeURIComponent(detailProject.id)}`}>Open project workspace</Link></Button>
                 <DialogDescription className="text-left">
                   {linkedClient ? "Client project · " + linkedClient : detailProject.client_id ? "Client project" : "Internal project"}
                 </DialogDescription>
@@ -1206,3 +1215,4 @@ export default function Projects() {
     </div>
   );
 }
+

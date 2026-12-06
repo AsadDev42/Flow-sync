@@ -19,3 +19,6 @@ project planning folder outside this repo.
 New module docs are added here as their phases land — one MD file per
 module, named after the module (e.g. `payroll.md`), and linked from the
 table above and from the repo [README](../README.md#documentation).
+
+
+- [Version synchronization](version-sync.md): main/local integration and retained features.

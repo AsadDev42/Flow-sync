@@ -92,3 +92,4 @@ export const roleHome = (role: UserRole) => HOMES[role] ?? HOMES.Member;
 export function actionMetric(action: HomeAction, metrics: HomeMetrics): number | null {
   return action.metric ? metrics[action.metric] ?? null : null;
 }
+
