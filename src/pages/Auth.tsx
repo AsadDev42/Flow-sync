@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
 import { toast } from "sonner";
 
 export default function Auth() {
@@ -19,7 +19,7 @@ export default function Auth() {
 
   const handleGoogleLogin = async () => {
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await db.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/dashboard` }
     });
@@ -32,7 +32,7 @@ export default function Auth() {
 
   const handleMicrosoftLogin = async () => {
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await db.auth.signInWithOAuth({
       provider: 'azure',
       options: { redirectTo: `${window.location.origin}/dashboard` }
     });
@@ -48,30 +48,30 @@ export default function Auth() {
     setLoading(true);
     try {
       if (isResetPassword) {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        const { error } = await db.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/settings`,
         });
         if (error) throw error;
         toast("Password reset email sent. Please check your inbox.");
         setIsResetPassword(false);
       } else if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { error } = await db.auth.signInWithPassword({ email, password });
         if (error) throw error;
         toast("Logged in successfully");
         
         // Check if user has any workspaces (via org_members primary, workspace_members fallback)
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { user } } = await db.auth.getUser();
         if (user) {
           let hasWorkspace = false;
           try {
-            const { data: orgMember } = await supabase.from('organization_members').select('organization_id').eq('profile_id', user.id).limit(1);
+            const { data: orgMember } = await db.from('organization_members').select('organization_id').eq('profile_id', user.id).limit(1);
             if (orgMember && orgMember.length > 0) {
-              const { data: ws } = await supabase.from('workspaces').select('id').limit(1);
+              const { data: ws } = await db.from('workspaces').select('id').limit(1);
               hasWorkspace = !!(ws && ws.length > 0);
             }
           } catch (_) {
             try {
-              const { data } = await supabase.from('workspace_members').select('workspace_id').eq('user_id', user.id).limit(1);
+              const { data } = await db.from('workspace_members').select('workspace_id').eq('user_id', user.id).limit(1);
               hasWorkspace = !!(data && data.length > 0);
             } catch (__) { hasWorkspace = false; }
           }
@@ -80,7 +80,7 @@ export default function Auth() {
           navigate("/dashboard");
         }
       } else {
-        await supabase.auth.signUp({ email, password });
+        await db.auth.signUp({ email, password });
         toast("Account created successfully.");
         navigate("/dashboard");
       }

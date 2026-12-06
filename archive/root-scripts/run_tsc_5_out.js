@@ -1,0 +1,1 @@
+console.log(require('child_process').execSync('node run_tsc_5.js').toString());

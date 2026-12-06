@@ -1,39 +1,61 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Video, Square, Play, Pause, X, Download, Share2, MonitorUp } from "lucide-react";
+import { Square, Play, Pause, X, Download, MonitorUp, Monitor, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 
+export interface ScreenRecordingFile {
+  name: string;
+  url: string;
+  size: string;
+  date: string;
+  blob?: Blob;
+  durationSeconds: number;
+}
+
 interface ScreenRecorderProps {
-  onSave?: (file: { name: string; url: string; size: string; date: string; blob?: Blob }) => void;
+  onSave?: (file: ScreenRecordingFile) => void;
   customTrigger?: React.ReactNode;
 }
+
+type CaptureSource = "screen" | "camera";
 
 export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
-  const [recordedChunks, setRecordedChunks] = useState<Blob[]>([]);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
   const [timer, setTimer] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
+  const [source, setSource] = useState<CaptureSource>("screen");
+  const [showSourcePicker, setShowSourcePicker] = useState(false);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const discardRef = useRef(false);
+  const timerValueRef = useRef(0);
+  const livePreviewRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    timerValueRef.current = timer;
+  }, [timer]);
 
   useEffect(() => {
     if (isRecording && !isPaused) {
-      timerRef.current = setInterval(() => {
-        setTimer((prev) => prev + 1);
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => setTimer((prev) => prev + 1), 1000);
+    } else if (timerRef.current) {
+      clearInterval(timerRef.current);
     }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [isRecording, isPaused]);
+
+  // Attach the live camera stream to the preview element while recording.
+  useEffect(() => {
+    if (isRecording && source === "camera" && livePreviewRef.current && streamRef.current) {
+      livePreviewRef.current.srcObject = streamRef.current;
+      livePreviewRef.current.play().catch(() => {});
+    }
+  }, [isRecording, source]);
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, "0");
@@ -41,67 +63,94 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
     return `${m}:${s}`;
   };
 
-  const startRecording = async () => {
+  const stopTracks = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  };
+
+  const startRecording = async (chosenSource: CaptureSource) => {
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        toast.error("Screen recording is only available in a deployed application or supported browser.");
+      if (!navigator.mediaDevices) {
+        toast.error("Recording is only available in a supported browser.");
         return;
       }
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: true,
-      });
-      streamRef.current = stream;
-
-      const recorder = new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-      
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          chunks.push(e.data);
+      let stream: MediaStream;
+      if (chosenSource === "camera") {
+        if (!navigator.mediaDevices.getUserMedia) {
+          toast.error("Camera recording is not available in this browser.");
+          return;
         }
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      } else {
+        if (!navigator.mediaDevices.getDisplayMedia) {
+          toast.error("Screen recording is only available in a deployed application or supported browser.");
+          return;
+        }
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      }
+      streamRef.current = stream;
+      setSource(chosenSource);
+      discardRef.current = false;
+
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+      const chunks: Blob[] = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
       };
 
       recorder.onstop = () => {
+        const shouldDiscard = discardRef.current;
+        const durationSeconds = timerValueRef.current;
         setIsRecording(false);
         setIsPaused(false);
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach(track => track.stop());
+        stopTracks();
+
+        if (shouldDiscard) {
+          discardRef.current = false;
+          setRecordingUrl(null);
+          setTimer(0);
+          setIsOpen(false);
+          return;
         }
-        
+
         if (chunks.length > 0) {
           const blob = new Blob(chunks, { type: "video/webm" });
           const url = URL.createObjectURL(blob);
           setRecordingUrl(url);
-          
+
           if (onSave) {
             const sizeMB = (blob.size / (1024 * 1024)).toFixed(1) + " MB";
             const dateStr = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
             const fileName = `Screen_Recording_${new Date().getTime()}.webm`;
-            
-            onSave({
-              name: fileName,
-              url,
-              size: sizeMB,
-              date: dateStr,
-              blob
-            });
+            onSave({ name: fileName, url, size: sizeMB, date: dateStr, blob, durationSeconds });
           }
         }
       };
 
+      // If the user stops sharing from the browser's own UI, treat it as Stop.
+      stream.getVideoTracks().forEach((track) => {
+        track.onended = () => {
+          if (recorder.state !== "inactive") recorder.stop();
+        };
+      });
+
       setMediaRecorder(recorder);
-      recorder.start(1000); // collect data every second
+      recorder.start(1000);
       setIsRecording(true);
       setIsOpen(true);
+      setShowSourcePicker(false);
       setTimer(0);
       setRecordingUrl(null);
     } catch (err: any) {
-      console.error("Error starting screen recording:", err);
-      if (err.name === 'NotAllowedError' || err.message?.includes('Permission denied')) {
-        toast.error("Screen recording permission was denied. Please allow screen sharing and try again.");
+      console.error("Error starting recording:", err);
+      stopTracks();
+      if (err.name === "NotAllowedError" || err.message?.includes("Permission denied")) {
+        toast.error("Recording permission was denied. Please allow access and try again.");
       } else {
-        toast.error("Screen recording is only available in a deployed application or supported browser.");
+        toast.error("Recording is only available in a supported browser.");
       }
     }
   };
@@ -120,22 +169,31 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
     }
   };
 
+  /** Explicit Stop — saves via onSave (fired from recorder.onstop). */
   const stopRecording = () => {
+    discardRef.current = false;
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       mediaRecorder.stop();
     }
   };
 
-  // Removed old useEffect for onSave
-
+  /** X while recording or with an unsaved preview — DISCARD, never save. */
   const closeRecorder = () => {
     if (isRecording) {
-      stopRecording();
+      discardRef.current = true;
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      } else {
+        stopTracks();
+      }
+      setIsOpen(false);
+      return;
     }
+    if (recordingUrl) URL.revokeObjectURL(recordingUrl);
     setIsOpen(false);
     setRecordingUrl(null);
-    setRecordedChunks([]);
     setTimer(0);
+    setShowSourcePicker(false);
   };
 
   const handleDownload = () => {
@@ -147,22 +205,25 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
     }
   };
 
+  const openPicker = () => {
+    setIsOpen(true);
+    setShowSourcePicker(true);
+  };
+
   if (!isOpen && !isRecording && !recordingUrl) {
     if (customTrigger) {
       if (React.isValidElement(customTrigger)) {
-        return React.cloneElement(customTrigger as React.ReactElement, {
+        return React.cloneElement(customTrigger as React.ReactElement<any>, {
           onClick: (e: any) => {
-            if ((customTrigger.props as any).onClick) {
-              (customTrigger.props as any).onClick(e);
-            }
-            startRecording();
-          }
+            if ((customTrigger.props as any).onClick) (customTrigger.props as any).onClick(e);
+            openPicker();
+          },
         });
       }
-      return <div onClick={startRecording} className="inline-block cursor-pointer">{customTrigger}</div>;
+      return <div onClick={openPicker} className="inline-block cursor-pointer">{customTrigger}</div>;
     }
     return (
-      <Button variant="ghost" size="icon" onClick={startRecording} className="text-muted-foreground hover:text-accent hover:bg-accent/10" title="Record Screen">
+      <Button variant="ghost" size="icon" onClick={openPicker} className="text-muted-foreground hover:text-accent hover:bg-accent/10" title="Record Screen">
         <MonitorUp className="w-5 h-5" />
       </Button>
     );
@@ -172,50 +233,60 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
     <Card className="fixed bottom-6 right-6 w-80 p-4 glass shadow-2xl z-50 flex flex-col gap-4 animate-in slide-in-from-bottom-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className={`w-3 h-3 rounded-full ${isRecording && !isPaused ? 'bg-red-500 animate-pulse' : 'bg-muted-foreground'}`} />
+          <div className={`w-3 h-3 rounded-full ${isRecording && !isPaused ? "bg-destructive animate-pulse" : "bg-muted-foreground"}`} />
           <span className="font-medium text-sm text-foreground">
-            {isRecording ? (isPaused ? "Paused" : "Recording...") : "Recording Saved"}
+            {showSourcePicker && !isRecording
+              ? "Choose a source"
+              : isRecording
+                ? isPaused ? "Paused" : "Recording..."
+                : "Recording Saved"}
           </span>
         </div>
         <div className="flex items-center gap-2">
           {isRecording && <span className="text-sm font-mono">{formatTime(timer)}</span>}
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={closeRecorder}>
+          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={closeRecorder} aria-label="Close recorder">
             <X className="w-4 h-4" />
           </Button>
         </div>
       </div>
 
-      {recordingUrl ? (
+      {showSourcePicker && !isRecording && !recordingUrl ? (
+        <div className="flex gap-2">
+          <Button variant="outline" className="flex-1" onClick={() => startRecording("screen")}>
+            <Monitor className="w-4 h-4 mr-2" /> Screen
+          </Button>
+          <Button variant="outline" className="flex-1" onClick={() => startRecording("camera")}>
+            <Camera className="w-4 h-4 mr-2" /> Camera
+          </Button>
+        </div>
+      ) : recordingUrl ? (
         <div className="space-y-3">
-          <video 
-            ref={videoRef}
-            src={recordingUrl} 
-            controls 
-            className="w-full rounded-lg bg-black aspect-video object-contain"
-          />
+          <video src={recordingUrl} controls className="w-full rounded-lg bg-black aspect-video object-contain" />
           <div className="flex gap-2">
             <Button className="flex-1" variant="outline" onClick={handleDownload}>
               <Download className="w-4 h-4 mr-2" /> Download
             </Button>
-            <Button className="flex-1" variant="outline" onClick={() => toast.success("Link copied to clipboard!")}>
-              <Share2 className="w-4 h-4 mr-2" /> Share
-            </Button>
           </div>
         </div>
       ) : (
-        <div className="flex justify-center gap-3">
-          {isRecording && !isPaused ? (
-            <Button variant="outline" size="icon" onClick={pauseRecording} className="h-10 w-10 rounded-full">
-              <Pause className="w-5 h-5" />
-            </Button>
-          ) : (
-            <Button variant="outline" size="icon" onClick={isRecording ? resumeRecording : startRecording} className="h-10 w-10 rounded-full">
-              <Play className="w-5 h-5" />
-            </Button>
+        <div className="space-y-3">
+          {source === "camera" && isRecording && (
+            <video ref={livePreviewRef} autoPlay muted playsInline className="w-full rounded-lg bg-black aspect-video object-cover" />
           )}
-          <Button variant="destructive" size="icon" onClick={stopRecording} disabled={!isRecording} className="h-10 w-10 rounded-full">
-            <Square className="w-5 h-5" />
-          </Button>
+          <div className="flex justify-center gap-3">
+            {isRecording && !isPaused ? (
+              <Button variant="outline" size="icon" onClick={pauseRecording} className="h-10 w-10 rounded-full" aria-label="Pause recording">
+                <Pause className="w-5 h-5" />
+              </Button>
+            ) : (
+              <Button variant="outline" size="icon" onClick={isRecording ? resumeRecording : () => setShowSourcePicker(true)} className="h-10 w-10 rounded-full" aria-label="Resume recording">
+                <Play className="w-5 h-5" />
+              </Button>
+            )}
+            <Button variant="destructive" size="icon" onClick={stopRecording} disabled={!isRecording} className="h-10 w-10 rounded-full" aria-label="Stop recording">
+              <Square className="w-5 h-5" />
+            </Button>
+          </div>
         </div>
       )}
     </Card>

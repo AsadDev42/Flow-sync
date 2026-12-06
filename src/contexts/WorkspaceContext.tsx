@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
-import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/mockBackend';
+import { db } from '@/lib/backend';
+import { db as repoDb } from '@/lib/db';
+import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/backend/localData';
 
 export type UserRole = 'Super Admin' | 'Owner' | 'Admin' | 'Manager' | 'Team Lead' | 'Member' | 'Client';
 
@@ -65,7 +66,18 @@ export interface TeamMember {
   email: string;
   role: string;
   avatarUrl?: string;
+  /** Membership status (workspace_members.status): 'Active' | 'Suspended' | 'Pending'.
+   *  This is NOT presence — Settings uses it for the member lifecycle. */
   status?: string;
+  /** Real presence, from the profile's `status` field (profiles.status) — the
+   *  field the Layout shift-status control writes via profiles.updateStatus
+   *  ('Working' | 'Away' | 'In Meeting' | 'Offline' | 'Online' | …).
+   *  Undefined when the profile carries no status; consumers must treat that
+   *  as unknown, never as online. */
+  presence?: string;
+  /** Set only for pending invites: the invite row id and its join token. */
+  inviteId?: string;
+  token?: string;
 }
 
 export interface RolePermissions {
@@ -102,48 +114,12 @@ interface WorkspaceContextType {
   deleteWorkspace: (id: string) => Promise<void>;
   teamMembers: TeamMember[];
   setTeamMembers: (members: TeamMember[]) => void;
+  refreshWorkspaces: () => Promise<void>;
+  refreshTeamMembers: () => Promise<void>;
   rolePermissions: RolePermissions;
   setRolePermissions: (permissions: RolePermissions) => void;
   integrations: Integration[];
   setIntegrations: (integrations: Integration[]) => void;
-}
-
-const colorMap: Record<string, string> = {
-  'bg-blue-500': '221 83% 53%',
-  'bg-purple-500': '271 91% 65%',
-  'bg-emerald-500': '142 71% 45%',
-  'bg-orange-500': '24 95% 53%',
-  'bg-rose-500': '346 87% 53%',
-  'bg-slate-900': '240 5.9% 10%',
-  'bg-slate-100': '240 4.8% 95.9%',
-  'bg-indigo-500': '239 84% 67%',
-  'bg-pink-500': '330 81% 60%',
-  'bg-teal-500': '171 77% 64%',
-  'bg-amber-500': '45 93% 47%',
-};
-
-function hexToHsl(hex: string): string {
-  hex = hex.replace(/^#/, '');
-  if (hex.length === 3) {
-    hex = hex.split('').map(c => c + c).join('');
-  }
-  const r = parseInt(hex.substring(0, 2), 16) / 255;
-  const g = parseInt(hex.substring(2, 4), 16) / 255;
-  const b = parseInt(hex.substring(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  let h = 0, s = 0, l = (max + min) / 2;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-      case g: h = (b - r) / d + 2; break;
-      case b: h = (r - g) / d + 4; break;
-    }
-    h /= 6;
-  }
-  return `${Math.round(h * 360)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%`;
 }
 
 export const WorkspaceContext = createContext<WorkspaceContextType | undefined>(undefined);
@@ -157,10 +133,37 @@ const defaultRolePermissions: RolePermissions = {
   'Client': { 'Manage Workspace': false, 'Manage Branding': false, 'Manage Members': false, 'Invite Users': false, 'Remove Members': false, 'Create Projects': false, 'Edit Projects': false, 'Delete Projects': false, 'Create Tasks': false, 'Edit Tasks': false, 'Delete Tasks': false, 'View Reports': false, 'Manage Files': true, 'Manage Meetings': true, 'Manage Integrations': false, 'Manage Billing': false, 'Manage Roles': false, 'Access AI Assistant': false, 'View Analytics': false },
 };
 
-/** Auto-provision default channels, folders, and settings for a new workspace */
-export async function provisionWorkspace(workspaceId: string, userId: string) {
-  try {
-    // 1. Default channels
+export interface ProvisionStepFailure {
+  step: string;
+  error: string;
+}
+
+export interface ProvisionResult {
+  success: boolean;
+  failures: ProvisionStepFailure[];
+}
+
+/** Auto-provision default channels, folders, and settings for a new workspace.
+ *  Reports per-step results to the caller — failures are collected, never
+ *  swallowed, so onboarding can show an honest error summary and retry only
+ *  the steps that failed. */
+export async function provisionWorkspace(workspaceId: string, userId: string): Promise<ProvisionResult> {
+  const failures: ProvisionStepFailure[] = [];
+  const runStep = async (step: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err: any) {
+      failures.push({ step, error: err?.message || String(err) });
+    }
+  };
+
+  // 1. Default channels (+ creator membership, scoped by workspace_id)
+  await runStep('Default channels', async () => {
+    // Idempotent: a retry after partial provisioning must not duplicate the
+    // default channels — if the workspace already has channels, skip.
+    const { data: existingChannels } = await db.from('channels').select('id').eq('workspace_id', workspaceId).limit(1);
+    if (existingChannels && existingChannels.length > 0) return;
+
     const defaultChannels = [
       { workspace_id: workspaceId, name: 'general', description: 'Company-wide discussions', is_private: false, created_by: userId },
       { workspace_id: workspaceId, name: 'announcements', description: 'Important updates', is_private: false, created_by: userId },
@@ -173,24 +176,36 @@ export async function provisionWorkspace(workspaceId: string, userId: string) {
       { workspace_id: workspaceId, name: 'random', description: 'Casual conversations', is_private: false, created_by: userId },
     ];
 
-    const { data: channelsData } = await supabase.from('channels').insert(defaultChannels).select('id');
-    
-    // Add creator as member of each channel
-    if (channelsData && channelsData.length > 0) {
-      const memberInserts = channelsData.map((ch: any) => ({ channel_id: ch.id, user_id: userId }));
-      await supabase.from('channel_members').insert(memberInserts);
-    }
+    const { data: channelsData, error: channelsError } = await db.from('channels').insert(defaultChannels).select('id');
+    if (channelsError) throw channelsError;
 
-    // 2. Default folders
+    // Add creator as member of each channel. workspace_id is required so
+    // Firestore rules can scope the child docs to the workspace.
+    if (channelsData && channelsData.length > 0) {
+      const memberInserts = channelsData.map((ch: any) => ({ channel_id: ch.id, user_id: userId, workspace_id: workspaceId }));
+      const { error: memberError } = await db.from('channel_members').insert(memberInserts);
+      if (memberError) throw memberError;
+    }
+  });
+
+  // 2. Default folders
+  await runStep('Default folders', async () => {
+    // Idempotent, same reasoning as the channels step above.
+    const { data: existingFolders } = await db.from('folders').select('id').eq('workspace_id', workspaceId).limit(1);
+    if (existingFolders && existingFolders.length > 0) return;
+
     const defaultFolders = [
       { workspace_id: workspaceId, name: 'Documents', created_by: userId },
       { workspace_id: workspaceId, name: 'Designs', created_by: userId },
       { workspace_id: workspaceId, name: 'Screen Recordings', created_by: userId },
     ];
-    await supabase.from('folders').insert(defaultFolders);
+    const { error } = await db.from('folders').insert(defaultFolders);
+    if (error) throw error;
+  });
 
-    // 3. Workspace settings
-    await supabase.from('workspace_settings').upsert({
+  // 3. Workspace settings
+  await runStep('Workspace settings', async () => {
+    const { error } = await db.from('workspace_settings').upsert({
       workspace_id: workspaceId,
       settings: {
         color: 'bg-blue-500 text-white',
@@ -202,10 +217,10 @@ export async function provisionWorkspace(workspaceId: string, userId: string) {
         sidebarLayout: 'Standard',
       }
     }, { onConflict: 'workspace_id' });
+    if (error) throw error;
+  });
 
-  } catch (err) {
-    console.warn('Workspace provisioning partial failure (non-critical):', err);
-  }
+  return { success: failures.length === 0, failures };
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
@@ -269,14 +284,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       let data: any[] | null = null;
       let error: any = null;
 
-      const res = await supabase
-        .from('workspaces')
+      const res = await db        .from('workspaces')
         .select('*, workspace_settings(settings)');
       data = res.data;
       error = res.error;
 
       if (error) {
-        const fallback = await supabase.from('workspaces').select('*');
+        const fallback = await db.from('workspaces').select('*');
         data = fallback.data;
         if (fallback.error) {
           if (fallback.error.code === '42P01' || fallback.error.message?.includes('Could not find the table')) {
@@ -329,7 +343,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    db.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
         setUserProfile(prev => ({
           ...prev,
@@ -342,7 +356,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = db.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
         setUserProfile(prev => ({
           ...prev,
@@ -358,16 +372,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  useEffect(() => {
-    const fetchTeamMembers = async () => {
+  const fetchTeamMembers = async () => {
       if (!activeWorkspaceId) return;
       try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { user } } = await db.auth.getUser();
 
         // Try workspace_members first
-        const membersRes = await supabase
-          .from('workspace_members')
-          .select('role, status, profiles(id, name, email, avatar_url)')
+        const membersRes = await db          .from('workspace_members')
+          .select('role, status, profiles(id, name, email, avatar_url, status)')
           .eq('workspace_id', activeWorkspaceId);
 
         let formatted: TeamMember[] = [];
@@ -383,17 +395,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               email: m.profiles?.email,
               role: m.role,
               avatarUrl: m.profiles?.avatar_url,
-              status: m.status || 'Active'
+              status: m.status || 'Active',
+              presence: m.profiles?.status || undefined
             };
           });
         } else {
           // Fallback via organization_members
-          const ws = await supabase.from('workspaces').select('organization_id').eq('id', activeWorkspaceId).maybeSingle();
+          const ws = await db.from('workspaces').select('organization_id').eq('id', activeWorkspaceId).maybeSingle();
           const orgId = ws.data?.organization_id;
           if (orgId) {
-            const orgMembers = await supabase
-              .from('organization_members')
-              .select('role, profile_id, profiles(id, name, email, avatar_url)')
+            const orgMembers = await db              .from('organization_members')
+              .select('role, profile_id, profiles(id, name, email, avatar_url, status)')
               .eq('organization_id', orgId);
             if (orgMembers.data) {
               formatted = (orgMembers.data as any[]).map((m: any) => {
@@ -406,39 +418,58 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                   email: m.profiles?.email,
                   role: m.role,
                   avatarUrl: m.profiles?.avatar_url,
-                  status: 'Active'
+                  status: 'Active',
+                  presence: m.profiles?.status || undefined
                 };
               });
             }
           }
         }
 
-        // Fetch pending invites
-        const invitesRes = await supabase
-          .from('workspace_invites')
-          .select('*')
-          .eq('workspace_id', activeWorkspaceId)
-          .eq('status', 'Pending');
-
-        if (!invitesRes.error && invitesRes.data) {
-          const pendingInvites: TeamMember[] = (invitesRes.data as any[]).map((inv: any) => ({
-            id: inv.id,
-            name: inv.name || 'Pending Invite',
-            email: inv.email,
-            role: inv.role,
-            avatarUrl: undefined,
-            status: 'Pending'
-          }));
+        // Fetch pending invites via the invites repository. A person who is
+        // already a member (e.g. their invite was accepted) must not also
+        // appear as a pending invite — dedupe by email and by member id.
+        try {
+          const invites = await (repoDb as any).invites.list(activeWorkspaceId);
+          const memberEmails = new Set(formatted.map(m => (m.email || '').toLowerCase()).filter(Boolean));
+          const memberIds = new Set(formatted.map(m => m.id));
+          const pendingInvites: TeamMember[] = (invites as any[])
+            .filter((inv: any) => inv.status === 'Pending')
+            .filter((inv: any) => !memberEmails.has((inv.email || '').toLowerCase()) && !memberIds.has(inv.id))
+            .map((inv: any) => ({
+              id: inv.id,
+              name: inv.name || 'Pending Invite',
+              email: inv.email,
+              role: inv.role,
+              avatarUrl: undefined,
+              status: 'Pending',
+              inviteId: inv.id,
+              token: inv.token,
+            }));
           formatted = [...formatted, ...pendingInvites];
+        } catch (inviteErr) {
+          console.error('Error fetching pending invites:', inviteErr);
         }
 
         setTeamMembers(formatted);
       } catch (err) {
         console.error('Error fetching team members:', err);
       }
-    };
+  };
+
+  useEffect(() => {
     fetchTeamMembers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWorkspaceId]);
+
+  const refreshWorkspaces = async () => {
+    const { data: { user } } = await db.auth.getUser();
+    if (user) await fetchWorkspaces(user.id);
+  };
+
+  const refreshTeamMembers = async () => {
+    await fetchTeamMembers();
+  };
 
   const activeWorkspace: Workspace = workspaces.find(w => w.id === activeWorkspaceId) || workspaces[0] || (DEFAULT_WORKSPACE as any);
 
@@ -451,103 +482,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { localStorage.setItem('oneflow_rolePermissions', JSON.stringify(rolePermissions)); }, [rolePermissions]);
   useEffect(() => { localStorage.setItem('oneflow_integrations', JSON.stringify(integrations)); }, [integrations]);
 
-  // Apply workspace theme CSS variables
-  useEffect(() => {
-    if (!activeWorkspace) return;
-
-    const styleId = 'oneflow-workspace-theme';
-    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
-
-    const brandColor = activeWorkspace.brandColor;
-    const accentColor = activeWorkspace.accentColor;
-    const appearance = activeWorkspace.appearance;
-
-    if (brandColor || accentColor || appearance) {
-      if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = styleId;
-        document.head.appendChild(styleEl);
-      }
-
-      let lightColor = '';
-      let darkColor = '';
-      let lightAccent = '';
-      let darkAccent = '';
-
-      if (brandColor) {
-        if (brandColor.startsWith('#')) {
-          lightColor = hexToHsl(brandColor);
-          darkColor = lightColor;
-        } else if (colorMap[brandColor]) {
-          lightColor = colorMap[brandColor];
-          const isSlate = brandColor === 'bg-slate-900';
-          darkColor = isSlate ? '210 40% 98%' : lightColor;
-        }
-      }
-
-      if (accentColor) {
-        if (accentColor.startsWith('#')) {
-          lightAccent = hexToHsl(accentColor);
-          darkAccent = lightAccent;
-        } else if (colorMap[accentColor]) {
-          lightAccent = colorMap[accentColor];
-          darkAccent = lightAccent;
-        }
-      }
-
-      let css = '';
-      if (lightColor) {
-        css += `:root { --primary: ${lightColor}; --ring: ${lightColor}; }\n.dark { --primary: ${darkColor}; --ring: ${darkColor}; }\n`;
-      }
-      if (lightAccent) {
-        css += `:root { --accent: ${lightAccent}; --accent-foreground: 0 0% 100%; }\n.dark { --accent: ${darkAccent}; --accent-foreground: 0 0% 100%; }\n`;
-      }
-
-      if (appearance) {
-        if (appearance.backgroundColor) {
-          const bgHsl = hexToHsl(appearance.backgroundColor);
-          css += `:root { --background: ${bgHsl}; }\n.dark { --background: ${bgHsl}; }\n`;
-        }
-        if (appearance.sidebarColor) {
-          const sidebarHsl = hexToHsl(appearance.sidebarColor);
-          css += `:root { --sidebar-bg: ${sidebarHsl}; }\n.dark { --sidebar-bg: ${sidebarHsl}; }\n`;
-        }
-        if (appearance.cardColor) {
-          const cardHsl = hexToHsl(appearance.cardColor);
-          css += `:root { --card: ${cardHsl}; }\n.dark { --card: ${cardHsl}; }\n`;
-        }
-        if (appearance.textColor) {
-          const textHsl = hexToHsl(appearance.textColor);
-          css += `:root { --foreground: ${textHsl}; }\n.dark { --foreground: ${textHsl}; }\n`;
-        }
-        if (appearance.secondaryColor) {
-          const secHsl = hexToHsl(appearance.secondaryColor);
-          css += `:root { --secondary: ${secHsl}; }\n.dark { --secondary: ${secHsl}; }\n`;
-        }
-        if (appearance.font) {
-          document.body.style.fontFamily = appearance.font === 'System' ? 'system-ui, sans-serif' : `"${appearance.font}", sans-serif`;
-        } else {
-          document.body.style.fontFamily = '';
-        }
-        if (appearance.gradientStart && appearance.gradientEnd) {
-          const dir = appearance.gradientDirection || 'to right';
-          const start = appearance.gradientStart;
-          const end = appearance.gradientEnd;
-          css += `.bg-primary-gradient { background: linear-gradient(${dir}, ${start}, ${end}) !important; }\n`;
-          css += `.bg-accent-gradient { background: linear-gradient(${dir}, ${start}, ${end}) !important; }\n`;
-          css += `:root { --background-gradient: linear-gradient(${dir}, color-mix(in srgb, ${start} 5%, transparent), color-mix(in srgb, ${end} 5%, transparent)); }\n`;
-          css += `.dark { --background-gradient: linear-gradient(${dir}, color-mix(in srgb, ${start} 10%, transparent), color-mix(in srgb, ${end} 10%, transparent)); }\n`;
-          css += `body, .glass-panel, .bg-background { background-image: var(--background-gradient) !important; }\n`;
-        } else {
-          css += `body, .glass-panel, .bg-background, .bg-card, .card, .sidebar-container, .header-container, .active-nav-item { background-image: none !important; }\n`;
-        }
-      }
-
-      styleEl.innerHTML = css;
-    } else {
-      if (styleEl) styleEl.remove();
-    }
-  }, [activeWorkspaceId, activeWorkspace?.brandColor, activeWorkspace?.accentColor, activeWorkspace?.appearance]);
+  // NOTE (Phase 2, design system): the runtime theme-injection effect was removed.
+  // Workspace branding (brandColor / appearance) survives only as data — the brand
+  // colour is a token seed; all theming comes from the M3 design tokens
+  // (tokens/*.json → src/styles/tokens.css), never from DOM injection.
 
   const handleSetActiveWorkspace = (workspace: Workspace) => {
     setActiveWorkspaceId(workspace.id);
@@ -555,12 +493,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const addWorkspace = async (workspace: { name: string }) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
       // Check if user already has an organization
-      const { data: existingMember } = await supabase
-        .from('organization_members')
+      const { data: existingMember } = await db        .from('organization_members')
         .select('organization_id')
         .eq('profile_id', user.id)
         .limit(1)
@@ -569,7 +506,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       let organizationId = (existingMember as any)?.organization_id;
 
       if (!organizationId) {
-        const { data: org, error: orgError } = await supabase.from('organizations').insert({
+        const { data: org, error: orgError } = await db.from('organizations').insert({
           name: workspace.name,
           created_by: user.id
         }).select().maybeSingle();
@@ -579,7 +516,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
         organizationId = (org as any).id;
 
-        await supabase.from('organization_members').insert({
+        await db.from('organization_members').insert({
           organization_id: organizationId,
           profile_id: user.id,
           role: 'Owner'
@@ -593,8 +530,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       // Only add created_by if the column exists in the schema
       try { workspacePayload.created_by = user.id; } catch (_) {}
 
-      const { data: newWorkspace, error: wsError } = await supabase
-        .from('workspaces')
+      const { data: newWorkspace, error: wsError } = await db        .from('workspaces')
         .insert(workspacePayload)
         .select()
         .single();
@@ -609,7 +545,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       // Add workspace member
       try {
-        await supabase.from('workspace_members').insert({
+        await db.from('workspace_members').insert({
           workspace_id: workspaceId,
           user_id: user.id,
           role: 'Owner'
@@ -642,7 +578,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const updateData: any = {};
         if (data.name !== undefined) updateData.name = data.name;
         if (Object.keys(updateData).length > 0) {
-          await supabase.from('workspaces').update(updateData).eq('id', id);
+          await db.from('workspaces').update(updateData).eq('id', id);
         }
 
         // Update workspace_settings for appearance fields
@@ -654,8 +590,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (data.logoUrl !== undefined) settingsUpdate.logoUrl = data.logoUrl;
 
         if (Object.keys(settingsUpdate).length > 0) {
-          const { data: existingRow } = await supabase
-            .from('workspace_settings')
+          const { data: existingRow } = await db            .from('workspace_settings')
             .select('settings')
             .eq('workspace_id', id)
             .single();
@@ -666,8 +601,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               : {};
           const newSettings = { ...currentSettings, ...settingsUpdate };
 
-          const { error: settingsError } = await supabase
-            .from('workspace_settings')
+          const { error: settingsError } = await db            .from('workspace_settings')
             .upsert({ workspace_id: id, settings: newSettings }, { onConflict: 'workspace_id' });
 
           if (settingsError) {
@@ -687,7 +621,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteWorkspace = async (id: string) => {
-    const { error } = await supabase.from('workspaces').delete().eq('id', id);
+    const { error } = await db.from('workspaces').delete().eq('id', id);
     if (error) {
       console.error('Error deleting workspace:', error);
       throw new Error(error.message || 'Failed to delete workspace');
@@ -699,7 +633,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const updateUserProfile = async (profileUpdate: Partial<UserProfile>) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user } } = await db.auth.getUser();
       if (!user) return;
 
       const updateData: any = {};
@@ -710,7 +644,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (profileUpdate.avatarUrl !== undefined) updateData.avatar_url = profileUpdate.avatarUrl;
 
       if (Object.keys(updateData).length > 0) {
-        await supabase.from('profiles').update(updateData).eq('id', user.id);
+        await db.from('profiles').update(updateData).eq('id', user.id);
       }
 
       setUserProfile(prev => ({ ...prev, ...profileUpdate }));
@@ -737,6 +671,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteWorkspace,
       teamMembers,
       setTeamMembers,
+      refreshWorkspaces,
+      refreshTeamMembers,
       rolePermissions,
       setRolePermissions,
       integrations,

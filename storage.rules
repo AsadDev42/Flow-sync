@@ -1,0 +1,49 @@
+rules_version = '2';
+
+// ============================================================================
+// Flow-sync — Cloud Storage security rules
+//
+// Private by default. Two path families:
+//   /users/{userId}/**        — personal uploads; only that user.
+//                               (Phase 4d: profile assets, e.g. avatars.)
+//   /workspaces/{workspaceId}/** — workspace files; any signed-in user in
+//                               this phase (see note below).
+//
+// Phase 4d path families (built by src/lib/storagePaths.ts — the ONE
+// storage path scheme; all live under the two families above, so no
+// rule-logic changes were needed for 4d):
+//   /workspaces/{id}/files/{fileName}                        workspace files
+//   /workspaces/{id}/task-attachments/{taskId}/{fileName}    task attachments
+//   /workspaces/{id}/recordings/{recordingId}/{fileName}     screen recordings
+//   /workspaces/{id}/messages/{channelId}/{fileName}         message attachments
+//   /workspaces/{id}/{fileName}                              workspace assets (logo…)
+//   /users/{uid}/{fileName}                                  profile assets (avatar…)
+//
+// NOTE (phase-2 pragmatism): Storage rules cannot cheaply verify org
+// membership for a workspace path without cross-service Firestore lookups
+// (firestore.get()/firestore.exists() in rules_version '2', which needs
+// cross-service rules enabled on the project). Until that is switched on,
+// workspace-file authorization is enforced by:
+//   1. the `files` collection's Firestore rules (org-scoped metadata), and
+//   2. Cloud Functions issuing short-lived signed URLs only to org members.
+// Harden this file with cross-service firestore.get() membership checks
+// before any public launch.
+// ============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    match /users/{userId}/{allPaths=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /workspaces/{workspaceId}/{allPaths=**} {
+      allow read, write: if request.auth != null;
+    }
+
+    // Deny everything else.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

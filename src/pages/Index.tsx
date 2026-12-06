@@ -1,406 +1,318 @@
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Calendar, Sparkles, Users, Building, MessageSquare, Video, Layout, FileText, Bot, Activity, PlusCircle, UserPlus, Briefcase, Zap, Rocket, Target, CheckCircle2, Star, Quote } from "lucide-react";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  Bot,
+  Briefcase,
+  Calendar,
+  CalendarCheck,
+  Clock,
+  FileText,
+  Layers,
+  Layout,
+  MessageSquare,
+  Plug,
+  Users,
+  Video,
+  Wallet,
+} from "lucide-react";
+import { db } from "@/lib/db";
+import type { BillingCycle, BillingPlan } from "@/lib/billing";
+import PlanCard from "@/components/billing/PlanCard";
 
-const Index = () => {
+const spring = { type: "spring" as const, stiffness: 320, damping: 28, duration: 0.24 };
+
+// The public pricing section reads the SAME plan catalogue as /billing.
+
+const FEATURES = [
+  { icon: MessageSquare, title: "Channels & direct messages", desc: "Team conversations organised in channels, plus one-to-one direct messages." },
+  { icon: Briefcase, title: "Projects & tasks", desc: "Plan projects and track tasks from first step to done." },
+  { icon: Layout, title: "Kanban boards", desc: "Drag-and-drop boards that save where every task stands." },
+  { icon: Calendar, title: "Calendar & reminders", desc: "A shared calendar with reminders so nothing slips." },
+  { icon: FileText, title: "Files & storage", desc: "Upload, organise and preview workspace files in folders." },
+  { icon: Video, title: "Screen recording", desc: "Record your screen and share the recording with your channel." },
+  { icon: Clock, title: "Time tracking & reports", desc: "Track time on work and review it in reports." },
+  { icon: CalendarCheck, title: "Leave approvals", desc: "Request leave and approve it with balances tracked automatically." },
+  { icon: Wallet, title: "Payroll & payslips", desc: "Pay profiles, payroll runs and itemised payslips for the team." },
+  { icon: BookOpen, title: "SOPs & knowledge base", desc: "Write and read the team's standard operating procedures." },
+  { icon: Bot, title: "AI assistant", desc: "Answers questions from your workspace data — tasks, leave, time and more." },
+  { icon: Users, title: "Client records", desc: "Keep client details alongside the work you do for them." },
+  { icon: Plug, title: "Integrations, webhooks & API keys", desc: "Connect tools, send webhooks and issue API keys for your workspace." },
+];
+
+const STEPS = [
+  { step: "Step 1", title: "Create your workspace", desc: "Set up your workspace and make it your team's home." },
+  { step: "Step 2", title: "Invite your team", desc: "Bring everyone in with roles for admins and members." },
+  { step: "Step 3", title: "Organise projects & channels", desc: "Structure work into projects, tasks, boards and channels." },
+  { step: "Step 4", title: "Run the whole operation", desc: "Time, leave and payroll included — the day-to-day runs in one place." },
+];
+
+const FAQS = [
+  {
+    q: "What is Flow-sync?",
+    a: "Flow-sync is one workspace for a team's communication and operations: channels and direct messages, projects and tasks with kanban boards, calendar and reminders, files, screen recording, time tracking, leave approvals, payroll, SOPs, client records and an AI assistant.",
+  },
+  {
+    q: "What's included?",
+    a: "Every workspace includes the core modules — messaging, projects, tasks, calendar, files and time tracking. Plans differ in member, project and storage limits and in which modules they include, such as payroll and the AI assistant; the plan cards above list exactly what each plan includes.",
+  },
+  {
+    q: "How does billing work?",
+    a: "Pick a plan in the app and change it any time; plan changes are recorded in your billing history, and payments are processed via Stripe when payments are live for your workspace.",
+  },
+  {
+    q: "Can I cancel?",
+    a: "Yes, switch plans or cancel from Billing at any time.",
+  },
+  {
+    q: "Where does my data live?",
+    a: "In your workspace, protected by per-organisation access rules; payroll data is visible only to Owners and Admins.",
+  },
+  {
+    q: "Does it work on mobile?",
+    a: "It runs in the browser on desktop and mobile.",
+  },
+];
+
+function HeroPreview() {
+  return (
+    <div className="mx-auto mt-16 max-w-4xl rounded-2xl border border-border bg-card text-left shadow-sm" aria-hidden="true">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
+        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
+        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
+        <span className="ml-3 text-xs text-muted-foreground">Flow-sync workspace</span>
+      </div>
+      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[160px_1fr]">
+        <div className="hidden space-y-2 sm:block">
+          {["Channels", "Projects", "Calendar", "Payroll"].map((item) => (
+            <div key={item} className="rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
+              {item}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          {["To do", "In progress", "Done"].map((col, ci) => (
+            <div key={col} className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">{col}</p>
+              {[0, 1].map((ri) => (
+                <div key={ri} className="space-y-2 rounded-lg border border-border p-3">
+                  <div className={`h-2 rounded bg-muted ${ri === 0 ? "w-4/5" : "w-3/5"}`} />
+                  <div className={`h-2 rounded bg-muted ${ci === 2 ? "w-2/5" : "w-3/5"}`} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Index() {
+  const reduceMotion = useReducedMotion();
+  const navigate = useNavigate();
   const [isAnnual, setIsAnnual] = useState(true);
+  const [plans, setPlans] = useState<BillingPlan[] | null>(null);
+  const [plansError, setPlansError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await db.billing.plans.list();
+        if (!cancelled) setPlans(list ?? []);
+      } catch {
+        if (!cancelled) setPlansError(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const cycle: BillingCycle = isAnnual ? "annual" : "monthly";
+
+  const fadeUp = (delay = 0) => ({
+    initial: reduceMotion ? (false as const) : { opacity: 0, y: 16 },
+    whileInView: { opacity: 1, y: 0 },
+    viewport: { once: true },
+    transition: { ...spring, delay: reduceMotion ? 0 : delay },
+  });
 
   return (
-    <div className="min-h-screen bg-background text-foreground overflow-hidden">
+    <div className="min-h-screen bg-background text-foreground">
       {/* Navbar */}
-      <nav className="fixed top-0 w-full z-50 glass-panel border-b border-white/10">
-        <div className="container mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded bg-gradient-to-br from-primary to-accent flex items-center justify-center">
-              <Sparkles className="w-5 h-5 text-white" />
-            </div>
-            <span className="text-xl font-bold">OneFlow</span>
+      <nav className="fixed top-0 z-50 w-full border-b border-border bg-background">
+        <div className="container mx-auto flex h-16 items-center justify-between px-4">
+          <Link to="/" className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Layers className="h-5 w-5" />
+            </span>
+            <span className="text-xl font-bold">Flow-sync</span>
+          </Link>
+          <div className="hidden items-center gap-6 md:flex">
+            <a href="#features" className="text-sm font-medium text-muted-foreground hover:text-foreground">Features</a>
+            <a href="#how-it-works" className="text-sm font-medium text-muted-foreground hover:text-foreground">How it works</a>
+            <a href="#pricing" className="text-sm font-medium text-muted-foreground hover:text-foreground">Pricing</a>
+            <a href="#faq" className="text-sm font-medium text-muted-foreground hover:text-foreground">FAQ</a>
           </div>
-          <div className="hidden md:flex items-center gap-6">
-            <a href="#features" className="text-sm font-medium text-muted-foreground hover:text-white transition-colors">Features</a>
-            <a href="#how-it-works" className="text-sm font-medium text-muted-foreground hover:text-white transition-colors">How it Works</a>
-            <a href="#pricing" className="text-sm font-medium text-muted-foreground hover:text-white transition-colors">Pricing</a>
-          </div>
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" className="hidden md:inline-flex text-white hover:text-white hover:bg-white/10">Log in</Button>
-            <Button className="bg-primary hover:bg-primary/90 text-white">Start Free Trial</Button>
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" asChild className="hidden md:inline-flex">
+              <Link to="/login">Log in</Link>
+            </Button>
+            <Button asChild>
+              <Link to="/auth">Get started</Link>
+            </Button>
           </div>
         </div>
       </nav>
 
-      <main className="pt-32 pb-16">
-        {/* Hero Section */}
+      <main className="pb-16 pt-32">
+        {/* Hero */}
         <section className="container mx-auto px-4 text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="max-w-4xl mx-auto"
-          >
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass border border-white/10 mb-8">
-              <span className="flex h-2 w-2 rounded-full bg-primary animate-pulse"></span>
-              <span className="text-sm font-medium text-muted-foreground">OneFlow is now live</span>
-            </div>
-            
-            <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-6 leading-tight">
+          <motion.div {...fadeUp()} className="mx-auto max-w-4xl">
+            <h1 className="mb-6 text-5xl font-bold leading-tight tracking-tight md:text-6xl">
               One Workspace. <br className="hidden sm:block" /> Every Workflow.
             </h1>
-            
-            <p className="text-xl text-muted-foreground mb-10 max-w-2xl mx-auto leading-relaxed">
-              The Operating System For Modern Teams. Replace disconnected tools with one unified workspace.
+            <p className="mx-auto mb-10 max-w-2xl text-xl leading-relaxed text-muted-foreground">
+              Flow-sync brings your team&apos;s channels, projects, tasks, calendar, files, time, leave and
+              payroll into one workspace, so the whole operation runs in one place.
             </p>
-            
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Button size="lg" className="w-full sm:w-auto h-14 px-8 bg-primary hover:bg-primary/90 text-white text-lg rounded-full">
-                Start Free Trial <ArrowRight className="ml-2 w-5 h-5" />
+            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
+              <Button size="lg" asChild className="h-12 w-full px-8 text-base sm:w-auto">
+                <Link to="/auth">
+                  Get started <ArrowRight className="ml-2 h-5 w-5" />
+                </Link>
               </Button>
-              <Button size="lg" variant="outline" className="w-full sm:w-auto h-14 px-8 border-white/20 hover:bg-white/10 text-white text-lg rounded-full glass">
-                <Calendar className="mr-2 w-5 h-5" /> Book Demo
+              <Button size="lg" variant="outline" asChild className="h-12 w-full px-8 text-base sm:w-auto">
+                <a href="#pricing">See pricing</a>
               </Button>
             </div>
           </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2 }}
-            className="mt-20 relative max-w-6xl mx-auto"
-          >
-            <div className="absolute inset-0 bg-gradient-to-t from-background via-transparent to-transparent z-10"></div>
-            <div className="absolute -inset-1 bg-gradient-to-r from-primary via-secondary to-accent blur-3xl opacity-20 -z-10 rounded-3xl"></div>
-            <img 
-              src="https://vibe.filesafe.space/1782121606464761691/assets/66bea8d3-9963-43a2-924b-1491a1570673.png" 
-              alt="OneFlow Dashboard" 
-              className="rounded-2xl border border-white/10 shadow-2xl relative z-0"
-            />
+          <motion.div {...fadeUp(0.1)}>
+            <HeroPreview />
           </motion.div>
         </section>
 
-        {/* Trust Section */}
-        <section className="container mx-auto px-4 mt-20">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 py-12 border-y border-white/10">
-            <div className="text-center">
-              <h3 className="text-4xl font-bold text-white mb-2">500+</h3>
-              <p className="text-muted-foreground">Teams</p>
-            </div>
-            <div className="text-center">
-              <h3 className="text-4xl font-bold text-white mb-2">10k+</h3>
-              <p className="text-muted-foreground">Projects Managed</p>
-            </div>
-            <div className="text-center">
-              <h3 className="text-4xl font-bold text-white mb-2">99.9%</h3>
-              <p className="text-muted-foreground">Uptime</p>
-            </div>
-            <div className="text-center">
-              <h3 className="text-4xl font-bold text-white mb-2">Global</h3>
-              <p className="text-muted-foreground">Trusted Worldwide</p>
-            </div>
-          </div>
-        </section>
-        {/* Features Section */}
+        {/* Features */}
         <section id="features" className="container mx-auto px-4 py-24">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Everything you need to <span className="text-gradient">scale</span></h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              Replace your fragmented tool stack with one unified platform designed for modern teams.
+          <div className="mb-14 text-center">
+            <h2 className="mb-4 text-3xl font-bold md:text-4xl">Everything your team runs on</h2>
+            <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
+              The modules that are in Flow-sync today — no disconnected tools, no context switching between apps.
             </p>
           </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {[
-              { icon: Users, title: "Team Collaboration", desc: "Work together seamlessly across departments." },
-              { icon: Building, title: "Client Portal", desc: "Give clients a dedicated space to track progress." },
-              { icon: MessageSquare, title: "Real Time Messaging", desc: "Built-in chat to keep conversations organized." },
-              { icon: Video, title: "Video Meetings", desc: "Launch calls directly from your workspace." },
-              { icon: Layout, title: "Kanban Boards", desc: "Visualize workflows and move tasks faster." },
-              { icon: FileText, title: "File Sharing", desc: "Centralized document management and approvals." },
-              { icon: Bot, title: "AI Workspace Assistant", desc: "Automate updates and summarize long threads." },
-              { icon: Activity, title: "Project Tracking", desc: "Real-time analytics and timeline views." },
-            ].map((feature, i) => (
-              <motion.div 
-                key={i}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: i * 0.1 }}
-                className="glass-panel p-6 rounded-2xl hover:bg-white/5 transition-colors border border-white/5"
-              >
-                <div className="w-12 h-12 rounded-lg bg-primary/20 flex items-center justify-center mb-4 text-primary">
-                  <feature.icon className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-semibold mb-2 text-white">{feature.title}</h3>
-                <p className="text-muted-foreground">{feature.desc}</p>
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((feature, i) => (
+              <motion.div key={feature.title} {...fadeUp((i % 3) * 0.05)}>
+                <Card className="h-full p-6">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <feature.icon className="h-6 w-6" />
+                  </div>
+                  <h3 className="mb-2 text-lg font-semibold">{feature.title}</h3>
+                  <p className="text-sm text-muted-foreground">{feature.desc}</p>
+                </Card>
               </motion.div>
             ))}
           </div>
         </section>
 
-        {/* How It Works Section */}
-        <section id="how-it-works" className="container mx-auto px-4 py-24 border-t border-white/10">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">From chaos to <span className="text-gradient">clarity</span></h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              Get your team up and running in minutes, not weeks.
+        {/* How it works */}
+        <section id="how-it-works" className="container mx-auto border-t border-border px-4 py-24">
+          <div className="mb-14 text-center">
+            <h2 className="mb-4 text-3xl font-bold md:text-4xl">How it works</h2>
+            <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
+              Four steps from sign-up to a running operation.
             </p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {[
-              { icon: PlusCircle, step: "Step 1", title: "Create Workspace", desc: "Set up your company hub in seconds." },
-              { icon: UserPlus, step: "Step 2", title: "Invite Team Members", desc: "Bring your team on board with role-based access." },
-              { icon: Building, step: "Step 3", title: "Add Clients", desc: "Create secure portals for external partners." },
-              { icon: Briefcase, step: "Step 4", title: "Manage Projects", desc: "Organize work into channels and boards." },
-              { icon: Zap, step: "Step 5", title: "Collaborate In Real Time", desc: "Chat, call, and edit documents together." },
-              { icon: Rocket, step: "Step 6", title: "Deliver Faster", desc: "Ship projects on time, every time." },
-            ].map((step, i) => (
-              <motion.div 
-                key={i}
-                initial={{ opacity: 0, scale: 0.95 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: i * 0.1 }}
-                className="relative p-6 rounded-2xl border border-white/10 bg-card/20"
-              >
-                <div className="text-sm font-bold text-primary mb-2">{step.step}</div>
-                <h3 className="text-2xl font-bold mb-3 text-white">{step.title}</h3>
-                <p className="text-muted-foreground">{step.desc}</p>
-                <step.icon className="absolute top-6 right-6 w-8 h-8 text-white/10" />
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+            {STEPS.map((s, i) => (
+              <motion.div key={s.step} {...fadeUp(i * 0.05)}>
+                <Card className="h-full p-6">
+                  <p className="mb-2 text-sm font-semibold text-primary">{s.step}</p>
+                  <h3 className="mb-2 text-lg font-semibold">{s.title}</h3>
+                  <p className="text-sm text-muted-foreground">{s.desc}</p>
+                </Card>
               </motion.div>
             ))}
           </div>
         </section>
-        {/* Showcase Section */}
-        <section className="container mx-auto px-4 py-24 border-t border-white/10 overflow-hidden">
-          <div className="flex flex-col lg:flex-row items-center gap-12">
-            <motion.div 
-              initial={{ opacity: 0, x: -40 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.8 }}
-              className="lg:w-1/2"
-            >
-              <h2 className="text-3xl md:text-5xl font-bold mb-6">See the <span className="text-gradient">big picture</span></h2>
-              <p className="text-xl text-muted-foreground mb-8">
-                Every tool your team needs, beautifully integrated into a single interface. Stop context switching and start executing.
-              </p>
-              <ul className="space-y-4">
-                {[
-                  "Team Chat & Channels",
-                  "Kanban & List Views",
-                  "Dedicated Client Portals",
-                  "AI Powered Assistant",
-                  "Real-time Analytics Dashboard"
-                ].map((item, i) => (
-                  <li key={i} className="flex items-center gap-3 text-lg text-white">
-                    <CheckCircle2 className="text-primary w-6 h-6" /> {item}
-                  </li>
-                ))}
-              </ul>
-            </motion.div>
-            <motion.div 
-              initial={{ opacity: 0, x: 40 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.8 }}
-              className="lg:w-1/2 relative"
-            >
-              <div className="absolute -inset-4 bg-gradient-to-tr from-primary to-accent blur-3xl opacity-20 -z-10 rounded-full"></div>
-              <img 
-                src="https://vibe.filesafe.space/1782121606464761691/assets/9a806ae6-ebec-4cfb-881a-3c5c0e6571c7.png" 
-                alt="OneFlow Feature Suite" 
-                className="rounded-2xl border border-white/10 shadow-2xl"
-              />
-            </motion.div>
-          </div>
-        </section>
 
-        {/* Benefits Section */}
-        <section className="container mx-auto px-4 py-24 border-t border-white/10">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Stop Using <span className="text-destructive">10 Different Tools</span></h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              Consolidate your stack. Save money, reduce confusion, and align your team.
+        {/* Pricing — the same plan records as /billing */}
+        <section id="pricing" className="container mx-auto border-t border-border px-4 py-24">
+          <div className="mb-12 text-center">
+            <h2 className="mb-4 text-3xl font-bold md:text-4xl">Pricing</h2>
+            <p className="mx-auto mb-8 max-w-2xl text-lg text-muted-foreground">
+              The same plans you&apos;ll see in Billing inside the app.
             </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl mx-auto">
-            {[
-              "Everything In One Platform",
-              "Faster Team Communication",
-              "Better Client Experience",
-              "Centralized Workflows",
-              "Reduced Operational Chaos",
-              "Increased Productivity"
-            ].map((benefit, i) => (
-              <motion.div 
-                key={i}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.4, delay: i * 0.1 }}
-                className="flex items-center gap-4 p-6 rounded-xl bg-card border border-white/5"
-              >
-                <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center shrink-0">
-                  <CheckCircle2 className="w-5 h-5 text-primary" />
-                </div>
-                <span className="text-lg font-medium text-white">{benefit}</span>
-              </motion.div>
-            ))}
-          </div>
-        </section>
-        {/* Pricing Section */}
-        <section id="pricing" className="container mx-auto px-4 py-24 border-t border-white/10">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Simple, transparent <span className="text-gradient">pricing</span></h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto mb-8">
-              Choose the perfect plan for your team's needs.
-            </p>
-            <div className="flex items-center justify-center gap-4">
-              <span className={`text-sm ${!isAnnual ? "text-white font-semibold" : "text-muted-foreground"}`}>Monthly</span>
-              <Switch checked={isAnnual} onCheckedChange={setIsAnnual} />
-              <span className={`text-sm ${isAnnual ? "text-white font-semibold" : "text-muted-foreground"}`}>
-                Annually <span className="text-primary text-xs ml-1">(Save 20%)</span>
+            <div className="flex items-center justify-center gap-3">
+              <Label htmlFor="landing-cycle" className={!isAnnual ? "font-medium text-foreground" : "text-muted-foreground"}>
+                Monthly
+              </Label>
+              <Switch id="landing-cycle" checked={isAnnual} onCheckedChange={setIsAnnual} />
+              <span className={isAnnual ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+                Annually
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-5xl mx-auto">
-            {[
-              {
-                name: "Starter",
-                desc: "Perfect for small teams getting started.",
-                price: isAnnual ? "19" : "24",
-                features: ["Up to 5 team members", "Unlimited tasks & projects", "Basic chat & messaging", "5GB storage", "Community support"],
-                highlighted: false
-              },
-              {
-                name: "Growth",
-                desc: "Ideal for growing agencies and software houses.",
-                price: isAnnual ? "49" : "59",
-                features: ["Up to 20 team members", "Client portals", "Video meetings", "Advanced analytics", "50GB storage", "Priority support"],
-                highlighted: true
-              },
-              {
-                name: "Enterprise",
-                desc: "For large organizations with complex needs.",
-                price: isAnnual ? "99" : "119",
-                features: ["Unlimited team members", "Custom domains", "AI Workspace Assistant", "Role-based access control", "Unlimited storage", "24/7 dedicated support"],
-                highlighted: false
-              }
-            ].map((plan, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.4, delay: i * 0.1 }}
-                className={`relative p-8 rounded-2xl border ${plan.highlighted ? "border-primary bg-primary/5 shadow-[0_0_30px_rgba(59,130,246,0.15)]" : "border-white/10 bg-card/20"}`}
-              >
-                {plan.highlighted && (
-                  <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-primary text-white px-3 py-1 rounded-full text-xs font-bold">
-                    Most Popular
-                  </div>
-                )}
-                <h3 className="text-2xl font-bold text-white mb-2">{plan.name}</h3>
-                <p className="text-muted-foreground text-sm mb-6 h-10">{plan.desc}</p>
-                <div className="mb-6">
-                  <span className="text-4xl font-bold text-white">${plan.price}</span>
-                  <span className="text-muted-foreground">/user/mo</span>
-                </div>
-                <Button className={`w-full mb-8 ${plan.highlighted ? "bg-primary hover:bg-primary/90 text-white" : "bg-white/10 hover:bg-white/20 text-white"}`}>
-                  Get Started
-                </Button>
-                <ul className="space-y-4">
-                  {plan.features.map((feat, j) => (
-                    <li key={j} className="flex items-center gap-3 text-sm text-muted-foreground">
-                      <CheckCircle2 className="w-4 h-4 text-primary shrink-0" /> {feat}
-                    </li>
-                  ))}
-                </ul>
-              </motion.div>
-            ))}
-          </div>
+          {plansError ? (
+            <Card className="mx-auto max-w-xl p-8 text-center">
+              <p className="mb-4 text-muted-foreground">See plans in the app.</p>
+              <Button asChild>
+                <Link to="/auth">Get started</Link>
+              </Button>
+            </Card>
+          ) : plans == null ? (
+            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
+              <Skeleton className="h-80 w-full" />
+              <Skeleton className="h-80 w-full" />
+              <Skeleton className="h-80 w-full" />
+            </div>
+          ) : (
+            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 pt-3 md:grid-cols-3">
+              {plans.map((plan) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  cycle={cycle}
+                  actionLabel="Get started"
+                  onSelect={() => navigate("/auth")}
+                />
+              ))}
+            </div>
+          )}
+          <p className="mx-auto mt-8 flex max-w-2xl items-center justify-center gap-2 text-center text-sm text-muted-foreground">
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Prices are per user per month. Change or cancel your plan from Billing at any time.
+          </p>
         </section>
 
-        {/* Testimonials Section */}
-        <section className="container mx-auto px-4 py-24 border-t border-white/10">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Loved by <span className="text-gradient">builders</span></h2>
-            <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
-              Don't just take our word for it. Here's what our customers have to say.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto">
-            {[
-              {
-                quote: "OneFlow completely eliminated our need for Slack and Trello. Having client portals directly connected to our internal tasks is a game changer.",
-                author: "Sarah Jenkins",
-                role: "Founder, Creative Agency X",
-                avatar: "https://i.pravatar.cc/150?u=sarah"
-              },
-              {
-                quote: "The AI assistant alone saves me 10 hours a week summarizing threads and updating task statuses. Best SaaS investment this year.",
-                author: "Michael Chen",
-                role: "Product Manager, TechFlow",
-                avatar: "https://i.pravatar.cc/150?u=michael"
-              },
-              {
-                quote: "We moved our entire 50-person software house to OneFlow. The transition was seamless and our operational chaos is gone.",
-                author: "Elena Rodriguez",
-                role: "CEO, DevStudio",
-                avatar: "https://i.pravatar.cc/150?u=elena"
-              }
-            ].map((testimonial, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, scale: 0.95 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: i * 0.1 }}
-                className="p-8 rounded-2xl bg-card border border-white/5 relative"
-              >
-                <Quote className="absolute top-6 right-6 w-10 h-10 text-white/5" />
-                <div className="flex gap-1 text-primary mb-6">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Star key={star} className="w-4 h-4 fill-current" />
-                  ))}
-                </div>
-                <p className="text-white text-lg mb-8 relative z-10 leading-relaxed">
-                  "{testimonial.quote}"
-                </p>
-                <div className="flex items-center gap-4">
-                  <img src={testimonial.avatar} alt={testimonial.author} className="w-12 h-12 rounded-full" />
-                  <div>
-                    <div className="font-bold text-white">{testimonial.author}</div>
-                    <div className="text-sm text-muted-foreground">{testimonial.role}</div>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        </section>
-
-        {/* FAQ Section */}
-        <section className="container mx-auto px-4 py-24 border-t border-white/10 max-w-3xl">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl md:text-5xl font-bold mb-4">Frequently Asked <span className="text-gradient">Questions</span></h2>
+        {/* FAQ */}
+        <section id="faq" className="container mx-auto max-w-3xl border-t border-border px-4 py-24">
+          <div className="mb-10 text-center">
+            <h2 className="text-3xl font-bold md:text-4xl">Frequently asked questions</h2>
           </div>
           <Accordion type="single" collapsible className="w-full">
-            {[
-              { q: "How easy is it to migrate from other tools?", a: "We offer one-click imports from Slack, Trello, Asana, and Jira. Your data is mapped automatically." },
-              { q: "Can I invite external clients for free?", a: "Yes! Client portal guests are free and do not count towards your paid seat limit." },
-              { q: "Is my data secure?", a: "Absolutely. We use enterprise-grade encryption at rest and in transit, and are SOC2 Type II compliant." },
-              { q: "Do you offer a free trial?", a: "We offer a 14-day free trial on all plans with no credit card required." },
-              { q: "How does the AI Assistant work?", a: "The AI reads your workspace context to summarize long threads, draft updates, and auto-assign tasks based on project history." },
-              { q: "Can I cancel my subscription at any time?", a: "Yes, there are no long-term contracts. You can cancel or downgrade your plan at any time." },
-              { q: "Do you have mobile apps?", a: "Yes, OneFlow is fully responsive and we have native iOS and Android apps available." },
-              { q: "What kind of support do you provide?", a: "All plans include email support. Growth and Enterprise plans include priority support and a dedicated success manager." }
-            ].map((faq, i) => (
-              <AccordionItem key={i} value={`item-${i}`} className="border-white/10">
-                <AccordionTrigger className="text-left text-lg hover:text-primary transition-colors">{faq.q}</AccordionTrigger>
-                <AccordionContent className="text-muted-foreground text-base leading-relaxed">
+            {FAQS.map((faq, i) => (
+              <AccordionItem key={faq.q} value={`item-${i}`}>
+                <AccordionTrigger className="text-left text-base">{faq.q}</AccordionTrigger>
+                <AccordionContent className="text-base leading-relaxed text-muted-foreground">
                   {faq.a}
                 </AccordionContent>
               </AccordionItem>
@@ -409,42 +321,42 @@ const Index = () => {
         </section>
 
         {/* Final CTA */}
-        <section className="container mx-auto px-4 py-24">
-          <motion.div 
-            initial={{ opacity: 0, y: 40 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8 }}
-            className="max-w-5xl mx-auto rounded-3xl p-12 md:p-20 text-center relative overflow-hidden glass-panel border-primary/20"
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-primary/20 to-accent/20 z-0"></div>
-            <div className="relative z-10">
-              <h2 className="text-4xl md:text-6xl font-bold text-white mb-6">Build Better Systems. <span className="text-gradient">Move Faster.</span></h2>
-              <p className="text-xl text-muted-foreground mb-10 max-w-2xl mx-auto">
-                One workspace for your team, clients, projects, files, meetings, and communication.
+        <section className="container mx-auto px-4 py-12">
+          <motion.div {...fadeUp()}>
+            <Card className="mx-auto max-w-4xl p-10 text-center md:p-14">
+              <h2 className="mb-4 text-3xl font-bold md:text-4xl">Run your whole operation in one workspace</h2>
+              <p className="mx-auto mb-8 max-w-2xl text-lg text-muted-foreground">
+                Create your workspace, invite your team, and organise projects and channels today.
               </p>
-              <Button size="lg" className="h-14 px-10 bg-primary hover:bg-primary/90 text-white text-lg rounded-full shadow-[0_0_40px_rgba(59,130,246,0.4)]">
-                Start Free Trial <ArrowRight className="ml-2 w-5 h-5" />
+              <Button size="lg" asChild className="h-12 px-8 text-base">
+                <Link to="/auth">
+                  Get started <ArrowRight className="ml-2 h-5 w-5" />
+                </Link>
               </Button>
-            </div>
+            </Card>
           </motion.div>
         </section>
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/10 py-12 bg-background">
-        <div className="container mx-auto px-4 text-center text-muted-foreground">
-          <div className="flex items-center justify-center gap-2 mb-6">
-            <div className="w-6 h-6 rounded bg-gradient-to-br from-primary to-accent flex items-center justify-center">
-              <Sparkles className="w-3 h-3 text-white" />
-            </div>
-            <span className="text-lg font-bold text-white">OneFlow</span>
+      <footer className="border-t border-border py-10">
+        <div className="container mx-auto flex flex-col items-center gap-5 px-4 text-center">
+          <Link to="/" className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Layers className="h-4 w-4" />
+            </span>
+            <span className="text-lg font-bold">Flow-sync</span>
+          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground">
+            <a href="#features" className="hover:text-foreground">Features</a>
+            <a href="#how-it-works" className="hover:text-foreground">How it works</a>
+            <a href="#pricing" className="hover:text-foreground">Pricing</a>
+            <a href="#faq" className="hover:text-foreground">FAQ</a>
+            <Link to="/login" className="hover:text-foreground">Log in</Link>
           </div>
-          <p>© 2026 OneFlow Inc. All rights reserved.</p>
+          <p className="text-sm text-muted-foreground">© 2026 Flow-sync. All rights reserved.</p>
         </div>
       </footer>
     </div>
   );
-};
-
-export default Index;
+}
