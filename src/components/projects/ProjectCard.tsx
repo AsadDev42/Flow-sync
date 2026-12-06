@@ -53,15 +53,15 @@ export interface ProjectCardProps {
 const STATUS_STYLES: Record<string, string> = {
   Active: "bg-primary/10 text-primary border-primary/20",
   Planning: "bg-secondary text-secondary-foreground border-border",
-  Review: "bg-amber-500/10 text-amber-600 border-amber-500/20",
-  "On Hold": "bg-orange-500/10 text-orange-600 border-orange-500/20",
-  Completed: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+  Review: "bg-amber-500/10 text-amber-800 dark:text-amber-600 border-amber-500/20",
+  "On Hold": "bg-orange-500/10 text-orange-800 dark:text-orange-600 border-orange-500/20",
+  Completed: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-600 border-emerald-500/20",
   Archived: "bg-muted text-muted-foreground border-border",
 };
 
 const PRIORITY_STYLES: Record<string, string> = {
   Urgent: "bg-destructive/10 text-destructive border-destructive/20",
-  High: "bg-orange-500/10 text-orange-600 border-orange-500/20",
+  High: "bg-orange-500/10 text-orange-800 dark:text-orange-600 border-orange-500/20",
   Normal: "bg-secondary text-secondary-foreground border-border",
   Low: "bg-muted text-muted-foreground border-border",
 };

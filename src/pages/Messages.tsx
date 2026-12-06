@@ -1,9 +1,9 @@
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
-import type { SavedMessage } from "@/components/chat/later";
+import { savedMessagePath, type SavedChatMessage } from "@/components/chat/later";
 import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
@@ -74,6 +74,7 @@ export default function Messages() {
   const [newDmName, setNewDmName] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const navigate = useNavigate();
   const later = useChatLater(activeWorkspace?.id ?? "", currentUser?.id === userProfile?.id ? currentUser?.id ?? "" : "", "dm");
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
@@ -567,10 +568,10 @@ export default function Messages() {
     const parts = text.split(/(@\w+|https?:\/\/[^\s]+)/g);
     return parts.map((part, i) => {
       if (part.startsWith('@')) {
-        return <span key={i} className="text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
+        return <span key={i} className="text-primary dark:text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-accent hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary dark:text-accent hover:underline">{part}</a>;
       }
       return part;
     });
@@ -614,14 +615,27 @@ export default function Messages() {
 
   const isUnreadDm = (dm: any) => dm.id !== activeChat?.id && (unreadCounts[dm.id] || 0) > 0;
   const visibleDms = dms.filter((dm) => (!unreadOnly || isUnreadDm(dm)) && dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
-  const openSaved = async (row: SavedMessage) => {
+  const openSaved = async (row: SavedChatMessage) => {
     const workspaceId = activeWorkspace?.id;
-    const conversation = dms.find((dm) => dm.id === row.conversationId);
-    if (!workspaceId || !conversation || !await canOpenSavedMessage(workspaceId, currentUser?.id, "dm", row)) {
+    if (recordingState !== "idle" || videoState !== "idle") {
+      toast.info("Finish or cancel your recording before opening a saved message.");
+      return false;
+    }
+    if (!workspaceId || !await canOpenSavedMessage(workspaceId, currentUser?.id, row.kind, row)) {
       toast.error("This saved message is no longer available to you.");
       return false;
     }
-    if (currentWorkspaceId.current !== workspaceId || !openConversation(conversation)) return false;
+    if (currentWorkspaceId.current !== workspaceId) return false;
+    if (row.kind !== "dm") {
+      navigate(savedMessagePath(row));
+      return true;
+    }
+    const conversation = dms.find((dm) => dm.id === row.conversationId);
+    if (!conversation) {
+      toast.error("This saved message is no longer available to you.");
+      return false;
+    }
+    if (!openConversation(conversation)) return false;
     setActiveTab("chat");
     setThreadSearch("");
     setThreadSearchOpen(false);
@@ -643,9 +657,9 @@ export default function Messages() {
           </div>
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
+            <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-input dark:border-border/50 h-9 text-sm text-foreground rounded-xl" />
           </div>
-          <ChatFocus unreadOnly={unreadOnly} onFilter={setUnreadOnly} unread={dms.filter(isUnreadDm).length} later={later} lookup={(id) => dms.find((dm) => dm.id === id)?.displayName} openMessage={openSaved} />
+          <ChatFocus unreadOnly={unreadOnly} onFilter={setUnreadOnly} unread={dms.filter(isUnreadDm).length} later={later} openMessage={openSaved} />
         </div>
 
         <ScrollArea className="flex-1">
@@ -692,19 +706,19 @@ export default function Messages() {
                     key={dm.id}
                     aria-current={activeChat?.id === dm.id ? "true" : undefined}
                     onClick={() => { if (openConversation(dm)) setSearchParams({ chat: dm.id }); }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-primary dark:text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                   >
                     <span className="flex items-center">
                       <div className="relative mr-2">
                         <Avatar className="h-5 w-5">
-                          <AvatarFallback className="text-[8px] bg-accent/20 text-accent">{dm.avatar}</AvatarFallback>
+                          <AvatarFallback className="text-[8px] bg-accent/20 text-primary dark:text-accent">{dm.avatar}</AvatarFallback>
                         </Avatar>
                         <span title={presence.status} className={`absolute bottom-0 right-0 w-1.5 h-1.5 rounded-full border border-background ${presence.cls}`} />
                       </div>
                       <span className={unread > 0 ? 'font-bold text-foreground' : ''}>{dm.displayName}</span>
                     </span>
                     {unread > 0 && (
-                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-accent text-white border-0">{unread}</Badge>
+                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground dark:bg-accent dark:text-white border-0">{unread}</Badge>
                     )}
                   </button>
                   );
@@ -730,10 +744,10 @@ export default function Messages() {
             </div>
             {threadSearchOpen && <div className="px-3 pb-2 sm:px-5"><Input autoFocus value={threadSearch} onChange={(e) => setThreadSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setThreadSearch(""); setThreadSearchOpen(false); } }} aria-label="Search conversation messages" placeholder="Search the loaded messages…" /></div>}
             <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
-              <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
-              <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
-              <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
-              <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
+              <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
+              <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
+              <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
+              <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
             </div>
           </div>
 
@@ -766,10 +780,10 @@ export default function Messages() {
                   <div className="flex min-w-0 max-w-[85%] flex-col items-start">
                     <div className="flex items-baseline gap-2 mb-1 px-1">
                       <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
-                      <span className="text-[11px] text-muted-foreground">{msg.time}</span>
+                      <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
                     </div>
                     <div className={`p-3.5 rounded-2xl shadow-sm border ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
-                      {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
+                      {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-800 dark:text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
                       {msg.replyTo && (
                         <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg border-l-2 border-accent text-xs">
                           <span className="font-semibold">{msg.replyTo.user}:</span> <span className="text-muted-foreground">{msg.replyTo.content}</span>
@@ -782,7 +796,7 @@ export default function Messages() {
                             <ResolvedImage value={att.path ?? att.url} alt="attachment" className="max-w-xs rounded-lg border border-border/50" />
                           ) : (
                             <ResolvedAnchor value={att.path ?? att.url} className="flex items-center gap-2 p-2 rounded-lg bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors">
-                              <FileText className="w-4 h-4 text-accent" />
+                              <FileText className="w-4 h-4 text-primary dark:text-accent" />
                               <span className="text-sm underline">{att.name}</span>
                             </ResolvedAnchor>
                           )}
@@ -880,7 +894,7 @@ export default function Messages() {
                   <>
                     {videoUrl && <video src={videoUrl} controls className="w-full max-w-sm rounded-xl bg-black aspect-video" />}
                     <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={sendVideo} className="rounded-lg bg-accent text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
+                      <Button size="sm" onClick={sendVideo} className="rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
                       <Button size="sm" variant="ghost" onClick={cancelVideo} className="rounded-lg">Discard</Button>
                     </div>
                   </>
@@ -891,7 +905,7 @@ export default function Messages() {
               {editingMessage ? (
                 <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg flex items-center justify-between border-l-4 border-accent">
                   <div className="flex flex-col text-sm overflow-hidden">
-                    <span className="font-semibold text-accent">Editing message</span>
+                    <span className="font-semibold text-primary dark:text-accent">Editing message</span>
                     <span className="truncate text-muted-foreground">{editingMessage.content}</span>
                   </div>
                   <Button variant="ghost" size="icon" onClick={() => { setEditingMessage(null); setNewMessage(""); }} className="h-6 w-6"><X className="w-4 h-4" /></Button>
@@ -899,13 +913,13 @@ export default function Messages() {
               ) : replyingTo ? (
                 <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg flex items-center justify-between border-l-4 border-accent">
                   <div className="flex flex-col text-sm overflow-hidden">
-                    <span className="font-semibold text-accent">Replying to {replyingTo.user}</span>
+                    <span className="font-semibold text-primary dark:text-accent">Replying to {replyingTo.user}</span>
                     <span className="truncate text-muted-foreground">{replyingTo.content}</span>
                   </div>
                   <Button variant="ghost" size="icon" onClick={() => setReplyingTo(null)} className="h-6 w-6"><X className="w-4 h-4" /></Button>
                 </div>
               ) : null}
-              <div className="flex flex-col bg-background border border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all overflow-hidden">
+              <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                 
                 {recordingState === 'idle' ? (
                   <Input
@@ -963,7 +977,7 @@ export default function Messages() {
                         
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                               <Plus className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -982,7 +996,7 @@ export default function Messages() {
 
                         <Popover>
                           <PopoverTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                               <Smile className="h-4 w-4" />
                             </Button>
                           </PopoverTrigger>
@@ -995,7 +1009,7 @@ export default function Messages() {
                           </PopoverContent>
                         </Popover>
 
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-accent hover:bg-accent/10">
+                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                           <span className="font-bold text-lg">@</span>
                         </Button>
                       </>
@@ -1004,16 +1018,16 @@ export default function Messages() {
                   
                   <div className="flex items-center gap-2">
                     {recordingState === 'preview' ? (
-                      <Button onClick={sendRecording} size="sm" className="h-8 rounded-lg bg-accent text-white shadow-sm hover:shadow-md transition-all px-4">
+                      <Button onClick={sendRecording} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     ) : (
-                      <Button onClick={() => handleSendMessage()} disabled={!newMessage.trim() && attachments.length === 0} size="sm" className="h-8 rounded-lg bg-accent text-white shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
+                      <Button onClick={() => handleSendMessage()} aria-label="Send direct message" disabled={!newMessage.trim() && attachments.length === 0} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     )}
                     {recordingState === 'idle' && !newMessage.trim() && attachments.length === 0 && (
-                      <Button variant="ghost" size="icon" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-accent hover:bg-accent/10">
+                      <Button variant="ghost" size="icon" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                         <Mic className="h-4 w-4" />
                       </Button>
                     )}
@@ -1032,20 +1046,21 @@ export default function Messages() {
           {activeTab === 'tasks' && (
             <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
               <div className="flex items-center justify-between mb-6">
-                <h3 className="text-lg font-[700] text-foreground">Channel Tasks</h3>
-                <Button onClick={() => window.location.href = '/tasks'} className="bg-accent hover:bg-accent/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Create Task</Button>
+                <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
+                <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
               </div>
               
               {workspaceTasks.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center"><div className="text-center text-muted-foreground"><CheckSquare className="w-12 h-12 mx-auto mb-4 opacity-20" /><p>No tasks in this workspace yet.</p></div></div>
               ) : (
                 <div className="space-y-2">
-                  {workspaceTasks.map((t: any) => (
-                    <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border border-border/50 bg-card">
+                  {workspaceTasks.slice(0, 8).map((t: any) => (
+                    <Link to={`/tasks?task=${encodeURIComponent(t.id)}`} key={t.id} className="flex gap-2 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary items-center justify-between p-3 rounded-xl border border-border/50 bg-card">
                       <div><p className="text-sm font-medium text-foreground">{t.title}</p><p className="text-xs text-muted-foreground">{t.projects?.name || ''}{t.profiles?.name ? ` · ${t.profiles.name}` : ''}</p></div>
                       <Badge variant="secondary" className="text-xs">{t.status || 'To Do'}</Badge>
-                    </div>
+                    </Link>
                   ))}
+                    <Button asChild variant="ghost" size="sm"><Link to="/tasks">View all workspace tasks</Link></Button>
                 </div>
               )}
             </div>
@@ -1055,7 +1070,7 @@ export default function Messages() {
             <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                <Button onClick={() => fileInputRef.current?.click()} className="bg-accent hover:bg-accent/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Upload File</Button>
+                <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Upload File</Button>
               </div>
               
               {(() => {
@@ -1065,7 +1080,7 @@ export default function Messages() {
                 ) : (
                   <div className="space-y-2">
                     {files.map((f: any, i: number) => (
-                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 text-accent" /><span className="text-sm font-medium text-foreground">{f.name}</span><span className="text-xs text-muted-foreground ml-auto">{f.from} · {f.time}</span></ResolvedAnchor>
+                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 text-primary dark:text-accent" /><span className="text-sm font-medium text-foreground">{f.name}</span><span className="text-xs text-muted-foreground ml-auto">{f.from} · {f.time}</span></ResolvedAnchor>
                     ))}
                   </div>
                 );

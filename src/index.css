@@ -5,7 +5,7 @@
 /* Definition of the design system.
    Values below are DERIVED from the Material Design 3 tokens in tokens/*.json
    (built by Style Dictionary to src/styles/tokens.css / tokens.ts).
-   Light (white) theme is the default and the reviewed theme.
+   Light is the default: a tinted canvas with white cards and popovers.
    All colors MUST be HSL. Variable names are the shadcn/ui contract —
    do not rename them; components consume them.
 */
@@ -13,7 +13,7 @@
 @layer base {
   :root {
     /* M3 surface / onSurface */
-    --background: 240 100% 99.4%;
+    --background: 252.0 23.8% 95.9%;
     --foreground: 250 10% 11.8%;
 
     /* M3 surfaceContainerLowest / onSurface */
@@ -32,8 +32,8 @@
     --secondary-foreground: 251 20% 20.6%;
 
     /* M3 surfaceContainer / onSurfaceVariant */
-    --muted: 252 20% 95.1%;
-    --muted-foreground: 258 8.6% 29.6%;
+    --muted: 252.0 22.7% 91.4%;
+    --muted-foreground: 257.6 12.6% 26.5%;
 
     /* M3 secondaryContainer / onSecondaryContainer */
     --accent: 251 39.5% 91.6%;
@@ -43,22 +43,22 @@
     --destructive: 0 75.5% 41.6%;
     --destructive-foreground: 0 0% 100%;
 
-    /* M3 outlineVariant hairlines; ring = primary */
-    --border: 256 14.9% 80.2%;
-    --input: 256 14.9% 80.2%;
+    /* M3 outline for controls, outlineVariant for quiet separators; ring = primary */
+    --border: 256.7 13.6% 74.1%;
+    --input: 259.1 9.4% 45.9%;
     --ring: 243 75.4% 58.6%;
 
     /* M3 shape: medium corner = 12px */
     --radius: 0.75rem;
 
-    /* Sidebar: M3 surfaceContainerLow step off-white */
-    --sidebar-background: 255 28.6% 97.3%;
+    /* Sidebar uses a separate tinted surface step */
+    --sidebar-background: 253.3 25.7% 93.1%;
     --sidebar-foreground: 250 10% 11.8%;
     --sidebar-primary: 243 75.4% 58.6%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 252 20% 95.1%;
+    --sidebar-accent: 252.9 24.1% 88.6%;
     --sidebar-accent-foreground: 250 10% 11.8%;
-    --sidebar-border: 256 14.9% 80.2%;
+    --sidebar-border: 256.7 13.6% 74.1%;
     --sidebar-ring: 243 75.4% 58.6%;
   }
 

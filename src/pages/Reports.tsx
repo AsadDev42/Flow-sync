@@ -810,7 +810,7 @@ function AttendanceTab({
                         {selectedLog?.sod_blockers && <p><span className="font-medium text-foreground">Blockers: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.sod_blockers}</span></p>}
                       </div>
                     ) : (
-                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No SOD submitted</p>
+                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No start-of-day submitted</p>
                     )}
                   </div>
                   <div>
@@ -822,7 +822,7 @@ function AttendanceTab({
                         {selectedLog?.eod_challenges && <p><span className="font-medium text-foreground">Challenges: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.eod_challenges}</span></p>}
                       </div>
                     ) : (
-                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No EOD submitted</p>
+                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No end-of-day submitted</p>
                     )}
                   </div>
                 </div>

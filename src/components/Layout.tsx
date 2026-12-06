@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
@@ -23,6 +23,17 @@ import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
 const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
+const THEME_PREFERENCE = "flowsync.theme.preference";
+type ThemePreference = "workspace" | "light" | "dark";
+
+function readThemePreference(): ThemePreference {
+  try {
+    const saved = localStorage.getItem(THEME_PREFERENCE);
+    return saved === "light" || saved === "dark" ? saved : "workspace";
+  } catch {
+    return "workspace";
+  }
+}
 
 const WorkloadDemoDialog = lazy(() => import("./WorkloadDemoDialog"));
 
@@ -70,7 +81,8 @@ const SHIFT_STATUSES = [
 export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
+  const [themePreference, setThemePreference] = useState(readThemePreference);
   const { userRole, setUserRole, isPreviewingRole, clearRolePreview, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
   const { toast } = useToast();
 
@@ -232,10 +244,20 @@ export default function Layout() {
   };
 
   useEffect(() => {
-    if (activeWorkspace?.appearance?.themeMode) {
-      setTheme(activeWorkspace.appearance.themeMode);
+    if (themePreference !== "workspace") {
+      setTheme(themePreference);
+    } else if (activeWorkspace) {
+      setTheme(activeWorkspace.appearance?.themeMode ?? "system");
     }
-  }, [activeWorkspace?.appearance?.themeMode, setTheme]);
+  }, [activeWorkspace, themePreference, setTheme]);
+
+  const chooseTheme = (preference: ThemePreference) => {
+    setThemePreference(preference);
+    try {
+      if (preference === "workspace") localStorage.removeItem(THEME_PREFERENCE);
+      else localStorage.setItem(THEME_PREFERENCE, preference);
+    } catch { /* The in-memory preference still works. */ }
+  };
 
   const isClient = userRole === 'Client';
 
@@ -569,13 +591,25 @@ export default function Layout() {
             }
           }} />
 
-          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch color theme" className="text-muted-foreground hover:text-accent hover:bg-accent/10">
-            {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Color theme" title="Color theme" className="text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                {resolvedTheme === "dark" ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-40">
+              <DropdownMenuLabel>Color theme on this device</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={themePreference} onValueChange={(value) => chooseTheme(value as ThemePreference)}>
+                <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="workspace">Use workspace default</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <Popover open={notificationMenuOpen} onOpenChange={setNotificationMenuOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-accent hover:bg-accent/10">
+              <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                 <Bell className="w-5 h-5 text-muted-foreground" />
                 {notifications.length > 0 && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-accent rounded-full border-2 border-background"></span>
@@ -586,7 +620,7 @@ export default function Layout() {
               <div className="p-4 border-b border-border/50 flex items-center justify-between">
                 <h3 className="font-semibold text-foreground">Notifications</h3>
                 {notifications.length > 0 && (
-                  <Badge variant="secondary" className="bg-accent/10 text-accent">{notifications.length === 30 ? "30+" : notifications.length} New</Badge>
+                  <Badge variant="secondary" className="bg-accent/10 text-primary dark:text-accent">{notifications.length === 30 ? "30+" : notifications.length} New</Badge>
                 )}
               </div>
               <ScrollArea className="h-80">
@@ -598,7 +632,7 @@ export default function Layout() {
                       onClick={() => void handleMarkRead(notif)}
                       className="flex w-full gap-3 rounded-lg p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <div className={`mt-0.5 text-accent`}>
+                      <div className={`mt-0.5 text-primary dark:text-accent`}>
                         <Bell className="w-4 h-4" />
                       </div>
                       <div>
@@ -618,7 +652,7 @@ export default function Layout() {
                 {notifications.length > 0 && (
                   <Button variant="ghost" className="w-full text-xs text-muted-foreground" onClick={handleMarkAllRead}>Mark all as read</Button>
                 )}
-                <Button variant="ghost" className="w-full text-sm text-accent" onClick={() => { setNotificationMenuOpen(false); navigate("/notifications"); }}>
+                <Button variant="ghost" className="w-full text-sm text-primary dark:text-accent" onClick={() => { setNotificationMenuOpen(false); navigate("/notifications"); }}>
                   View All Notifications
                 </Button>
               </div>

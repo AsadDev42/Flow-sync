@@ -2,7 +2,7 @@ import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { addTaskTemplateNotes, taskTemplates } from "@/lib/taskTemplates";
 import { taskStage } from "@/lib/taskWorkflow";
-import { isOverdueTask as isOverdue } from "@/lib/taskStatus";
+import { isOverdueTask as isOverdue, matchesTaskDueFilter, taskDateLocal, taskDueFilters, type TaskDueFilter } from "@/lib/taskStatus";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,7 @@ function statusChipClass(status: string) {
 
 function formatDueDate(dueDate: any): string {
   if (!dueDate) return "—";
-  const d = new Date(dueDate);
+  const d = taskDateLocal(dueDate);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
@@ -88,7 +88,9 @@ export default function Tasks() {
     }, { replace: true });
   };
   const projectFilter = params.get("project") || "All";
-  const setFilter = (key: "scope" | "project", value: string) => {
+  const dateParam = params.get("due");
+  const dueFilter = taskDueFilters.find(([id]) => id === dateParam)?.[0] ?? "all";
+  const setFilter = (key: "scope" | "project" | "due", value: string) => {
     setParams((previous) => {
       const next = new URLSearchParams(previous);
       if (value.toLowerCase() === "all") next.delete(key);
@@ -136,7 +138,7 @@ export default function Tasks() {
   const [visibleTaskLimit, setVisibleTaskLimit] = useState(30);
   useEffect(() => {
     setVisibleTaskLimit(30);
-  }, [scope, projectFilter, searchQuery, statusFilter, priorityFilter, assigneeFilter, sortBy, activeWorkspace?.id]);
+  }, [scope, projectFilter, searchQuery, statusFilter, priorityFilter, assigneeFilter, sortBy, dueFilter, activeWorkspace?.id]);
 
   const loadTasks = useCallback(async () => {
     if (!activeWorkspace?.id) {
@@ -174,6 +176,15 @@ export default function Tasks() {
 
   // ── Create ──────────────────────────────────────────────────────────────
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const linkedCreate = params.get("new") === "1";
+  const clearLinkedCreate = () => {
+    if (!linkedCreate) return;
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("new");
+      return next;
+    }, { replace: true });
+  };
   const [creating, setCreating] = useState(false);
   const [taskTemplateId, setTaskTemplateId] = useState("");
   const taskTemplate = taskTemplates.find((template) => template.id === taskTemplateId);
@@ -195,6 +206,7 @@ export default function Tasks() {
     if (open && projectFilter !== "All" && projects.some((project) => project.id === projectFilter)) {
       setNewTask((draft) => ({ ...draft, project: projectFilter }));
     }
+    if (!open) clearLinkedCreate();
     setIsAddOpen(open);
   };
 
@@ -240,6 +252,7 @@ export default function Tasks() {
         ...prev,
       ]);
       setIsAddOpen(false);
+      clearLinkedCreate();
       setTaskTemplateId("");
       setNewTask({ title: "", project: "", status: "To Do", priority: "Medium", due: "", description: "", assignee: "", tags: "" });
       toast.success("Task created successfully");
@@ -305,6 +318,7 @@ export default function Tasks() {
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const now = new Date();
     return tasks
       .filter((t) => {
         const matchesSearch =
@@ -321,18 +335,18 @@ export default function Tasks() {
         const matchesScope = scope === "mine" ? assignedToMe
           : scope === "overdue" ? assignedToMe && isOverdue(t)
           : scope === "review" ? taskStage(t.status) === "In Review" : true;
-        return matchesSearch && matchesStatus && matchesPriority && matchesProject && matchesAssignee && matchesScope;
+        return matchesSearch && matchesStatus && matchesPriority && matchesProject && matchesAssignee && matchesScope && matchesTaskDueFilter(t, dueFilter, now);
       })
       .sort((a, b) => {
         if (sortBy === "newest") return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
         if (sortBy === "oldest") return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
         if (sortBy === "priority") return (PRIORITY_ORDER[a.priority] ?? 99) - (PRIORITY_ORDER[b.priority] ?? 99);
         // due-date: tasks without a due date sort last
-        const aDue = a.due_date ? new Date(a.due_date).getTime() : Number.POSITIVE_INFINITY;
-        const bDue = b.due_date ? new Date(b.due_date).getTime() : Number.POSITIVE_INFINITY;
+        const aDue = a.due_date ? taskDateLocal(a.due_date).getTime() : Number.POSITIVE_INFINITY;
+        const bDue = b.due_date ? taskDateLocal(b.due_date).getTime() : Number.POSITIVE_INFINITY;
         return aDue - bDue;
       });
-  }, [tasks, searchQuery, statusFilter, priorityFilter, projectFilter, assigneeFilter, sortBy, scope, userProfile?.id]);
+  }, [tasks, searchQuery, statusFilter, priorityFilter, projectFilter, assigneeFilter, sortBy, scope, dueFilter, userProfile?.id]);
 
   // Sheet members in the shape TaskDetailSheet has always consumed.
   const sheetMembers = teamMembers.map((m) => ({
@@ -344,7 +358,8 @@ export default function Tasks() {
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
   const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
-  const hasTaskFilters = Boolean(searchQuery.trim()) || projectFilter !== "All" || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
+  const hasNarrowingFilters = dueFilter !== "all" || Boolean(searchQuery.trim()) || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
+  const hasTaskFilters = hasNarrowingFilters || projectFilter !== "All";
   const emptyMine = !hasTaskFilters && scope === "mine";
   const emptyOverdue = !hasTaskFilters && scope === "overdue";
   const emptyWorkspace = !hasTaskFilters && scope === "all";
@@ -362,7 +377,7 @@ export default function Tasks() {
               <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{scope === "mine" || scope === "overdue" ? "My Tasks" : "Tasks"}</h1>
               {projectName && <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">{projectName}</p>}
             </div>
-          <Dialog open={isAddOpen} onOpenChange={openTaskForm}>
+          <Dialog open={isAddOpen || linkedCreate} onOpenChange={openTaskForm}>
             <DialogTrigger asChild>
               <Button className="shrink-0 rounded-full" aria-label="New Task">
                 <Plus className="mr-1 h-4 w-4" /> New task
@@ -474,13 +489,17 @@ export default function Tasks() {
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
           <div className="relative w-full min-[620px]:min-w-[155px] min-[620px]:flex-1 sm:max-w-xs">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
+            <Input aria-label="Search tasks" placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
           </div>
           <select value={projectFilter} onChange={(e) => setFilter("project", e.target.value)} className={`${selectClass} min-w-0 flex-1 min-[620px]:flex-none min-[620px]:max-w-[210px]`} aria-label="Filter by project">
             <option value="All">All Projects</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
+          </select>
+          <select aria-label="Filter by due date" value={dueFilter} onChange={(event) => setFilter("due", event.target.value)}
+            className={`${selectClass} min-w-0 flex-1 min-[620px]:flex-none`}>
+            {taskDueFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           <Button variant="outline" className="rounded-full" aria-expanded={showFilters} aria-controls="task-filters" onClick={() => setShowFilters(!showFilters)}>
             <SlidersHorizontal className="h-4 w-4 sm:mr-2" /><span className="sr-only sm:not-sr-only">Filters</span>{advancedCount > 0 ? ` (${advancedCount})` : ""}
@@ -564,19 +583,20 @@ export default function Tasks() {
           ) : filteredTasks.length === 0 ? (
             <div className="space-y-2 p-8 text-center">
               <p className="font-semibold">{
-                scope === "review" ? "Nothing waiting for review"
+                scope === "review" && !hasNarrowingFilters ? "Nothing waiting for review"
                   : emptyMine ? "No tasks assigned to you yet"
                   : emptyOverdue ? "No overdue tasks"
                   : emptyWorkspace ? "No tasks yet"
                   : "No tasks match this view"
               }</p>
               <p className="text-sm text-muted-foreground">{
-                scope === "review" ? "Tasks appear here when they’re sent to review."
+                scope === "review" && !hasNarrowingFilters ? "Tasks appear here when they’re sent to review."
                   : emptyMine ? "When someone assigns you a task, it will show up here."
                   : emptyOverdue ? "Nothing assigned to you is past its due date."
                   : emptyWorkspace ? "Create a task to get started."
                   : "Change your filters or create a task to get started."
               }</p>
+              {dueFilter !== "all" && <Button size="sm" variant="outline" onClick={() => setFilter("due", "all")}>Clear due date filter</Button>}
               {emptyMine && <Button size="sm" variant="outline" onClick={() => selectScope("all")}>See all tasks</Button>}
               {emptyOverdue && <Button size="sm" variant="outline" onClick={() => selectScope("mine")}>See my tasks</Button>}
             </div>

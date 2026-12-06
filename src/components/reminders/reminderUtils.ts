@@ -47,8 +47,8 @@ export const REMINDER_COLORS: Record<ReminderColorKey, { label: string; bar: str
   error: { label: "Error", bar: "bg-destructive", swatch: "bg-destructive", soft: "bg-destructive/10 text-destructive" },
   // No dedicated success/warning tokens exist in the M3 token set; these use
   // the same emerald/amber state hues as the rest of the app (e.g. InviteStatusChip).
-  success: { label: "Success", bar: "bg-emerald-600", swatch: "bg-emerald-600", soft: "bg-emerald-500/10 text-emerald-600" },
-  warning: { label: "Warning", bar: "bg-amber-500", swatch: "bg-amber-500", soft: "bg-amber-500/10 text-amber-600" },
+  success: { label: "Success", bar: "bg-emerald-600", swatch: "bg-emerald-600", soft: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-600" },
+  warning: { label: "Warning", bar: "bg-amber-500", swatch: "bg-amber-500", soft: "bg-amber-500/10 text-amber-800 dark:text-amber-600" },
 };
 
 export const REMINDER_COLOR_KEYS = Object.keys(REMINDER_COLORS) as ReminderColorKey[];
@@ -110,4 +110,12 @@ export function reminderBucket(r: Reminder, now = new Date()): ReminderBucket {
     return "snoozed";
   }
   return reminderDueDateTime(r).getTime() < now.getTime() ? "overdue" : "upcoming";
+}
+
+
+export type SnoozePreset = "hour" | "tomorrow";
+
+export function reminderSnoozeUntil(preset: SnoozePreset, now = new Date()): Date {
+  if (preset === "hour") return new Date(now.getTime() + 60 * 60 * 1000);
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9);
 }

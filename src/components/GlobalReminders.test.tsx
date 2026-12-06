@@ -29,3 +29,29 @@ describe("in-app reminder consent", () => {
     expect(reminder.mark).toHaveBeenCalledWith("sample-schedule");
   });
 });
+
+describe("queued reminders read the current state", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["Completed", "Deleted", "Snoozed"])("does not fire at the old time when %s", async status => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const row = {
+      id: "queued-test", title: "Queued reminder", status: "Upcoming", due_date: "2026-12-06",
+      schedules: [{ id: "queued-schedule", notify_at: new Date(now + 1_000).toISOString() }],
+    };
+    reminder.list.mockResolvedValue([row]);
+    render(<GlobalReminders />);
+    await vi.advanceTimersByTimeAsync(0);
+    reminder.list.mockResolvedValue(status === "Deleted" ? [] : [{
+      ...row, status, snoozed_until: new Date(now + 3_000).toISOString(),
+    }]);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(reminder.toast).not.toHaveBeenCalled();
+    if (status === "Snoozed") {
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(reminder.toast).toHaveBeenCalledOnce();
+      expect(reminder.mark).toHaveBeenCalledWith("queued-schedule");
+    }
+  });
+});

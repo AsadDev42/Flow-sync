@@ -18,6 +18,8 @@ import {
   REMINDER_COLOR_KEYS,
   resolveReminderColorKey,
   reminderBucket,
+  reminderSnoozeUntil,
+  type SnoozePreset,
   type Reminder,
   type ReminderColorKey,
   type ReminderBucket,
@@ -84,31 +86,7 @@ function ReminderWorkspace() {
     setLoadError(null);
     try {
       const data = (await db.reminders.list(activeWorkspace.id, userProfile.id)) as Reminder[];
-      const now = Date.now();
-
-      // Lazy status flip: a snooze whose snoozed_until has passed belongs
-      // back in Upcoming/Overdue. The bucket logic already treats it that
-      // way at render time; persist the flip so the stored status catches up.
-      const expiredSnoozes = data.filter(
-        (r) => r.status === "Snoozed" && r.snoozed_until && new Date(r.snoozed_until).getTime() <= now
-      );
-      if (expiredSnoozes.length > 0) {
-        const results = await Promise.allSettled(
-          expiredSnoozes.map((r) => db.reminders.update(r.id, { status: "Upcoming", snoozed_until: null }))
-        );
-        const failed = results.filter((res) => res.status === "rejected").length;
-        if (failed > 0) {
-          toast.error(`Could not restore ${failed} expired snoozed reminder${failed > 1 ? "s" : ""} — please retry.`);
-        }
-        const flippedIds = new Set(
-          expiredSnoozes.filter((_, i) => results[i].status === "fulfilled").map((r) => r.id)
-        );
-        setReminders(
-          data.map((r) => (flippedIds.has(r.id) ? { ...r, status: "Upcoming" as const, snoozed_until: null } : r))
-        );
-      } else {
-        setReminders(data);
-      }
+      setReminders(data);
     } catch (err) {
       console.error(err);
       setLoadError(errMessage(err));
@@ -240,16 +218,29 @@ function ReminderWorkspace() {
     }
   };
 
-  const handleSnooze = async (id: string, hours: number) => {
+  const handleSnooze = async (id: string, preset: SnoozePreset) => {
     try {
-      const untilISO = new Date(Date.now() + hours * 3600000).toISOString();
+      const untilISO = reminderSnoozeUntil(preset).toISOString();
       await db.reminders.snooze(id, untilISO);
       setReminders((prev) =>
         prev.map((r) => (r.id === id ? { ...r, status: "Snoozed" as const, snoozed_until: untilISO } : r))
       );
+      if (activeTab !== "all") setActiveTab("snoozed");
       toast.success("Reminder snoozed");
     } catch (err) {
       toast.error("Error snoozing reminder: " + errMessage(err));
+    }
+  };
+
+  const handleResume = async (item: Reminder) => {
+    try {
+      const resumed = { ...item, status: "Upcoming" as const, snoozed_until: null };
+      await db.reminders.update(item.id, { status: resumed.status, snoozed_until: null });
+      setReminders((previous) => previous.map((r) => r.id === resumed.id ? resumed : r));
+      if (activeTab !== "all") setActiveTab(reminderBucket(resumed));
+      toast.success("Snooze ended");
+    } catch (err) {
+      toast.error("Could not end snooze: " + errMessage(err));
     }
   };
 
@@ -357,7 +348,8 @@ function ReminderWorkspace() {
       onComplete={() => handleComplete(item.id)}
       onEdit={() => openEdit(item)}
       onDelete={() => handleDelete(item.id)}
-      onSnooze={(hours) => handleSnooze(item.id, hours)}
+      onSnooze={(preset) => handleSnooze(item.id, preset)}
+      onResume={() => handleResume(item)}
       onDuplicate={() => handleDuplicate(item)}
     />
   );
@@ -370,8 +362,6 @@ function ReminderWorkspace() {
         <p className="font-semibold">{searchQuery || filterCategory !== "All" ? "No matches" : emptyMessage}</p>
         {(searchQuery || filterCategory !== "All") ? (
           <Button variant="ghost" className="mt-2" onClick={() => { setSearchQuery(""); setFilterCategory("All"); }}>Clear filters</Button>
-        ) : bucket === "upcoming" ? (
-          <Button variant="outline" className="mt-3" onClick={() => { resetForm(); setIsDialogOpen(true); }}>Create a reminder</Button>
         ) : null}
       </div>
     ) : (
@@ -426,7 +416,6 @@ function ReminderWorkspace() {
             Browser notifications are blocked for this site. To enable them, allow notifications in your
             browser&apos;s site settings, then reload this page.
           </p>
-          <Button size="sm" variant="outline" onClick={enableNotifications}>Enable browser notifications</Button>
         </div>
       )}
       {notifPermission === "unsupported" && (

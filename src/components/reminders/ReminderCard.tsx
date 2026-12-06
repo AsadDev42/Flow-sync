@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Calendar as CalendarIcon, Clock, Check, MoreVertical, Trash2, Edit, Plus, Repeat, AlarmClock } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
-import type { Reminder } from "./reminderUtils";
+import type { Reminder, SnoozePreset } from "./reminderUtils";
 import { reminderBucket, reminderColorClasses, reminderDueDateTime } from "./reminderUtils";
 
 
@@ -18,11 +18,12 @@ interface ReminderCardProps {
   onComplete: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onSnooze: (hours: number) => void;
+  onSnooze: (preset: SnoozePreset) => void;
+  onResume: () => void;
   onDuplicate: () => void;
 }
 
-export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, onSnooze, onDuplicate }: ReminderCardProps) {
+export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, onSnooze, onResume, onDuplicate }: ReminderCardProps) {
   const reduceMotion = useReducedMotion();
   const colors = reminderColorClasses(reminder.color);
   const bucket = reminderBucket(reminder);
@@ -60,12 +61,9 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {!isCompleted && (
-                <DropdownMenuItem onClick={onComplete}><Check className="w-4 h-4 mr-2" /> Mark Complete</DropdownMenuItem>
-              )}
-              {!isCompleted && (
                 <>
-                  <DropdownMenuItem onClick={() => onSnooze(1)}><Clock className="w-4 h-4 mr-2" /> Snooze 1 Hour</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onSnooze(24)}><Clock className="w-4 h-4 mr-2" /> Snooze Tomorrow</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onSnooze("hour")}><Clock className="w-4 h-4 mr-2" /> Snooze 1 hour</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onSnooze("tomorrow")}><Clock className="w-4 h-4 mr-2" /> Snooze until tomorrow, 9 AM</DropdownMenuItem>
                 </>
               )}
               <DropdownMenuItem onClick={onEdit}><Edit className="w-4 h-4 mr-2" /> Edit</DropdownMenuItem>
@@ -102,6 +100,9 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
             <Button asChild variant="ghost" size="sm" className="min-h-10">
               <Link to={reminderCalendarPath(reminder.id, reminder.due_date)}>View on Calendar</Link>
             </Button>
+            {bucket === "snoozed" && (
+              <Button variant="ghost" size="sm" className="min-h-10" onClick={onResume}>End snooze</Button>
+            )}
             <Button variant="ghost" size="sm" className="min-h-10" onClick={onComplete}>
               <Check aria-hidden className="mr-1.5 h-4 w-4" /> Complete
             </Button>

@@ -1,3 +1,4 @@
+import { openAssignmentsByMember, projectsNeedingAttention } from "@/components/dashboard/dashboardItems";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
 import StartHereGuide from "@/components/dashboard/StartHereGuide";
@@ -40,17 +41,17 @@ interface WidgetConfig {
 const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize; allowedRoles: UserRole[] }> = {
   kpis: { title: "Executive Overview", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin'] },
   ai: { title: "AI Workspace Summary", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
-  action_center: { title: "Action Center", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
-  my_work: { title: "My Work Today", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
-  schedule: { title: "Upcoming Schedule", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  action_center: { title: "Projects needing attention", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  my_work: { title: "Assigned tasks", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  schedule: { title: "Schedule", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
   project_health: { title: "Project Health", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
-  team_capacity: { title: "Team Capacity", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager'] },
+  team_capacity: { title: "Team workload", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager'] },
   recent_activity: { title: "Recent Activity", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
   recent_files: { title: "Recent Files", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
   recent_messages: { title: "Recent Messages", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
   time_tracker: { title: "Active Timers", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
-  db_health: { title: "Database Health", defaultSize: "xl", allowedRoles: ['Super Admin'] },
-  reminders: { title: "Upcoming Reminders", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  db_health: { title: "Data connectivity", defaultSize: "xl", allowedRoles: ['Super Admin'] },
+  reminders: { title: "Upcoming reminders", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
   leave_approvals: { title: "Leave Approvals", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
 };
 
@@ -365,12 +366,12 @@ function WorkspaceDashboard() {
   const renderWidgetContent = (id: WidgetId) => {
     switch(id) {
       case 'kpis': return <KPIWidget data={data.kpis} />;
-      case 'ai': return <AIWidget data={data} workspaceId={activeWorkspace?.id} />;
-      case 'action_center': return <ActionCenterWidget projects={data.projects} navigate={navigate} />;
+      case 'ai': return <AIWidget workspaceId={activeWorkspace?.id} />;
+      case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} navigate={navigate} />;
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
-      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} navigate={navigate} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks} navigate={navigate} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
       case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
@@ -540,7 +541,7 @@ function KPIWidget({ data }: { data: any }) {
   );
 }
 
-function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
+function AIWidget({ workspaceId }: { workspaceId?: string }) {
   const [insight, setInsight] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const generate = async () => {
@@ -551,7 +552,7 @@ function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
       const res = await askAssistant('What needs my attention today?', { workspaceId, userId: user?.id ?? '' });
       setInsight(res.text);
     } catch(e) {
-      setInsight("AI is currently unavailable.");
+      setInsight("Could not load the summary. Try refreshing.");
     }
     setLoading(false);
   };
@@ -564,42 +565,43 @@ function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
       <div className="flex items-center justify-between mb-4 relative z-10">
         <div>
           <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
-          {assistantMode() === 'local-demo' && <p className="text-xs text-muted-foreground mt-1">From live workspace data (demo assistant)</p>}
+          {assistantMode() === 'local-demo' && <p className="text-xs text-muted-foreground mt-1">Sample summary based on this workspace</p>}
         </div>
         <Button variant="ghost" size="icon" aria-label="Refresh workspace summary" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
           <Activity className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
       <div className="flex-1 flex items-center relative z-10">
-        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-sm text-foreground/90 font-medium leading-relaxed whitespace-pre-wrap">{insight || "Click refresh to generate AI insights."}</p>}
+        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-sm text-foreground/90 font-medium leading-relaxed whitespace-pre-wrap">{insight || "Refresh to summarize this workspace."}</p>}
       </div>
     </Card>
   );
 }
 
-function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate: any }) {
+function ActionCenterWidget({ projects, available, navigate }: { projects: any[], available: boolean, navigate: any }) {
+  const attention = projectsNeedingAttention(projects);
   return (
-    <Card className="glass-panel rounded-2xl h-full flex flex-col">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between">
-        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase">Action Center</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">View All</Button>
+    <Card className="glass-panel flex h-full flex-col rounded-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 p-5">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+          <AlertCircle aria-hidden="true" className="h-4 w-4 text-muted-foreground" /> Projects needing attention
+        </h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="h-8 text-xs">All projects</Button>
       </div>
-      <ScrollArea className="flex-1 p-5">
-        {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No active projects.</div> : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {projects.slice(0, 6).map((item) => (
-              <Link key={item.id} to={widgetRecord("/projects", { project: item.id })} className={`block min-w-0 rounded-xl border border-border/50 bg-background/50 p-4 transition-colors hover:border-primary/50 group ${widgetLinkFocus}`}>
-                <div className="flex items-start justify-between mb-3">
-                  <div className="p-2 rounded-lg bg-primary/10"><AlertCircle className="w-4 h-4 text-primary" /></div>
-                  <Badge variant="outline" className="text-[10px] uppercase">{item.status}</Badge>
-                </div>
-                <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-1">{item.name}</h3>
-                <div className="w-full h-1.5 bg-muted rounded-full mt-3 overflow-hidden">
-                  <div className="h-full bg-primary" style={{ width: `${item.progress || 0}%` }} />
-                </div>
-              </Link>
+      <ScrollArea className="flex-1">
+        {attention.length === 0 ? (
+          <p className="p-5 text-sm text-muted-foreground">{!available ? "Could not load projects." : projects.length ? "No projects are past due or on hold." : "No projects to review."}</p>
+        ) : (
+          <ul className="divide-y divide-border/50">
+            {attention.slice(0, 6).map(({ project, reason }) => (
+              <li key={project.id}>
+                <Link to={widgetRecord("/projects", { project: project.id })} className={`flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-muted/40 ${widgetLinkFocus}`}>
+                  <span className="min-w-0 break-words font-medium text-foreground">{project.name}</span>
+                  <Badge variant={reason === "Past due" ? "destructive" : "outline"} className="shrink-0">{reason}</Badge>
+                </Link>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </ScrollArea>
     </Card>
@@ -607,7 +609,7 @@ function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate:
 }
 
 function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any[], navigate: any, setTasks: any }) {
-  const tasks = assignedTasks.filter((task) => !isDoneTask(task));
+  const tasks = assignedTasks.filter((task) => !task.is_archived && !isDoneTask(task));
   const handleComplete = async (e: React.MouseEvent, task: any) => {
     e.stopPropagation();
     try {
@@ -622,12 +624,12 @@ function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between">
-        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><CheckSquare className="w-4 h-4" /> My Work Today</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/tasks?scope=mine')} className="text-xs h-8">View Tasks</Button>
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><CheckSquare className="w-4 h-4" /> Assigned tasks</h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/tasks?scope=mine')} className="text-xs h-8">My tasks</Button>
       </div>
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border/50">
-          {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">All caught up!</div> : tasks.slice(0, 10).map((task) => (
+          {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No open tasks assigned to you.</div> : tasks.slice(0, 10).map((task) => (
             <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group">
               <div className="flex min-w-0 w-full items-start gap-3">
                 <Button variant="outline" size="icon" className="h-9 w-9 shrink-0 rounded-md border-border text-muted-foreground hover:text-primary hover:border-primary" aria-label={`Complete ${task.title}`} onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
@@ -676,7 +678,7 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between">
         <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Activity className="w-4 h-4" /> Project Health</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">View All</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">All projects</Button>
       </div>
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
@@ -698,29 +700,26 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
   );
 }
 
-function TeamCapacityWidget({ team, tasks, navigate }: { team: any[], tasks: any[], navigate: any }) {
-  const getWorkload = (memberId: string) => {
-    const count = tasks.filter(t => t.assignee_id === memberId && t.status !== 'Completed').length;
-    if (count > 10) return { label: 'Overloaded', color: 'bg-destructive', width: '90%' };
-    if (count > 5) return { label: 'At Capacity', color: 'bg-primary', width: '70%' };
-    return { label: 'Available', color: 'bg-muted-foreground', width: '30%' };
-  };
+function TeamCapacityWidget({ team, tasks, available, navigate }: { team: any[], tasks: any[], available: boolean, navigate: any }) {
+  const totals = openAssignmentsByMember(tasks);
+  const busiest = team
+    .map((member) => ({ member, count: totals.get(member.profile_id ?? member.user_id) ?? 0 }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6);
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between">
         <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Users className="w-4 h-4" /> Team Workload</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/settings?tab=team')} className="text-xs h-8">Manage</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/settings?tab=team')} className="text-xs h-8">Team directory</Button>
       </div>
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
-          {team.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No team members.</div> : team.slice(0, 6).map((member, i) => {
-            const workload = getWorkload(member.profile_id);
+          {!available ? <p className="text-sm text-muted-foreground">Could not load assigned tasks.</p> : team.length === 0 ? <p className="text-sm text-muted-foreground">No team members.</p> : busiest.map(({ member, count }) => {
             return (
-              <div key={i} className="flex items-center gap-3">
+              <div key={member.profile_id ?? member.user_id} className="flex items-center gap-3">
                 <Avatar className="w-8 h-8"><AvatarImage src={member.profiles?.avatar_url} /><AvatarFallback>{member.profiles?.name?.substring(0, 2).toUpperCase()}</AvatarFallback></Avatar>
                 <div className="flex-1 min-w-0">
-                  <div className="flex justify-between items-center mb-1"><p className="text-sm font-medium truncate">{member.profiles?.name || 'User'}</p><span className="text-[10px] text-muted-foreground">{workload.label}</span></div>
-                  <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden"><div className={`h-full ${workload.color}`} style={{ width: workload.width }} /></div>
+                  <div className="flex justify-between items-center gap-2"><p className="text-sm font-medium truncate">{member.profiles?.name || 'Team member'}</p><span className="shrink-0 text-xs text-muted-foreground tabular-nums">{count} open</span></div>
                 </div>
               </div>
             )
@@ -810,11 +809,11 @@ function TimeTrackerWidget({ timers, todaySeconds, navigate }: { timers: any[], 
             <p className="text-xs text-muted-foreground mt-1">Today: {formatHM(todaySeconds)}</p>
           )}
         </div>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/time-tracker')} className="text-xs h-8">Open</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/time-tracker')} className="text-xs h-8">{hasTimers ? "Time tracker" : "Start tracking"}</Button>
       </div>
       {visible.length === 0 ? (
         <div className="flex-1 p-5 flex flex-col items-center justify-center">
-          <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><p className="text-xs text-muted-foreground mb-3">No time is being tracked right now.</p><Button size="sm" onClick={() => navigate('/time-tracker')}>Start tracking</Button></div>
+          <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p></div>
         </div>
       ) : (
         <div className="flex-1 p-5">
@@ -910,7 +909,7 @@ function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any
         <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2">
           <BellRing className="w-4 h-4" /> Upcoming Reminders
         </h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/reminders')} className="text-xs h-8">View All</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/reminders')} className="text-xs h-8">All reminders</Button>
       </div>
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border/50">

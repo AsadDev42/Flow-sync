@@ -54,9 +54,9 @@ def time_to_report(page, base):
     goal, completed = "Sample operations: plan today", "Sample operations: finished today"
     page.get_by_label("Goals *", exact=True).fill(goal)
     page.get_by_label("Priorities *", exact=True).fill("Verify day log routing")
-    page.get_by_role("button", name="Submit SOD", exact=True).click()
+    page.get_by_role("button", name="Submit start-of-day log", exact=True).click()
     page.get_by_label("Completed *", exact=True).fill(completed)
-    page.get_by_role("button", name="Submit EOD", exact=True).click()
+    page.get_by_role("button", name="Submit end-of-day log", exact=True).click()
     page.get_by_role("link", name="View today’s report", exact=True).click()
     expect(page.get_by_role("heading", name=re.compile(r"^Details for "))).to_be_visible()
     expect(page.get_by_text(goal, exact=True)).to_be_visible()

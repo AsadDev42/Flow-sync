@@ -1177,7 +1177,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Record advance</DialogTitle>
-            <DialogDescription>An advance is paid out now and recovered from later payroll runs.</DialogDescription>
+            <DialogDescription>Record an advance already paid to the employee and recovered from later payroll runs.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="grid gap-2">

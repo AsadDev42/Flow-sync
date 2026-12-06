@@ -2,10 +2,10 @@ import { ChannelThreadDrawer } from "@/components/chat/ChannelThreadDrawer";
 import { indexThreads } from "@/components/chat/channelThread";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
-import type { SavedMessage } from "@/components/chat/later";
+import { savedMessagePath, type SavedChatMessage } from "@/components/chat/later";
 import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Input } from "@/components/ui/input";
@@ -85,6 +85,7 @@ export default function Channels() {
     setMessageSearch("");
   }, [activeChat?.id]);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const navigate = useNavigate();
   const later = useChatLater(activeWorkspace?.id ?? "", currentUser?.id === userProfile?.id ? currentUser?.id ?? "" : "", "channel");
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
@@ -583,10 +584,10 @@ export default function Channels() {
     const parts = text.split(/(@\w+|https?:\/\/[^\s]+)/g);
     return parts.map((part, i) => {
       if (part.startsWith('@')) {
-        return <span key={i} className="text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
+        return <span key={i} className="text-primary dark:text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-accent hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary dark:text-accent hover:underline">{part}</a>;
       }
       return part;
     });
@@ -648,14 +649,27 @@ export default function Channels() {
   const isUnreadChannel = (channel: any) => !channel.is_archived && channel.id !== activeChat?.id && (unreadCounts[channel.id] || 0) > 0;
   const visibleChannels = channels.filter((channel) => !channel.is_archived &&
     (!unreadOnly || isUnreadChannel(channel)) && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
-  const openSaved = async (row: SavedMessage) => {
+  const openSaved = async (row: SavedChatMessage) => {
     const workspaceId = activeWorkspace?.id;
-    const channel = channels.find((item) => item.id === row.conversationId && !item.is_archived);
-    if (!workspaceId || !channel || !await canOpenSavedMessage(workspaceId, currentUser?.id, "channel", row)) {
+    if (recordingState !== "idle") {
+      toast.info("Finish or cancel your recording before opening a saved message.");
+      return false;
+    }
+    if (!workspaceId || !await canOpenSavedMessage(workspaceId, currentUser?.id, row.kind, row)) {
       toast.error("This saved message is no longer available to you.");
       return false;
     }
-    if (currentWorkspaceId.current !== workspaceId || !openChannel(channel)) return false;
+    if (currentWorkspaceId.current !== workspaceId) return false;
+    if (row.kind !== "channel") {
+      navigate(savedMessagePath(row));
+      return true;
+    }
+    const channel = channels.find((item) => item.id === row.conversationId && !item.is_archived);
+    if (!channel) {
+      toast.error("This saved message is no longer available to you.");
+      return false;
+    }
+    if (!openChannel(channel)) return false;
     setMessageSearch("");
     setMessageSearchOpen(false);
     setParams({ channel: row.conversationId, msg: row.messageId });
@@ -673,9 +687,9 @@ export default function Channels() {
             </div>
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Search channels..." aria-label="Find a channel" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
+              <Input placeholder="Search channels..." aria-label="Find a channel" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-input dark:border-border/50 h-9 text-sm text-foreground rounded-xl" />
             </div>
-            <ChatFocus unreadOnly={unreadOnly} onFilter={(value) => { setUnreadOnly(value); setChannelLimit(40); }} unread={channels.filter(isUnreadChannel).length} later={later} lookup={(id) => channels.find((channel) => channel.id === id && !channel.is_archived)?.name} openMessage={openSaved} />
+            <ChatFocus unreadOnly={unreadOnly} onFilter={(value) => { setUnreadOnly(value); setChannelLimit(40); }} unread={channels.filter(isUnreadChannel).length} later={later} openMessage={openSaved} />
           </div>
 
           <ScrollArea className="flex-1">
@@ -725,14 +739,14 @@ export default function Channels() {
                       key={channel.id}
                       aria-current={activeChat?.id === channel.id ? "true" : undefined}
                       onClick={() => openChannel(channel)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === channel.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === channel.id ? 'bg-accent/10 text-primary dark:text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                     >
                       <span className="flex items-center">
-                        <Hash className={`h-4 w-4 mr-2 ${activeChat?.id === channel.id ? 'text-accent' : 'text-muted-foreground'}`} />
+                        <Hash className={`h-4 w-4 mr-2 ${activeChat?.id === channel.id ? 'text-primary dark:text-accent' : 'text-muted-foreground'}`} />
                         <span className={unread > 0 ? 'font-bold text-foreground' : ''}>{channel.name}</span>
                       </span>
                       {unread > 0 && (
-                        <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-accent text-white border-0">{unread}</Badge>
+                        <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground dark:bg-accent dark:text-white border-0">{unread}</Badge>
                       )}
                     </button>
                     );
@@ -869,10 +883,10 @@ export default function Channels() {
                       <div className="flex w-full min-w-0 max-w-[85%] flex-col items-start">
                         <div className="flex items-baseline gap-2 mb-1 px-1">
                           <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
-                          <span className="text-[11px] text-muted-foreground">{msg.time}</span>
+                          <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
                         </div>
                         <div className={`max-w-full p-3.5 rounded-2xl shadow-sm border [overflow-wrap:anywhere] ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
-                          {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
+                          {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-800 dark:text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
                           {msg.replyTo && (
                             <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg border-l-2 border-primary text-xs">
                               <span className="font-semibold">{msg.replyTo.user}:</span> <span className="text-muted-foreground">{msg.replyTo.content}</span>
@@ -1001,7 +1015,7 @@ export default function Channels() {
                       ))}
                     </div>
                   )}
-                  <div className="flex flex-col bg-background border border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all overflow-hidden">
+                  <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                     {recordingState === 'idle' ? (
                       <Input 
                         value={newMessage}
@@ -1110,19 +1124,20 @@ export default function Channels() {
             {activeTab === 'tasks' && (
               <div className="flex-1 p-6 overflow-y-auto bg-background">
                 <div className="flex items-center justify-between mb-6">
-                  <h3 className="text-lg font-[700] text-foreground">Channel Tasks</h3>
-                  <Button onClick={() => toast.info("Go to Tasks page to create tasks for this workspace")} className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Create Task</Button>
+                  <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
+                  <Button asChild className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
                 </div>
                 {workspaceTasks.length === 0 ? (
                   <div className="p-12 text-center text-muted-foreground border border-dashed border-border/50 rounded-2xl">No tasks in this workspace yet.</div>
                 ) : (
                   <div className="space-y-2">
-                    {workspaceTasks.map((t: any) => (
-                      <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border border-border/50 bg-card">
+                    {workspaceTasks.slice(0, 8).map((t: any) => (
+                      <Link to={`/tasks?task=${encodeURIComponent(t.id)}`} key={t.id} className="flex gap-2 hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary items-center justify-between p-3 rounded-xl border border-border/50 bg-card">
                         <div><p className="text-sm font-medium text-foreground">{t.title}</p><p className="text-xs text-muted-foreground">{t.projects?.name || ''}{t.profiles?.name ? ` · ${t.profiles.name}` : ''}</p></div>
                         <Badge variant="secondary" className="text-xs">{t.status || 'To Do'}</Badge>
-                      </div>
+                      </Link>
                     ))}
+                    <Button asChild variant="ghost" size="sm"><Link to="/tasks">View all workspace tasks</Link></Button>
                   </div>
                 )}
               </div>

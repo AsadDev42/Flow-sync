@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
 
 
-def save_reopen_remove(page, *, kind, body, back_label, route_key):
+def save_message(page, kind, body):
     row = page.locator(f'[id^="{kind}"]').filter(has_text=body)
     expect(row).to_be_visible()
     row.hover()
@@ -24,6 +24,11 @@ def save_reopen_remove(page, *, kind, body, back_label, route_key):
       .map(([, value]) => value)""")
     assert keys and body not in str(keys), keys
     assert all(set(row) == {"messageId", "conversationId"} for value in keys for row in json.loads(value))
+    return row
+
+
+def save_reopen_remove(page, *, kind, body, back_label, route_key, keep=False):
+    row = save_message(page, kind, body)
     button = page.get_by_role("button", name=back_label, exact=True)
     if button.is_visible():
         button.click()
@@ -37,12 +42,61 @@ def save_reopen_remove(page, *, kind, body, back_label, route_key):
     expect(row).to_have_attribute("data-linked-message", "true")
     page.reload()
     expect(row).to_have_attribute("data-linked-message", "true")
+    if keep:
+        return params["msg"][0]
     if button.is_visible():
         button.click()
     page.get_by_role("button", name=re.compile(r"^Later(?: ?[0-9]+)?$")).click()
     dialog.get_by_role("button", name="Remove saved message 1", exact=True).click()
     expect(dialog.get_by_text("Nothing saved yet.", exact=False)).to_be_visible()
     dialog.get_by_role("button", name="Close", exact=True).click()
+
+
+def open_later(page, back_label):
+    back = page.get_by_role("button", name=back_label, exact=True)
+    if back.is_visible():
+        back.click()
+    page.get_by_role("button", name=re.compile(r"^Later(?: ?[0-9]+)?$")).click()
+    return page.get_by_role("dialog", name="Saved for later", exact=True)
+
+
+def cross_type(page, base, dm_message_id):
+    # Existing exact-reopen tests already created both source conversations.
+    page.goto(base + "channels")
+    page.get_by_role("button", name="later-demo", exact=False).first.click()
+    channel_body = "Sample channel content"
+    channel_row = save_message(page, "channel-message-", channel_body)
+    channel_message_id = channel_row.get_attribute("id").removeprefix("channel-message-")
+
+    page.goto(base + "messages")
+    dialog = open_later(page, "Back to conversations")
+    expect(dialog.get_by_role("button", name="Open saved message", exact=False)).to_have_count(2)
+    expect(dialog.get_by_text(channel_body)).to_have_count(0)
+    dialog.get_by_role("button", name="Direct messages", exact=True).click()
+    expect(dialog.get_by_role("button", name="Open saved message", exact=False)).to_have_count(1)
+    dialog.get_by_role("button", name="Channels", exact=True).click()
+    dialog.get_by_role("button", name="Open saved message", exact=False).click()
+    expect(dialog).not_to_be_visible()
+    assert "/channels?" in page.url
+    expect(page.locator(f"#channel-message-{channel_message_id}")).to_have_attribute("data-linked-message", "true")
+
+    dm_body = "Private sample content that should not be saved"
+    page.goto(base + "channels")
+    dialog = open_later(page, "Back to channels")
+    expect(dialog.get_by_role("button", name="Open saved message", exact=False)).to_have_count(2)
+    expect(dialog.get_by_text(dm_body)).to_have_count(0)
+    dialog.get_by_role("button", name="Direct messages", exact=True).click()
+    expect(dialog.get_by_role("button", name="Open saved message", exact=False)).to_have_count(1)
+    dialog.get_by_role("button", name="Open saved message", exact=False).click()
+    expect(dialog).not_to_be_visible()
+    assert "/messages?" in page.url
+    expect(page.locator(f"#dm-{dm_message_id}")).to_have_attribute("data-linked-message", "true")
+    dialog = open_later(page, "Back to conversations")
+    dialog.get_by_role("button", name="Channels", exact=True).click()
+    dialog.get_by_role("button", name="Remove saved message 1", exact=True).click()
+    expect(dialog.get_by_text("No saved channel messages.")).to_be_visible()
+    dialog.get_by_role("button", name="Direct messages", exact=True).click()
+    expect(dialog.get_by_role("button", name="Open saved message", exact=False)).to_have_count(1)
 
 
 def exercise(browser, base, width):
@@ -78,10 +132,11 @@ def exercise(browser, base, width):
     composer = page.get_by_role("textbox", name="Message", exact=True)
     composer.fill("Private sample content that should not be saved")
     composer.press("Enter")
-    save_reopen_remove(page, kind="dm-", body="Private sample content that should not be saved", back_label="Back to conversations", route_key="chat")
+    dm_message_id = save_reopen_remove(page, kind="dm-", body="Private sample content that should not be saved", back_label="Back to conversations", route_key="chat", keep=True)
+    cross_type(page, base, dm_message_id)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
-    print(f"{width}px: channel and DM unread filters, save, exact reopening, reload and removal PASS", flush=True)
+    print(f"{width}px: channel and DM unread filters, save, exact reopening, reload, removal and shared cross-type Later PASS", flush=True)
     context.close()
 
 

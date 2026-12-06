@@ -225,7 +225,7 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
       return <div onClick={openPicker} className="inline-block cursor-pointer">{customTrigger}</div>;
     }
     return (
-      <Button variant="ghost" size="icon" onClick={openPicker} className="text-muted-foreground hover:text-accent hover:bg-accent/10" title="Record Screen">
+      <Button variant="ghost" size="icon" onClick={openPicker} className="text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10" title="Record Screen">
         <MonitorUp className="w-5 h-5" />
       </Button>
     );
