@@ -37,6 +37,12 @@ export interface Database {
       leave_types: { Row: LeaveType; Insert: Partial<LeaveType>; Update: Partial<LeaveType>; Relationships: [] };
       leave_requests: { Row: LeaveRequest; Insert: Partial<LeaveRequest>; Update: Partial<LeaveRequest>; Relationships: [] };
       leave_balances: { Row: LeaveBalance; Insert: Partial<LeaveBalance>; Update: Partial<LeaveBalance>; Relationships: [] };
+      pay_profiles: { Row: PayProfile; Insert: Partial<PayProfile>; Update: Partial<PayProfile>; Relationships: [] };
+      salary_components: { Row: SalaryComponent; Insert: Partial<SalaryComponent>; Update: Partial<SalaryComponent>; Relationships: [] };
+      payroll_runs: { Row: PayrollRun; Insert: Partial<PayrollRun>; Update: Partial<PayrollRun>; Relationships: [] };
+      payroll_items: { Row: PayrollItem; Insert: Partial<PayrollItem>; Update: Partial<PayrollItem>; Relationships: [] };
+      payslips: { Row: Payslip; Insert: Partial<Payslip>; Update: Partial<Payslip>; Relationships: [] };
+      advances: { Row: Advance; Insert: Partial<Advance>; Update: Partial<Advance>; Relationships: [] };
       integrations: { Row: IntegrationRecord; Insert: Partial<IntegrationRecord>; Update: Partial<IntegrationRecord>; Relationships: [] };
     };
     Views: Record<string, never>;
@@ -515,6 +521,174 @@ export interface LeaveBalanceSummary {
   pending: number;
   remaining: number | null;
   year: number;
+}
+
+// ── Payroll (Phase 4g) ──────────────────────────────────────────────────────
+// Money math lives in src/lib/payroll.ts (pure, mirrors
+// functions/src/payroll.ts). Salary data is Owner/Admin-scoped by RLS.
+
+export interface PayProfile {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  user_id: string;
+  basic_salary: number;
+  currency: string; // default 'PKR'
+  pay_schedule: string; // 'monthly'
+  employment_type?: 'full-time' | 'part-time' | 'contractor' | null;
+  joining_date?: string | null; // 'YYYY-MM-DD'
+  status: 'active' | 'inactive';
+  bank_name?: string | null;
+  bank_account_title?: string | null;
+  bank_account_number?: string | null;
+  effective_from?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  // Repo-enriched (not stored):
+  user_name?: string | null;
+  user_email?: string | null;
+}
+
+export interface SalaryComponent {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  pay_profile_id: string;
+  /** Denormalised owner of the parent pay profile. */
+  user_id: string;
+  name: string;
+  kind: 'earning' | 'deduction';
+  type: 'fixed' | 'percent_of_basic';
+  amount: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** One itemised line on a payroll item / payslip. */
+export interface PayrollItemLine {
+  name: string;
+  kind: 'earning' | 'deduction';
+  type: string;
+  amount: number;
+  computed_amount: number;
+  source: 'structure' | 'one_off';
+}
+
+export interface PayrollRunStatusEntry {
+  status: string;
+  by: string;
+  by_name?: string;
+  at: string;
+  note?: string;
+}
+
+export interface PayrollRun {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  period_start: string; // 'YYYY-MM-DD'
+  period_end: string; // 'YYYY-MM-DD'
+  period_label: string; // e.g. 'December 2026'
+  status: 'draft' | 'finalised' | 'paid';
+  currency: string;
+  working_days: number;
+  overtime_enabled: boolean;
+  overtime_multiplier: number;
+  total_gross: number;
+  total_deductions: number;
+  total_net: number;
+  headcount: number;
+  status_history: PayrollRunStatusEntry[];
+  created_by?: string | null;
+  finalised_by?: string | null;
+  finalised_at?: string | null;
+  paid_by?: string | null;
+  paid_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PayrollItem {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  payroll_run_id: string;
+  pay_profile_id: string;
+  user_id: string;
+  basic_salary: number;
+  earnings: PayrollItemLine[];
+  deductions: PayrollItemLine[];
+  earnings_total: number;
+  deductions_total: number;
+  unpaid_leave_days: number;
+  unpaid_leave_deduction: number;
+  overtime_hours: number;
+  overtime_pay: number;
+  gross: number;
+  total_deductions: number;
+  net: number;
+  currency: string;
+  status: 'pending' | 'paid';
+  paid_at?: string | null;
+  payment_method?: string | null;
+  payment_reference?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  // Repo-enriched (not stored):
+  user_name?: string | null;
+}
+
+export interface Payslip {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  payroll_run_id: string;
+  payroll_item_id: string;
+  user_id: string;
+  period_start: string;
+  period_end: string;
+  period_label: string;
+  currency: string;
+  basic_salary: number;
+  earnings: PayrollItemLine[];
+  deductions: PayrollItemLine[];
+  earnings_total: number;
+  deductions_total: number;
+  unpaid_leave_days: number;
+  unpaid_leave_deduction: number;
+  overtime_hours: number;
+  overtime_pay: number;
+  gross: number;
+  total_deductions: number;
+  net: number;
+  status: 'issued' | 'paid';
+  issued_at: string;
+  paid_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  // Repo-enriched (not stored):
+  user_name?: string | null;
+  workspace_name?: string | null;
+}
+
+export interface Advance {
+  id: string;
+  workspace_id: string;
+  organization_id?: string | null;
+  user_id: string;
+  amount: number;
+  currency: string;
+  reason?: string | null;
+  status: 'recorded' | 'recovered' | 'cancelled';
+  recovered_amount: number;
+  requested_at: string; // 'YYYY-MM-DD'
+  created_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  // Repo-enriched (not stored):
+  user_name?: string | null;
+  /** Computed: amount − recovered_amount. */
+  outstanding?: number;
 }
 
 export interface IntegrationRecord {

@@ -2,9 +2,10 @@ import { db as client } from './backend';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
 import { extractStoragePath } from './storagePaths';
-import type { Reminder, ReminderSchedule, TimeEntry, DailyLog, LeaveType, LeaveRequest, LeaveBalance, LeaveBalanceSummary } from './database.types';
+import type { Reminder, ReminderSchedule, TimeEntry, DailyLog, LeaveType, LeaveRequest, LeaveBalance, LeaveBalanceSummary, PayProfile, SalaryComponent, PayrollRun, PayrollItem, PayrollItemLine, Payslip, Advance } from './database.types';
 import { entryElapsedSeconds, localDateKey } from './time';
 import { DEFAULT_LEAVE_TYPES, computeBalances, computeLeaveDays, findBlockingOverlap, validateLeaveDates } from './leave';
+import { buildRunCsv, componentValue, computePayrollItem, monthPeriod, overtimeHoursForPeriod, summariseItems, trackedHoursInPeriod, unpaidLeaveDaysInPeriod, workingDaysInPeriod } from './payroll';
 
 // ── Shared helpers (Phase 4a) ───────────────────────────────────────────────
 
@@ -1493,6 +1494,479 @@ export const db = {
       }]).select().single();
       if (error) throw error;
       return result as LeaveBalance;
+    }
+  },
+
+  // ── Payroll (Phase 4g) ────────────────────────────────────────────────────
+  // Money math is the pure module in src/lib/payroll.ts (mirrors
+  // functions/src/payroll.ts). Pay profiles / runs / items are Owner/Admin
+  // scoped by RLS; employees only ever read their own payslips.
+  payroll: {
+    profiles: {
+      list: async (workspaceId: string): Promise<PayProfile[]> => {
+        const { data, error } = await client.from('pay_profiles').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: true });
+        if (error) throw error;
+        const { data: profs, error: profError } = await client.from('profiles').select('id, name, full_name, email');
+        if (profError) throw profError;
+        const byId = new Map<string, any>((profs ?? []).map((p: any) => [p.id, p]));
+        return (data ?? []).map((r: any) => ({
+          ...r,
+          user_name: byId.get(r.user_id)?.name ?? byId.get(r.user_id)?.full_name ?? null,
+          user_email: byId.get(r.user_id)?.email ?? null,
+        })) as PayProfile[];
+      },
+      getByUser: async (workspaceId: string, userId: string): Promise<PayProfile | null> => {
+        const all = await db.payroll.profiles.list(workspaceId);
+        return all.find((p) => p.user_id === userId) ?? null;
+      },
+      create: async (data: any): Promise<PayProfile> => {
+        const row = { currency: 'PKR', pay_schedule: 'monthly', status: 'active', ...data };
+        const { data: result, error } = await client.from('pay_profiles').insert([row]).select().single();
+        if (error) throw error;
+        await db.activity.log(result.workspace_id, 'payroll.profile_created', 'pay_profile', result.id, { user_id: result.user_id, basic_salary: result.basic_salary });
+        const enriched = await db.payroll.profiles.getByUser(result.workspace_id, result.user_id);
+        return enriched ?? (result as PayProfile);
+      },
+      update: async (id: string, data: any): Promise<PayProfile> => {
+        const { data: result, error } = await client.from('pay_profiles').update(data).eq('id', id).select();
+        if (error) throw error;
+        if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
+        const updated = result[0];
+        await db.activity.log(updated.workspace_id, 'payroll.profile_updated', 'pay_profile', updated.id, { user_id: updated.user_id, basic_salary: updated.basic_salary });
+        const enriched = await db.payroll.profiles.getByUser(updated.workspace_id, updated.user_id);
+        return enriched ?? (updated as PayProfile);
+      }
+    },
+
+    components: {
+      listForProfile: async (payProfileId: string): Promise<SalaryComponent[]> => {
+        const { data, error } = await client.from('salary_components').select('*').eq('pay_profile_id', payProfileId).order('created_at', { ascending: true });
+        if (error) throw error;
+        return (data ?? []) as SalaryComponent[];
+      },
+      create: async (data: Partial<SalaryComponent> & Record<string, any>): Promise<SalaryComponent> => {
+        const row: Record<string, any> = { ...data };
+        // Callers may omit the scope fields — backfill them from the parent
+        // pay profile so rules-scoped queries always see a complete row.
+        if ((!row.workspace_id || !row.user_id) && row.pay_profile_id) {
+          const { data: profile } = await client.from('pay_profiles').select('workspace_id, organization_id, user_id').eq('id', row.pay_profile_id).maybeSingle();
+          if (profile) {
+            row.workspace_id = row.workspace_id ?? profile.workspace_id;
+            row.organization_id = row.organization_id ?? profile.organization_id ?? null;
+            row.user_id = row.user_id ?? profile.user_id;
+          }
+        }
+        const { data: result, error } = await client.from('salary_components').insert([row]).select().single();
+        if (error) throw error;
+        return result as SalaryComponent;
+      },
+      update: async (id: string, data: Partial<SalaryComponent> & Record<string, any>): Promise<SalaryComponent> => {
+        const { data: result, error } = await client.from('salary_components').update(data).eq('id', id).select();
+        if (error) throw error;
+        if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
+        return result[0] as SalaryComponent;
+      },
+      remove: async (id: string) => {
+        const { error } = await client.from('salary_components').delete().eq('id', id);
+        if (error) throw error;
+      }
+    },
+
+    runs: {
+      list: async (workspaceId: string): Promise<PayrollRun[]> => {
+        const { data, error } = await client.from('payroll_runs').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+        if (error) throw error;
+        return (data ?? []) as PayrollRun[];
+      },
+      get: async (id: string): Promise<PayrollRun | null> => {
+        const { data, error } = await client.from('payroll_runs').select('*').eq('id', id).maybeSingle();
+        if (error) throw error;
+        return (data ?? null) as PayrollRun | null;
+      },
+      items: async (runId: string): Promise<PayrollItem[]> => {
+        const { data, error } = await client.from('payroll_items').select('*').eq('payroll_run_id', runId).order('created_at', { ascending: true });
+        if (error) throw error;
+        const names = await profileNameMap();
+        return (data ?? []).map((r: any) => ({ ...r, user_name: names.get(r.user_id) ?? null })) as PayrollItem[];
+      },
+      createDraft: async (args: {
+        workspaceId: string; organizationId?: string | null;
+        periodStart: string; periodEnd: string;
+        overtimeEnabled: boolean; overtimeMultiplier: number;
+        createdBy: string; createdByName?: string;
+      }): Promise<PayrollRun> => {
+        const { workspaceId, periodStart, periodEnd } = args;
+        const overtimeEnabled = !!args.overtimeEnabled;
+        const overtimeMultiplier = args.overtimeMultiplier ?? 1.5;
+        const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+        const { data: existing, error: existingError } = await client.from('payroll_runs')
+          .select('id').eq('workspace_id', workspaceId).eq('period_start', periodStart);
+        if (existingError) throw existingError;
+        if (existing && existing.length > 0) throw new Error('A payroll run already exists for this period');
+
+        const workingDays = workingDaysInPeriod(periodStart, periodEnd);
+        const periodLabel = monthPeriod(Number(periodStart.slice(0, 4)), Number(periodStart.slice(5, 7))).label;
+
+        const profiles = (await db.payroll.profiles.list(workspaceId)).filter((p) => p.status === 'active');
+
+        // Leave types for the workspace (paid flags), fetched once.
+        const { data: typeRows, error: typeError } = await client.from('leave_types').select('*').eq('workspace_id', workspaceId);
+        if (typeError) throw typeError;
+        const paidByType = new Map<string, boolean>((typeRows ?? []).map((t: any) => [t.id, !!t.paid]));
+
+        const itemPayloads: Record<string, any>[] = [];
+        for (const profile of profiles) {
+          const basic = Number(profile.basic_salary) || 0;
+          const components = await db.payroll.components.listForProfile(profile.id);
+          const earningComps = components.filter((c) => c.kind === 'earning');
+          const deductionComps = components.filter((c) => c.kind === 'deduction');
+          const toLine = (c: SalaryComponent): PayrollItemLine => ({
+            name: c.name, kind: c.kind, type: c.type, amount: Number(c.amount) || 0,
+            computed_amount: round2(componentValue(c, basic)), source: 'structure',
+          });
+
+          const { data: leaveRows, error: leaveError } = await client.from('leave_requests')
+            .select('*').eq('workspace_id', workspaceId).eq('user_id', profile.user_id).eq('status', 'approved');
+          if (leaveError) throw leaveError;
+          const unpaidDays = unpaidLeaveDaysInPeriod(
+            (leaveRows ?? []).map((r: any) => ({ ...r, paid: paidByType.get(r.leave_type_id) })),
+            periodStart, periodEnd,
+          );
+
+          let overtimeHours = 0;
+          if (overtimeEnabled) {
+            const { data: entries, error: entriesError } = await client.from('time_entries')
+              .select('*').eq('workspace_id', workspaceId).eq('user_id', profile.user_id);
+            if (entriesError) throw entriesError;
+            const perEntry = (entries ?? []).map((e: any) => ({
+              dateKey: localDateKey(new Date(e.start_time)),
+              hours: entryElapsedSeconds(e) / 3600,
+            }));
+            overtimeHours = round2(overtimeHoursForPeriod(trackedHoursInPeriod(perEntry, periodStart, periodEnd), workingDays));
+          }
+
+          const result = computePayrollItem({
+            basicSalary: basic, earnings: earningComps, deductions: deductionComps,
+            workingDays, unpaidLeaveDays: unpaidDays, overtimeHours, overtimeMultiplier,
+          });
+          itemPayloads.push({
+            workspace_id: workspaceId,
+            organization_id: args.organizationId ?? profile.organization_id ?? null,
+            pay_profile_id: profile.id,
+            user_id: profile.user_id,
+            basic_salary: result.basicSalary,
+            earnings: earningComps.map(toLine),
+            deductions: deductionComps.map(toLine),
+            earnings_total: result.earningsTotal,
+            deductions_total: result.deductionsTotal,
+            unpaid_leave_days: unpaidDays,
+            unpaid_leave_deduction: result.unpaidLeaveDeduction,
+            overtime_hours: overtimeHours,
+            overtime_pay: result.overtimePay,
+            gross: result.gross,
+            total_deductions: result.totalDeductions,
+            net: result.net,
+            currency: profile.currency ?? 'PKR',
+            status: 'pending',
+          });
+        }
+
+        const totals = summariseItems(itemPayloads as any);
+        const now = new Date().toISOString();
+        const runRow = {
+          workspace_id: workspaceId,
+          organization_id: args.organizationId ?? null,
+          period_start: periodStart,
+          period_end: periodEnd,
+          period_label: periodLabel,
+          status: 'draft',
+          currency: profiles[0]?.currency ?? 'PKR',
+          working_days: workingDays,
+          overtime_enabled: overtimeEnabled,
+          overtime_multiplier: overtimeMultiplier,
+          total_gross: totals.total_gross,
+          total_deductions: totals.total_deductions,
+          total_net: totals.total_net,
+          headcount: totals.headcount,
+          status_history: [{ status: 'draft', by: args.createdBy, by_name: args.createdByName, at: now }],
+          created_by: args.createdBy,
+        };
+        const { data: run, error: runError } = await client.from('payroll_runs').insert([runRow]).select().single();
+        if (runError) throw runError;
+
+        if (itemPayloads.length > 0) {
+          const { error: itemsError } = await client.from('payroll_items')
+            .insert(itemPayloads.map((p) => ({ ...p, payroll_run_id: run.id }))).select();
+          if (itemsError) throw itemsError;
+        }
+
+        await db.activity.log(workspaceId, 'payroll.run_created', 'payroll_run', run.id, {
+          period_label: periodLabel, headcount: totals.headcount, total_net: totals.total_net,
+        });
+        return run as PayrollRun;
+      },
+      updateItemLines: async (itemId: string, lines: { earnings: PayrollItemLine[]; deductions: PayrollItemLine[] }): Promise<PayrollItem> => {
+        const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+        const { data: item, error: findError } = await client.from('payroll_items').select('*').eq('id', itemId).maybeSingle();
+        if (findError) throw findError;
+        if (!item) throw new Error('Payroll item not found');
+        const run = await db.payroll.runs.get(item.payroll_run_id);
+        if (!run) throw new Error('Payroll run not found');
+        if (run.status !== 'draft') throw new Error('Only draft runs can be edited');
+
+        const refresh = (input: PayrollItemLine[], kind: 'earning' | 'deduction'): PayrollItemLine[] =>
+          (input ?? []).map((l) => ({
+            ...l, kind: l.kind ?? kind,
+            computed_amount: round2(componentValue({ type: l.type as 'fixed' | 'percent_of_basic', amount: l.amount }, Number(item.basic_salary) || 0)),
+          }));
+        const earnings = refresh(lines.earnings, 'earning');
+        const deductions = refresh(lines.deductions, 'deduction');
+        const result = computePayrollItem({
+          basicSalary: item.basic_salary,
+          earnings: earnings.map((l) => ({ name: l.name, type: l.type as 'fixed' | 'percent_of_basic', amount: l.amount })),
+          deductions: deductions.map((l) => ({ name: l.name, type: l.type as 'fixed' | 'percent_of_basic', amount: l.amount })),
+          workingDays: run.working_days,
+          unpaidLeaveDays: item.unpaid_leave_days,
+          overtimeHours: item.overtime_hours,
+          overtimeMultiplier: run.overtime_multiplier,
+        });
+        const patch = {
+          earnings, deductions,
+          earnings_total: result.earningsTotal,
+          deductions_total: result.deductionsTotal,
+          unpaid_leave_deduction: result.unpaidLeaveDeduction,
+          overtime_pay: result.overtimePay,
+          gross: result.gross,
+          total_deductions: result.totalDeductions,
+          net: result.net,
+        };
+        const { data: updatedRows, error } = await client.from('payroll_items').update(patch).eq('id', itemId).select();
+        if (error) throw error;
+        const updated = updatedRows?.[0] ?? { ...item, ...patch };
+
+        const items = await db.payroll.runs.items(run.id);
+        const totals = summariseItems(items);
+        const { error: totalsError } = await client.from('payroll_runs').update({
+          total_gross: totals.total_gross, total_deductions: totals.total_deductions,
+          total_net: totals.total_net, headcount: totals.headcount,
+        }).eq('id', run.id);
+        if (totalsError) throw totalsError;
+
+        const names = await profileNameMap();
+        return { ...updated, user_name: names.get(updated.user_id) ?? null } as PayrollItem;
+      },
+      finalise: async (runId: string, opts: { by: string; byName?: string }): Promise<PayrollRun> => {
+        const run = await db.payroll.runs.get(runId);
+        if (!run) throw new Error('Payroll run not found');
+        if (run.status !== 'draft') throw new Error('Only draft runs can be finalised');
+        const now = new Date().toISOString();
+        const patch = {
+          status: 'finalised',
+          finalised_by: opts.by,
+          finalised_at: now,
+          status_history: [...(run.status_history ?? []), { status: 'finalised', by: opts.by, by_name: opts.byName, at: now }],
+        };
+        const { data: result, error } = await client.from('payroll_runs').update(patch).eq('id', runId).select();
+        if (error) throw error;
+        const updated = (result?.[0] ?? { ...run, ...patch }) as PayrollRun;
+
+        const items = await db.payroll.runs.items(runId);
+        if (items.length > 0) {
+          const slips = items.map((item) => ({
+            workspace_id: run.workspace_id,
+            organization_id: run.organization_id ?? null,
+            payroll_run_id: run.id,
+            payroll_item_id: item.id,
+            user_id: item.user_id,
+            period_start: run.period_start,
+            period_end: run.period_end,
+            period_label: run.period_label,
+            currency: item.currency,
+            basic_salary: item.basic_salary,
+            earnings: item.earnings,
+            deductions: item.deductions,
+            earnings_total: item.earnings_total,
+            deductions_total: item.deductions_total,
+            unpaid_leave_days: item.unpaid_leave_days,
+            unpaid_leave_deduction: item.unpaid_leave_deduction,
+            overtime_hours: item.overtime_hours,
+            overtime_pay: item.overtime_pay,
+            gross: item.gross,
+            total_deductions: item.total_deductions,
+            net: item.net,
+            status: 'issued',
+            issued_at: now,
+          }));
+          const { error: slipError } = await client.from('payslips').insert(slips).select();
+          if (slipError) throw slipError;
+        }
+
+        await db.activity.log(run.workspace_id, 'payroll.run_finalised', 'payroll_run', run.id, { period_label: run.period_label });
+        return updated;
+      },
+      markItemPaid: async (itemId: string, opts: { method?: string; reference?: string; by: string; byName?: string }): Promise<PayrollItem> => {
+        const { data: item, error: findError } = await client.from('payroll_items').select('*').eq('id', itemId).maybeSingle();
+        if (findError) throw findError;
+        if (!item) throw new Error('Payroll item not found');
+        const run = await db.payroll.runs.get(item.payroll_run_id);
+        if (!run) throw new Error('Payroll run not found');
+        if (run.status !== 'finalised' && run.status !== 'paid') {
+          throw new Error('Payroll run must be finalised before items can be marked paid');
+        }
+        const now = new Date().toISOString();
+        let updated = item;
+        if (item.status !== 'paid') {
+          const patch = {
+            status: 'paid', paid_at: now,
+            payment_method: opts.method ?? null,
+            payment_reference: opts.reference ?? null,
+          };
+          const { data: result, error } = await client.from('payroll_items').update(patch).eq('id', itemId).select();
+          if (error) throw error;
+          updated = result?.[0] ?? { ...item, ...patch };
+
+          const { data: slips, error: slipFindError } = await client.from('payslips').select('*').eq('payroll_item_id', itemId);
+          if (slipFindError) throw slipFindError;
+          if (slips && slips.length > 0) {
+            const { error: slipError } = await client.from('payslips')
+              .update({ status: 'paid', paid_at: now }).eq('id', slips[0].id);
+            if (slipError) throw slipError;
+          }
+        }
+
+        // Run completes when every item is paid.
+        const allItems = await db.payroll.runs.items(run.id);
+        if (run.status !== 'paid' && allItems.length > 0 && allItems.every((i) => i.status === 'paid')) {
+          const patch = {
+            status: 'paid', paid_by: opts.by, paid_at: now,
+            status_history: [...(run.status_history ?? []), { status: 'paid', by: opts.by, by_name: opts.byName, at: now }],
+          };
+          const { error: runError } = await client.from('payroll_runs').update(patch).eq('id', run.id);
+          if (runError) throw runError;
+          await db.activity.log(run.workspace_id, 'payroll.run_paid', 'payroll_run', run.id, { period_label: run.period_label });
+
+          // Notify every employee — failure-isolated, like the leave pattern.
+          try {
+            const text = `Your payslip for ${run.period_label} has been paid.`;
+            const { error: notifyError } = await client.from('notifications').insert(allItems.map((i) => ({
+              workspace_id: run.workspace_id, user_id: i.user_id, type: 'payroll',
+              title: 'Payslip ready', body: text, content: text, link: '/payroll', is_read: false,
+            })));
+            if (notifyError) throw notifyError;
+          } catch (e) { console.error('Failed to notify employees of payroll payment:', e); }
+        }
+
+        const names = await profileNameMap();
+        return { ...updated, user_name: names.get(updated.user_id) ?? null } as PayrollItem;
+      },
+      markAllPaid: async (runId: string, opts: { method?: string; reference?: string; by: string; byName?: string }): Promise<PayrollRun> => {
+        const items = await db.payroll.runs.items(runId);
+        for (const item of items.filter((i) => i.status !== 'paid')) {
+          await db.payroll.runs.markItemPaid(item.id, opts);
+        }
+        const run = await db.payroll.runs.get(runId);
+        if (!run) throw new Error('Payroll run not found');
+        return run;
+      },
+      removeDraft: async (runId: string) => {
+        const run = await db.payroll.runs.get(runId);
+        if (!run) throw new Error('Payroll run not found');
+        if (run.status !== 'draft') throw new Error('Only draft runs can be deleted');
+        const { error: itemsError } = await client.from('payroll_items').delete().eq('payroll_run_id', runId);
+        if (itemsError) throw itemsError;
+        const { error } = await client.from('payroll_runs').delete().eq('id', runId);
+        if (error) throw error;
+      },
+      exportCsv: async (runId: string): Promise<string> => {
+        const run = await db.payroll.runs.get(runId);
+        if (!run) throw new Error('Payroll run not found');
+        const items = await db.payroll.runs.items(runId);
+        return buildRunCsv(run, items);
+      }
+    },
+
+    payslips: {
+      listMine: async (workspaceId: string, userId: string): Promise<Payslip[]> => {
+        const { data, error } = await client.from('payslips').select('*')
+          .eq('workspace_id', workspaceId).eq('user_id', userId)
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        const { data: ws } = await client.from('workspaces').select('id, name').eq('id', workspaceId).maybeSingle();
+        const names = await profileNameMap();
+        return (data ?? []).map((r: any) => ({
+          ...r, user_name: names.get(r.user_id) ?? null, workspace_name: ws?.name ?? null,
+        })) as Payslip[];
+      },
+      listForRun: async (runId: string): Promise<Payslip[]> => {
+        const { data, error } = await client.from('payslips').select('*').eq('payroll_run_id', runId).order('created_at', { ascending: true });
+        if (error) throw error;
+        const names = await profileNameMap();
+        return (data ?? []).map((r: any) => ({ ...r, user_name: names.get(r.user_id) ?? null })) as Payslip[];
+      },
+      get: async (id: string): Promise<Payslip | null> => {
+        const { data, error } = await client.from('payslips').select('*').eq('id', id).maybeSingle();
+        if (error) throw error;
+        if (!data) return null;
+        const names = await profileNameMap();
+        const { data: ws } = await client.from('workspaces').select('id, name').eq('id', data.workspace_id).maybeSingle();
+        return { ...data, user_name: names.get(data.user_id) ?? null, workspace_name: ws?.name ?? null } as Payslip;
+      }
+    },
+
+    advances: {
+      list: async (workspaceId: string): Promise<Advance[]> => {
+        const { data, error } = await client.from('advances').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+        if (error) throw error;
+        const names = await profileNameMap();
+        return (data ?? []).map((r: any) => ({
+          ...r,
+          user_name: names.get(r.user_id) ?? null,
+          outstanding: Math.round(((Number(r.amount) || 0) - (Number(r.recovered_amount) || 0) + Number.EPSILON) * 100) / 100,
+        })) as Advance[];
+      },
+      create: async (data: Partial<Advance> & Record<string, any>): Promise<Advance> => {
+        const row = { currency: 'PKR', status: 'recorded', recovered_amount: 0, ...data };
+        const { data: result, error } = await client.from('advances').insert([row]).select().single();
+        if (error) throw error;
+        const names = await profileNameMap();
+        return {
+          ...result, user_name: names.get(result.user_id) ?? null,
+          outstanding: (Number(result.amount) || 0) - (Number(result.recovered_amount) || 0),
+        } as Advance;
+      },
+      recordRecovery: async (id: string, amount: number): Promise<Advance> => {
+        const { data: existing, error: findError } = await client.from('advances').select('*').eq('id', id).maybeSingle();
+        if (findError) throw findError;
+        if (!existing) throw new Error('Advance not found');
+        const recovered = Math.min(Number(existing.amount) || 0, (Number(existing.recovered_amount) || 0) + (Number(amount) || 0));
+        const patch = {
+          recovered_amount: Math.round((recovered + Number.EPSILON) * 100) / 100,
+          status: recovered >= (Number(existing.amount) || 0) ? 'recovered' : existing.status,
+        };
+        const { data: result, error } = await client.from('advances').update(patch).eq('id', id).select();
+        if (error) throw error;
+        const updated = result?.[0] ?? { ...existing, ...patch };
+        const names = await profileNameMap();
+        return {
+          ...updated, user_name: names.get(updated.user_id) ?? null,
+          outstanding: Math.round(((Number(updated.amount) || 0) - (Number(updated.recovered_amount) || 0) + Number.EPSILON) * 100) / 100,
+        } as Advance;
+      },
+      cancel: async (id: string): Promise<Advance> => {
+        const { data: existing, error: findError } = await client.from('advances').select('*').eq('id', id).maybeSingle();
+        if (findError) throw findError;
+        if (!existing) throw new Error('Advance not found');
+        if (existing.status !== 'recorded') throw new Error('Only recorded advances can be cancelled');
+        const { data: result, error } = await client.from('advances').update({ status: 'cancelled' }).eq('id', id).select();
+        if (error) throw error;
+        const updated = result?.[0] ?? { ...existing, status: 'cancelled' };
+        const names = await profileNameMap();
+        return {
+          ...updated, user_name: names.get(updated.user_id) ?? null,
+          outstanding: (Number(updated.amount) || 0) - (Number(updated.recovered_amount) || 0),
+        } as Advance;
+      }
     }
   }
 };

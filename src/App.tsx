@@ -28,6 +28,7 @@ import Integrations from "./pages/Integrations";
 import Reports from "./pages/Reports";
 import TimeTracker from "./pages/TimeTracker";
 import Leave from "./pages/Leave";
+import Payroll from "./pages/Payroll";
 
 import NotFound from "./pages/NotFound";
 
@@ -67,6 +68,7 @@ const App = () => (
               <Route path="/reports" element={<Reports />} />
               <Route path="/time-tracker" element={<TimeTracker />} />
               <Route path="/leave" element={<Leave />} />
+              <Route path="/payroll" element={<Payroll />} />
             </Route>
             <Route path="*" element={<NotFound />} />
           </Routes>
