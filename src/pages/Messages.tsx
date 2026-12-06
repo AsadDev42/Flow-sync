@@ -450,6 +450,10 @@ export default function Messages() {
     const workspaceId = activeWorkspace?.id;
     e.target.value = "";
     if (!files.length || !channelId || !workspaceId) return;
+    if (files.length > 1 || attachments.length > 0) {
+      toast.info("One attachment per message. Send or remove your current attachment first.");
+      return;
+    }
 
     try {
       toast.info(`Uploading ${files.length} file(s)...`);
@@ -898,6 +902,13 @@ export default function Messages() {
               ) : null}
               <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                 
+              {attachments.length > 0 && <ul aria-label="Message attachments" className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((file, index) => <li key={file.path || file.name} className="flex min-w-0 items-center gap-1 rounded-lg bg-muted px-2 py-1 text-xs">
+                  <Paperclip aria-hidden className="size-3 shrink-0" /><span className="break-all">{file.name}</span>
+                  <Button variant="ghost" size="icon" type="button" aria-label={`Remove attachment ${file.name}`}
+                    className="size-8 shrink-0" onClick={() => setAttachments(items => items.filter((_, i) => i !== index))}><X aria-hidden className="size-4" /></Button>
+                </li>)}
+              </ul>}
                 {recordingState === 'idle' ? (
                   <Input
                     aria-label="Message"

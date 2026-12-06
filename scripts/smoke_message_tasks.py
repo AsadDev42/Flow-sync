@@ -27,6 +27,11 @@ def check_file_attachment_entry(page, chat):
     expect(page.get_by_text(source["name"], exact=False)).to_be_visible()
     row = '[id^="channel-message-"]' if chat == "channel" else '[id^="dm-"]'
     expect(page.locator(row).filter(has_text=source["name"])).to_have_count(0)
+    page.get_by_role("button", name="Send channel message" if chat == "channel" else "Send direct message", exact=True).click()
+    expect(page.locator(row).filter(has_text=source["name"])).to_be_visible()
+    page.get_by_role("button", name="Files", exact=True).click()
+    expect(page.get_by_role("link", name=source["name"], exact=False)).to_be_visible()
+    page.get_by_role("button", name="Chat", exact=True).click()
 
 
 def check_workspace_task_entry(page, base):

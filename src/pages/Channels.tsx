@@ -622,6 +622,10 @@ export default function Channels() {
     const workspaceId = activeWorkspace?.id;
     e.target.value = "";
     if (!files.length || !channelId || !workspaceId) return;
+    if (files.length > 1 || attachments.length > 0) {
+      toast.info("One attachment per message. Send or remove your current attachment first.");
+      return;
+    }
 
     try {
       toast.info(`Uploading ${files.length} file(s)...`);
@@ -1023,7 +1027,7 @@ export default function Channels() {
                       {attachments.map((att, i) => (
                         <div key={i} className="flex items-center gap-1 bg-muted rounded-lg px-2 py-1 text-xs">
                           <span>📎 {att.name}</span>
-                          <button onClick={() => setAttachments(attachments.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive ml-1"><X className="w-3 h-3" /></button>
+                          <button type="button" aria-label={`Remove attachment ${att.name}`} onClick={() => setAttachments(current => current.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive ml-1"><X className="w-3 h-3" /></button>
                         </div>
                       ))}
                     </div>
