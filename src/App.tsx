@@ -24,6 +24,7 @@ import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 import Billing from "./pages/Billing";
 import SOPs from "./pages/SOPs";
+import SopReader from "./pages/SopReader";
 import Integrations from "./pages/Integrations";
 import Reports from "./pages/Reports";
 import TimeTracker from "./pages/TimeTracker";
@@ -65,6 +66,7 @@ const App = () => (
               <Route path="/integrations" element={<Integrations />} />
               <Route path="/billing" element={<Billing />} />
               <Route path="/sops" element={<SOPs />} />
+              <Route path="/sops/:sopId" element={<SopReader />} />
               <Route path="/reports" element={<Reports />} />
               <Route path="/time-tracker" element={<TimeTracker />} />
               <Route path="/leave" element={<Leave />} />

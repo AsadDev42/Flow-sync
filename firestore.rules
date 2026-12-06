@@ -333,11 +333,12 @@ service cloud.firestore {
         || resource.data.get('user_id', '') == request.auth.uid;
     }
 
+    // SOPs: members read, writes are admin-scoped per REQUIREMENTS §13 (Admin roles CRUD).
     match /sop_documents/{docId} {
       allow read: if existingInScope();
-      allow create: if incomingInScope();
-      allow update: if existingInScope() && incomingInScope();
-      allow delete: if existingInScope();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
     }
 
     // Integrations can hold third-party credentials: members read, admins write.

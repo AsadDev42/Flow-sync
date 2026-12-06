@@ -9,6 +9,7 @@ project planning folder outside this repo.
 |---|---|
 | [firebase-backend.md](firebase-backend.md) | The Google Cloud / Firebase backend: Firestore collection model, security model, Cloud Functions, local development (Phase 2 foundation). |
 | [payroll.md](payroll.md) | Payroll Management (Phase 4g): data model, compute rules, run lifecycle (draft → finalised → paid), repository API, security, how admins and employees use it, known limits. |
+| [sops.md](sops.md) | SOPs & Knowledge (Phase 4h): data model, authoring convention and reading view, versioning, repository API, sharing, security, known limits. |
 
 New module docs are added here as their phases land — one MD file per
 module, named after the module (e.g. `payroll.md`), and linked from the

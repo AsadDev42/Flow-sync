@@ -429,6 +429,8 @@ export interface SopDocument {
   created_by?: string;
   created_at?: string;
   updated_at?: string;
+  version?: number;
+  version_note?: string | null;
   profiles?: Profile;
 }
 

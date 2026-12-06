@@ -10,6 +10,7 @@ the features they describe:
 - [Docs index](docs/README.md)
 - [Backend — Firebase / Google Cloud](docs/firebase-backend.md)
 - [Payroll Management](docs/payroll.md)
+- [SOPs & Knowledge](docs/sops.md)
 
 ## Requirements
 
