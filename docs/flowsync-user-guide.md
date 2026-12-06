@@ -67,6 +67,6 @@ In **Settings**, use the section rail on wide screens or the compact tabs above 
 
 - **Task Steps:** open a task from Tasks or Board. Add, rename, move, and check off steps; use the progress count for the whole checklist. Steps are not individually assigned subtasks. The browser-local demo is verified; hosted Steps are not yet a staging-certified flow.
 - **Custom fields (local demo):** open a task → **Custom fields** → **Manage project fields** to add a Text, Number, or Date field if your role permits. The definition appears on every task in that project; saved values belong to individual tasks. Archiving a field keeps its values. Custom fields do not sync across devices.
-- **Project task creation:** open the project workspace → **New task** to open the full form with that project locked. Cancel returns to the same project. Use **Search project tasks** or **Show more project tasks** to browse results. The list limits rendering, not the number of records fetched from the backend.
+- **Project task creation:** open the project workspace → **New task** to open with the project locked and the title ready. Use **More details** to add dates, priority, assignee, tags or starter notes. Cancel returns to the same project. Use the project focus filter, **Search project tasks**, or **Show more project tasks** to browse the same tasks. The list limits rendering, not the number of records fetched from the backend.
 
 See the [task and project depth audit](task-project-depth-audit.md) for remaining work and release checks.

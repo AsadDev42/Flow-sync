@@ -32,6 +32,7 @@ def exercise(browser, base, width):
         page.get_by_role("link", name="New task", exact=True).click()
         expect(task_form.locator("#task-project")).to_have_value(project_id)
         task_form.get_by_label("Task Title").fill("Launch accessibility checklist")
+        task_form.get_by_role("button", name="More details", exact=True).click()
         task_form.get_by_label("Task Description", exact=True).fill("Review the handoff on mobile before sending.")
         task_form.get_by_label("Priority", exact=True).select_option("High")
         task_form.get_by_label("Due Date", exact=True).fill("2030-05-15")
@@ -58,7 +59,14 @@ def exercise(browser, base, width):
             const key = 'flowsync_local_db_v1';
             const state = JSON.parse(localStorage.getItem(key));
             const template = state.tasks.find(t => t.project_id === projectId);
-            for (let i = 0; i < 44; i++) state.tasks.push({...template, id: 'fixture-project-task-' + i, title: 'Fictional item ' + i, position: i + 10});
+            for (let i = 0; i < 44; i++) state.tasks.push({
+                ...template, id: 'fixture-project-task-' + i, title: 'Fictional item ' + i, position: i + 10,
+                status: i === 40 ? 'In Review' : i === 41 ? 'Complete' : 'To Do',
+                due_date: i === 40 || i === 41 ? '2000-01-01' : '2099-01-01',
+                assignee_id: i === 42 ? template.assignee_id : null,
+            });
+            const other = state.projects.find(row => row.id !== projectId);
+            if (other) state.tasks.push({...template, id: 'project-other-item', project_id: other.id, title: 'Other project item', status: 'In Review'});
             localStorage.setItem(key, JSON.stringify(state));
         }""", project_id)
         page.reload()
@@ -68,9 +76,51 @@ def exercise(browser, base, width):
         search = page.get_by_role("textbox", name="Search project tasks", exact=True)
         search.fill("Fictional item 43")
         expect(page.get_by_text("Showing 1 of 1 matching tasks", exact=True)).to_be_visible()
-        expect(page.get_by_role("button", name="Fictional item 43", exact=False)).to_be_visible()
+        expect(page.get_by_role("link", name="Fictional item 43", exact=False)).to_be_visible()
         search.fill("nonexistent sample")
         expect(page.get_by_role("heading", name="No matching tasks", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Clear filters", exact=True).click()
+        search.fill("Fictional item")
+        focus = page.get_by_role("combobox", name="Focus project tasks", exact=True)
+        focus.select_option("mine")
+        expect(search).to_have_value("Fictional item")
+        expect(page.get_by_text("Showing 1 of 1 matching tasks", exact=True)).to_be_visible()
+        expect(page.get_by_role("link", name="Fictional item 42", exact=False)).to_be_visible()
+        focus.select_option("review")
+        expect(page.get_by_role("link", name="Fictional item 40", exact=False)).to_be_visible()
+        expect(page.get_by_role("link", name="Other project item", exact=False)).to_have_count(0)
+        page.reload()
+        expect(focus).to_have_value("review")
+        expect(page.get_by_text("Showing 1 of 1 matching tasks", exact=True)).to_be_visible()
+        focus.select_option("overdue")
+        expect(page.get_by_role("link", name="Fictional item 41", exact=False)).to_have_count(0)
+        page.get_by_role("tab", name="Overview", exact=True).click()
+        overdue = page.get_by_role("link", name="1 overdue task", exact=True)
+        expect(overdue).to_be_visible()
+        overdue.click()
+        expect(focus).to_have_value("overdue")
+        filtered_path = page.url
+        link = page.get_by_role("link", name="Fictional item 40", exact=False)
+        link.focus()
+        link.press("Enter")
+        expect(page.get_by_role("dialog", name="Fictional item 40", exact=True)).to_be_visible()
+        exact = parse_qs(urlparse(page.url).fragment.split("?", 1)[1])
+        assert exact["task"] == ["fixture-project-task-40"] and exact["project"] == [project_id] and exact["projectFocus"] == ["overdue"], exact
+        page.reload()
+        expect(page.get_by_role("dialog", name="Fictional item 40", exact=True)).to_be_visible()
+        page.get_by_role("dialog", name="Fictional item 40", exact=True).get_by_role("button", name="Close", exact=True).click()
+        page.get_by_role("link", name="Back to project", exact=True).click()
+        expect(page).to_have_url(filtered_path)
+        expect(focus).to_have_value("overdue")
+        page.get_by_role("link", name="New task", exact=True).click()
+        expect(task_form.locator("#task-project")).to_have_value(project_id)
+        task_form.get_by_role("button", name="Cancel", exact=True).click()
+        expect(page).to_have_url(filtered_path)
+        expect(focus).to_have_value("overdue")
+        page.goto(base + path + "?tab=tasks&focus=unknown")
+        expect(focus).to_have_value("all")
+        expect(page.get_by_text("Showing 30 of 45 tasks", exact=True)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         page.goto(base + "tasks?project=unknown-sample-project&new=1&from=project")
         expect(page.get_by_text("This project is unavailable for creating tasks.", exact=False)).to_be_visible()
@@ -104,7 +154,7 @@ def exercise(browser, base, width):
             expect(page.get_by_text("This project is unavailable for creating tasks.", exact=False)).to_be_visible()
             expect(task_form).to_have_count(0)
             assert page.evaluate("JSON.parse(localStorage.getItem('flowsync_local_db_v1')).tasks.length") == before
-        print(f"{width}px project → detailed task → reload/return; search/limit; invalid and archived entry blocked PASS", flush=True)
+        print(f"{width}px project → detailed task → reload/return; search/limit/focus; exact row and blocked creation scopes PASS", flush=True)
 
 
 if __name__ == "__main__":

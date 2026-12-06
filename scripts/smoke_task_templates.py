@@ -27,6 +27,7 @@ def verify(browser, base, width):
     assert project and project != "All"
     page.get_by_role("button", name="New Task", exact=True).click()
     form = page.get_by_role("dialog", name="Create New Task")
+    form.get_by_role("button", name="More details", exact=True).click()
     choice = form.get_by_label("Start with", exact=True)
     field = form.get_by_label("Task Description", exact=True)
     title = form.get_by_label("Task Title", exact=False)
@@ -74,6 +75,7 @@ def verify(browser, base, width):
     item.get_by_role("button", name="Close", exact=True).click()
 
     page.get_by_role("button", name="New Task", exact=True).click()
+    form.get_by_role("button", name="More details", exact=True).click()
     expect(choice).to_have_value("")
     expect(field).to_have_value("")
     form.get_by_role("button", name="Cancel", exact=True).click()

@@ -1,0 +1,9 @@
+Number,Product,Area,Documented workflow,Official source,Evidence type
+101,Plane,Project and task capture,"Start with active or last project defaults and require a title.",https://docs.plane.so/work-items/create-and-manage-work-items,Official public documentation
+102,Huly,Project and task capture,"Resume a saved draft issue before creating it.",https://docs.huly.io/task-tracking/creating-issues/,Official public documentation
+103,Superlist,Task detail,"Show subtask progress below the parent when subtasks exist.",https://help.superlist.com/en/articles/23853-create-tasks-and-subtasks,Official public documentation
+104,Sunsama,Planning,"Capture in an undated backlog and move the task into a dated plan later.",https://help.sunsama.com/docs/getting-started/basics/importing-and-creating-tasks/,Official public documentation
+105,Akiflow,Task capture,"Type a task title in the command bar and capture to the inbox with Enter.",https://product.akiflow.com/articles/6483573-command-bar,Official public documentation
+106,Vikunja,Task capture,"Quick-add a task from the dashboard without leaving the current screen.",https://vikunja.io/help/dashboard/,Official public documentation
+107,Workamajig,Project templates,"Choose a template to start a project then adjust its details.",https://support.workamajig.com/hc/en-us/articles/360022855111-New-project-in-depth-guide,Official public documentation
+108,Taskade,Project views,"Choose a default project view without creating a separate set of work items.",https://help.taskade.com/en/articles/8958500-customize-project,Official public documentation

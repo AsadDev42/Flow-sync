@@ -21,6 +21,7 @@ from smoke_reports_date_range import check as reports_date_range
 from smoke_project_task_create import exercise as project_task_create
 from smoke_custom_task_fields import exercise as custom_task_fields
 from smoke_task_steps import check as task_steps
+from smoke_quick_task_create import verify as quick_task_create
 from smoke_channel_threads import exercise as channel_thread
 from smoke_dashboard_guide import exercise as dashboard_guide
 from smoke_task_templates import verify as task_template
@@ -80,6 +81,7 @@ def main():
                     settings_workspace(browser, base, width)
                     with browser.new_context(viewport={"width": width, "height": 850}, timezone_id="UTC", reduced_motion="reduce") as report_context:
                         reports_date_range(report_context.new_page(), base, width)
+                    quick_task_create(browser, base, width)
                     project_task_create(browser, base, width)
                     custom_task_fields(browser, base, width)
                     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as steps_context:

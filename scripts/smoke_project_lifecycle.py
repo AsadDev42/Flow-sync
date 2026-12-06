@@ -78,6 +78,7 @@ def exercise(browser, base, width):
         task_form = page.get_by_role("dialog", name="Create New Task", exact=True)
         expect(task_form.locator("#task-project")).to_have_value(project_id)
         task_form.get_by_label("Task Title").fill(TASK)
+        task_form.get_by_role("button", name="More details", exact=True).click()
         task_form.get_by_label("Due Date", exact=True).fill("2099-01-17")
         task_form.get_by_label("Assignee", exact=True).select_option(label=MEMBER)
         task_form.get_by_role("button", name="Create Task", exact=True).click()
