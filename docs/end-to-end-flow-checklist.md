@@ -36,3 +36,7 @@ Update [the user guide](flowsync-user-guide.md) when a flow changes. For each ve
 ## Verified project lifecycle regression
 
 In a fresh browser-local fixture with **zero projects**, Chromium at 390px and 1440px exercised the whole happy path plus validation: blank/invalid date produced no project; corrected create wrote one record; project member and task assignee were confirmed; due date, progress, attachment bytes and comment survived reload. The task went through review → send back → resubmit → done; the project reached 100% and was explicitly marked Completed. Both exact task and project links reopened. Inline validation fixed old mobile alert toasts covering the first newly created card. Separate staging users, live file providers and production permissions are not part of this check.
+
+## Verified Calendar and reminder regression
+
+Chromium demo checks used 390px (America/Los_Angeles) and 1440px (Asia/Karachi): create a titled event with a real start/end, reject invalid input without losing draft, reopen 00:30 and the expected 45-minute duration, edit via the exact event link, persist completion and cancel/confirm delete. The in-app scheduler no longer overflows a far-future reminder into an immediate alert. Reminder checks at 360/768/1440 verified exact Calendar links, snooze/undo and reload. External calendar delivery, closed-tab notification scheduling and physical device permissions were not verified.
