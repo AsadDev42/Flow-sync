@@ -25,11 +25,18 @@ def exercise(browser, base, width, role):
     else:
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        guide_button = page.get_by_role("button", name="Workspace guide", exact=True)
+        guide_button.click()
         role_choice = page.get_by_label("Preview a demo role")
         role_choice.select_option(role)
         if width >= 1024:
-            role_choice.locator("xpath=ancestor::*[@role='dialog']").get_by_role("button", name="Close", exact=True).click()
+            dialog = role_choice.locator("xpath=ancestor::*[@role='dialog']")
+            dialog.get_by_role("button", name="Close", exact=True).click()
+            # Radix restores the opener in a deferred FocusScope cleanup.
+            # Wait for keyboard interaction to return to the page, otherwise
+            # the next Enter can be delivered to the opener and reopen it.
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            expect(guide_button).to_be_focused()
         else:
             # The mobile app closes the parent Sheet when preview changes.
             expect(page.get_by_role("dialog", name="Workspace navigation", exact=True)).to_be_hidden()

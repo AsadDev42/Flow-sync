@@ -1,5 +1,7 @@
 import ProjectTaskReferences from "@/components/projects/ProjectTaskReferences";
 import { backendMode } from "@/lib/backend";
+import { isOverdueTask } from "@/lib/taskStatus";
+import { taskStage } from "@/lib/taskWorkflow";
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, FolderKanban, ListTodo, Users, CalendarDays, Plus, Pencil, ArrowUpRight } from 'lucide-react';
@@ -14,14 +16,30 @@ import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { toast } from 'sonner';
+const TASK_FOCUS_CHOICES = [
+  ['all', 'All tasks'], ['mine', 'My open tasks'], ['overdue', 'Overdue'], ['review', 'Needs review'],
+] as const;
+type TaskFocus = (typeof TASK_FOCUS_CHOICES)[number][0];
+
 export default function ProjectWorkspace() {
   const { projectId } = useParams(); const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const requestedTab = params.get('tab') === 'tasks' ? 'tasks' : 'overview';
+  const [params, setParams] = useSearchParams();
+  const focus: TaskFocus = TASK_FOCUS_CHOICES.find(([id]) => id === params.get('focus'))?.[0] ?? 'all';
+  const tabParam = params.get('tab');
+  const tab = tabParam === 'tasks' || tabParam === 'members' ? tabParam : 'overview';
+  const setTab = (nextTab: string) => {
+    if (nextTab !== 'overview' && nextTab !== 'tasks' && nextTab !== 'members') return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (nextTab === 'overview') next.delete('tab');
+      else next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  };
   const { activeWorkspace, userProfile, userRole, rolePermissions, teamMembers, setSelectedProjectId } = useWorkspace();
   const access = projectAccess(userRole, rolePermissions[userRole]);
   const [project, setProject] = useState<any>(null); const [tasks, setTasks] = useState<any[]>([]); const [members, setMembers] = useState<any[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
-  const [tab, setTab] = useState(requestedTab); const [addMember, setAddMember] = useState(''); const [busy, setBusy] = useState(false);
+  const [addMember, setAddMember] = useState(''); const [busy, setBusy] = useState(false);
   const [taskSearch, setTaskSearch] = useState('');
   const [taskLimit, setTaskLimit] = useState(30);
   const loadRequest = useRef(0);
@@ -38,21 +56,49 @@ export default function ProjectWorkspace() {
     } catch (e: any) { if (request === loadRequest.current) { setError(e.message); setProject(null); } }
     finally { if (request === loadRequest.current) setLoading(false); }
   }
-  useEffect(() => { setProject(null); setTasks([]); setMembers([]); setTab(requestedTab); setAddMember(''); setTaskSearch(''); setTaskLimit(30); void load(); return () => { ++loadRequest.current; }; }, [projectId, activeWorkspace?.id, userRole, userProfile.id, access.viewAll, requestedTab]);
-  const board = (taskId?: string) => { setSelectedProjectId(projectId!); navigate(`/kanban?project=${encodeURIComponent(projectId!)}${taskId ? '&task=' + encodeURIComponent(taskId) : ''}`); };
+  useEffect(() => { setProject(null); setTasks([]); setMembers([]); setAddMember(''); setTaskSearch(''); setTaskLimit(30); void load(); return () => { ++loadRequest.current; }; }, [projectId, activeWorkspace?.id, userRole, userProfile.id, access.viewAll]);
+  useEffect(() => { setTaskLimit(30); }, [focus]);
+  const board = () => { setSelectedProjectId(projectId!); navigate(`/kanban?project=${encodeURIComponent(projectId!)}`); };
+  const setFocus = (choice: TaskFocus) => {
+    setTaskLimit(30);
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set('tab', 'tasks');
+      if (choice === 'all') next.delete('focus');
+      else next.set('focus', choice);
+      return next;
+    }, { replace: true });
+  };
   const progress = computeProjectProgress(tasks);
   if (loading) return <p role="status" className="py-12 text-sm text-muted-foreground">Loading project workspace…</p>;
   if (!project || error) return <EmptyState icon={FolderKanban} title="Project unavailable" description={error} action={<Button asChild><Link to="/projects">Back to projects</Link></Button>} />;
   const search = taskSearch.trim().toLowerCase();
   const names = new Map(teamMembers.map(member => [member.id, member.name]));
-  const visibleTasks = search ? tasks.filter(task =>
-    [task.title, task.status, names.get(task.assignee_id)].some(value => value?.toLowerCase().includes(search))) : tasks;
-  const newTaskLink = '/tasks?' + new URLSearchParams({ project: project.id, new: '1', from: 'project' });
+  const now = new Date();
+  const overdue = (task: any) => taskStage(task.status) !== 'Done' && isOverdueTask(task, now);
+  const overdueCount = tasks.filter(overdue).length;
+  const visibleTasks = tasks.filter(task => {
+    const stage = taskStage(task.status);
+    if (focus === 'mine' && (!userProfile.id || task.assignee_id !== userProfile.id || stage === 'Done')) return false;
+    if (focus === 'overdue' && !overdue(task)) return false;
+    if (focus === 'review' && stage !== 'In Review') return false;
+    return !search || [task.title, task.status, names.get(task.assignee_id)].some(value => value?.toLowerCase().includes(search));
+  });
+  const taskLink = (details: Record<string, string>) => '/tasks?' + new URLSearchParams({
+    project: project.id, from: 'project', ...details, ...(focus === 'all' ? {} : { projectFocus: focus }),
+  });
+  const newTaskLink = taskLink({ new: '1' });
   return <PageContainer><Link to="/projects" className="text-xs text-muted-foreground inline-flex items-center gap-2 hover:text-primary"><ArrowLeft className="w-3.5 h-3.5" /> All projects</Link>
     <PageHeader title={project.name} description={project.description || 'Your team’s shared project workspace.'} badge={<Badge variant="secondary">{project.is_archived ? 'Archived' : project.status}</Badge>} actions={<>{access.edit && <Button variant="outline" onClick={() => navigate(`/projects?project=${encodeURIComponent(project.id)}&edit=${encodeURIComponent(project.id)}`)}><Pencil /> Edit project</Button>}<Button onClick={() => board()}><FolderKanban /> Open task board</Button></>} />
     <div className="grid grid-cols-2 xl:grid-cols-4 gap-4"><StatCard label="Total tasks" value={progress.total} icon={ListTodo} /><StatCard label="Completed" value={progress.done} icon={FolderKanban} /><StatCard label="Members" value={members.length} icon={Users} /><StatCard label="Due date" value={<span className="text-base">{project.due_date ? new Date(project.due_date).toLocaleDateString() : 'Not scheduled'}</span>} icon={CalendarDays} /></div>
     <Tabs value={tab} onValueChange={setTab}><TabsList><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="tasks">Tasks · {tasks.length}</TabsTrigger><TabsTrigger value="members">Members · {members.length}</TabsTrigger></TabsList>
-      <TabsContent value="overview" className="mt-5 grid lg:grid-cols-[2fr_1fr] gap-5"><Card className="p-6 space-y-5"><h2 className="text-base font-semibold">Project overview</h2><p className="text-sm text-muted-foreground whitespace-pre-wrap leading-7">{project.description || 'Add a description so everyone knows what success looks like.'}</p><div className="border-t border-border pt-5"><div className="flex justify-between text-xs mb-3"><span>Delivery progress</span><span className="font-semibold">{progress.percent}%</span></div><Progress value={progress.percent} /><p className="text-xs text-muted-foreground mt-2">{progress.done} of {progress.total} tasks complete</p></div><div className="flex flex-wrap gap-2">{[...new Set(tasks.map(t => t.status))].map(status => <Badge key={String(status)} variant="outline">{status}: {tasks.filter(t => t.status === status).length}</Badge>)}</div></Card><Card className="p-6"><h2 className="text-base font-semibold mb-4">Next steps</h2><div className="space-y-2"><Button variant="outline" className="w-full justify-between" onClick={() => setTab('tasks')}>Review project tasks <ArrowUpRight /></Button><Button variant="outline" className="w-full justify-between" onClick={() => setTab('members')}>View project members <Users /></Button>{access.tasks && !project.is_archived && <Button className="w-full justify-start" asChild><Link to={newTaskLink}><Plus /> Create first or next task</Link></Button>}</div><p className="text-xs text-muted-foreground leading-relaxed mt-5">{userRole === 'Client' ? 'Client view: review the work and team assigned to this project.' : 'Use the task board to prioritize, assign, and move work through your workflow.'}</p></Card></TabsContent>
+      <TabsContent value="overview" className="mt-5 grid lg:grid-cols-[2fr_1fr] gap-5"><Card className="p-6 space-y-5"><h2 className="text-base font-semibold">Project overview</h2><p className="text-sm text-muted-foreground whitespace-pre-wrap leading-7">{project.description || 'Add a description so everyone knows what success looks like.'}</p><div className="border-t border-border pt-5"><div className="flex justify-between text-xs mb-3"><span>Delivery progress</span><span className="font-semibold">{progress.percent}%</span></div><Progress value={progress.percent} /><p className="text-xs text-muted-foreground mt-2">{progress.done} of {progress.total} tasks complete</p></div>{overdueCount > 0 && (
+        <Button variant="outline" className="w-full justify-between gap-2" asChild>
+          <Link to={`/projects/${encodeURIComponent(project.id)}?tab=tasks&focus=overdue`}>
+            <span>{overdueCount} overdue {overdueCount === 1 ? 'task' : 'tasks'}</span><ArrowUpRight aria-hidden />
+          </Link>
+        </Button>
+      )}<div className="flex flex-wrap gap-2">{[...new Set(tasks.map(t => t.status))].map(status => <Badge key={String(status)} variant="outline">{status}: {tasks.filter(t => t.status === status).length}</Badge>)}</div></Card><Card className="p-6"><h2 className="text-base font-semibold mb-4">Next steps</h2><div className="space-y-2"><Button variant="outline" className="w-full justify-between" onClick={() => setTab('tasks')}>Review project tasks <ArrowUpRight /></Button><Button variant="outline" className="w-full justify-between" onClick={() => setTab('members')}>View project members <Users /></Button>{access.tasks && !project.is_archived && <Button className="w-full justify-start" asChild><Link to={newTaskLink}><Plus /> Create first or next task</Link></Button>}</div><p className="text-xs text-muted-foreground leading-relaxed mt-5">{userRole === 'Client' ? 'Client view: review the work and team assigned to this project.' : 'Use the task board to prioritize, assign, and move work through your workflow.'}</p></Card></TabsContent>
       <TabsContent value="tasks" className="mt-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">Project tasks</h2>
@@ -61,24 +107,33 @@ export default function ProjectWorkspace() {
           )}
         </div>
         {tasks.length > 0 && <div className="space-y-2">
-          <Input value={taskSearch} aria-label="Search project tasks" placeholder="Search project tasks…" className="max-w-sm"
-            onChange={event => { setTaskSearch(event.target.value); setTaskLimit(30); }} />
+          <div className="grid grid-cols-1 gap-2 min-[450px]:grid-cols-[minmax(0,24rem)_minmax(9rem,12rem)]">
+            <Input value={taskSearch} aria-label="Search project tasks" placeholder="Search project tasks…"
+              onChange={event => { setTaskSearch(event.target.value); setTaskLimit(30); }} />
+            <select aria-label="Focus project tasks" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={focus} onChange={event => {
+                const choice = TASK_FOCUS_CHOICES.find(([id]) => id === event.target.value);
+                if (choice) setFocus(choice[0]);
+              }}>
+              {TASK_FOCUS_CHOICES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </div>
           <p className="text-xs text-muted-foreground" aria-live="polite">
-            Showing {Math.min(visibleTasks.length, taskLimit)} of {visibleTasks.length} {search ? 'matching tasks' : 'tasks'}
+            Showing {Math.min(visibleTasks.length, taskLimit)} of {visibleTasks.length} {search || focus !== 'all' ? 'matching tasks' : 'tasks'}
           </p>
         </div>}
         {visibleTasks.length ? (
           <Card className="divide-y divide-border">
             {visibleTasks.slice(0, taskLimit).map(t => (
-              <button key={t.id} onClick={() => board(t.id)} className="flex w-full flex-wrap items-center gap-3 p-4 text-left hover:bg-muted/40">
+              <Link key={t.id} to={taskLink({ task: t.id })} className="flex w-full flex-wrap items-center gap-3 p-4 text-left hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                 <span className="min-w-[150px] flex-1 break-words text-sm font-medium">{t.title}</span>
                 <Badge variant="outline">{t.status}</Badge>
                 <span className="text-xs text-muted-foreground">{names.get(t.assignee_id) || 'Unassigned'}</span>
                 <ArrowUpRight className="h-4 w-4 text-muted-foreground" />
-              </button>
+              </Link>
             ))}
           </Card>
-        ) : search ? <EmptyState icon={ListTodo} title="No matching tasks" description="Try a different task name, status, or assignee." action={<Button variant="outline" onClick={() => setTaskSearch('')}>Clear search</Button>} />
+        ) : tasks.length > 0 && (search || focus !== 'all') ? <EmptyState icon={ListTodo} title="No matching tasks" description="Try a different search or focus." action={<Button variant="outline" onClick={() => { setTaskSearch(''); setFocus('all'); }}>Clear filters</Button>} />
           : <EmptyState icon={ListTodo} title="No tasks yet" description="Create a task to turn this project into actionable work." />}
         {visibleTasks.length > taskLimit && <Button variant="outline" onClick={() => setTaskLimit(limit => limit + 30)}>Show more project tasks</Button>}
         {backendMode === "local" && access.tasks && !project.is_archived && project.id === projectId && project.workspace_id === activeWorkspace?.id && userProfile.id && (

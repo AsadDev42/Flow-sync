@@ -214,8 +214,16 @@ export default function Tasks() {
   const activeProject = creationReady ? requestProjects.find((p) => p.id === projectFilter) : undefined;
   const scopedCreate = linkedCreate && projectOrigin;
   const eligibleToCreate = creationReady && requestAccess.create && !!userProfile?.id;
-  const projectReturn = requestAccess.create && activeProject
-    ? `/projects/${encodeURIComponent(activeProject.id)}?tab=tasks`
+  const requestedProjectFocus = params.get("projectFocus");
+  const projectFocus = requestedProjectFocus === "mine" || requestedProjectFocus === "overdue" || requestedProjectFocus === "review"
+    ? requestedProjectFocus
+    : null;
+  const returnProject = creationReady && projectOrigin
+    ? projects.find((project) => project.id === projectFilter &&
+      canOpenProject(project, userProfile.id, requestAccess.viewAll, assignedProjects))
+    : undefined;
+  const projectReturn = returnProject
+    ? `/projects/${encodeURIComponent(returnProject.id)}?tab=tasks${projectFocus ? `&focus=${projectFocus}` : ""}`
     : "/projects";
   const formOpen = eligibleToCreate && (isAddOpen || (linkedCreate && (!projectOrigin || !!activeProject)));
   const clearLinkedCreate = () => {
@@ -227,6 +235,9 @@ export default function Tasks() {
     }, { replace: true });
   };
   const [creating, setCreating] = useState(false);
+  const taskSubmission = useRef(false);
+  const taskTitleInput = useRef<HTMLInputElement>(null);
+  const [showCreateDetails, setShowCreateDetails] = useState(false);
   const [taskTemplateId, setTaskTemplateId] = useState("");
   const taskTemplate = taskTemplates.find((template) => template.id === taskTemplateId);
   const [newTask, setNewTask] = useState({
@@ -254,7 +265,7 @@ export default function Tasks() {
   const hasTemplateNotes = !!taskTemplate && newTask.description.includes(taskTemplate.notes);
 
   const openTaskForm = (open: boolean) => {
-    if (creating) return;
+    if (taskSubmission.current) return;
     if (open && !eligibleToCreate) return;
     if (open && activeProject) {
       setNewTask((draft) => ({ ...draft, project: projectFilter }));
@@ -268,7 +279,7 @@ export default function Tasks() {
   };
 
   const handleAddTask = async () => {
-    if (creating || !eligibleToCreate) return;
+    if (taskSubmission.current || !eligibleToCreate) return;
     if (!newTask.title.trim()) {
       toast.error("Please enter a task title");
       return;
@@ -282,6 +293,7 @@ export default function Tasks() {
       toast.error("No active workspace");
       return;
     }
+    taskSubmission.current = true;
     setCreating(true);
     try {
       // Recheck project scope on submit. A project may have been archived,
@@ -325,16 +337,20 @@ export default function Tasks() {
       ]);
       setIsAddOpen(false);
       if (scopedCreate && created?.id) {
-        setParams(new URLSearchParams({ project: createProjectId, task: created.id, from: "project" }), { replace: true });
+        const destination = new URLSearchParams({ project: createProjectId, task: created.id, from: "project" });
+        if (projectFocus) destination.set("projectFocus", projectFocus);
+        setParams(destination, { replace: true });
       } else {
         clearLinkedCreate();
       }
       setTaskTemplateId("");
+      setShowCreateDetails(false);
       setNewTask({ title: "", project: "", status: "To Do", priority: "Medium", due: "", description: "", assignee: "", tags: "" });
       toast.success("Task created successfully");
     } catch (e: any) {
       toast.error(e?.message || "Failed to create task");
     } finally {
+      taskSubmission.current = false;
       setCreating(false);
     }
   };
@@ -459,13 +475,39 @@ export default function Tasks() {
                 <Plus className="mr-1 h-4 w-4" /> New task
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 text-foreground sm:p-6">
+            <DialogContent
+              onOpenAutoFocus={(event) => {
+                if (!taskTitleInput.current) return;
+                event.preventDefault();
+                taskTitleInput.current.focus();
+              }}
+              className={`max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl p-4 text-foreground sm:p-6 ${showCreateDetails ? "max-w-2xl" : "max-w-md"}`}>
               <DialogHeader>
                 <DialogTitle className="text-xl font-semibold text-foreground">Create New Task</DialogTitle>
                 <DialogDescription>{directCreateScope ? `Add a task to ${activeProject?.name}.` : "Give the task a name and pick a project."}</DialogDescription>
               </DialogHeader>
               <form onSubmit={(event) => { event.preventDefault(); void handleAddTask(); }}>
-                <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:gap-5">
+                <div className="grid gap-4 pt-1">
+                  <div className="space-y-2">
+                    <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
+                    <Input ref={taskTitleInput} id="task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
+                    <select id="task-project" value={directCreateScope || newTask.project} disabled={scopedCreate} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
+                      <option value="">Select a project...</option>
+                      {requestProjects.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <Button type="button" variant="ghost" className="mt-3 -ml-2"
+                  aria-controls="task-create-details" aria-expanded={showCreateDetails}
+                  onClick={() => setShowCreateDetails((open) => !open)}>
+                  {showCreateDetails ? "Fewer details" : "More details"}
+                </Button>
+                <div id="task-create-details" className={showCreateDetails ? "mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5" : "hidden"}>
                   <fieldset className="min-w-0 space-y-2 rounded-xl border border-border bg-muted/25 p-3 sm:col-span-2" aria-label="Task template">
                     <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                       <div className="space-y-1.5">
@@ -491,19 +533,6 @@ export default function Tasks() {
                     </p>
                     <span role="status" className="sr-only">{hasTemplateNotes ? "Starter notes added to Task Description. You can edit them before creating the task." : ""}</span>
                   </fieldset>
-                  <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
-                    <Input id="task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
-                    <select id="task-project" value={directCreateScope || newTask.project} disabled={scopedCreate} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
-                      <option value="">Select a project...</option>
-                      {requestProjects.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
                   <div className="space-y-2">
                     <Label htmlFor="task-status">Status</Label>
                     <select id="task-status" value={newTask.status} onChange={(e) => setNewTask({ ...newTask, status: e.target.value })} className={`${selectClass} w-full`}>
@@ -541,7 +570,7 @@ export default function Tasks() {
                     <Label htmlFor="task-description">Task Description</Label>
                     <Textarea id="task-description" value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} className="min-h-[100px]" placeholder="Add detailed instructions, links, or notes here..." />
                   </div>
-              </div>
+                </div>
                 <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border pt-4">
                   <Button type="button" variant="outline" onClick={() => openTaskForm(false)} disabled={creating}>Cancel</Button>
                   <Button type="submit" disabled={creating}>
@@ -552,7 +581,7 @@ export default function Tasks() {
             </DialogContent>
           </Dialog>
           </div>
-          {projectOrigin && !linkedCreate && activeProject && (
+          {projectOrigin && !linkedCreate && returnProject && (
             <Button variant="link" className="h-auto px-0" asChild><Link to={projectReturn}>Back to project</Link></Button>
           )}
           {linkedCreate && !loading && !loadError && (!eligibleToCreate || (scopedCreate && !activeProject)) && (
