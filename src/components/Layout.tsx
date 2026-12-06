@@ -1,9 +1,10 @@
+import { isPagesDemo } from "@/lib/appRouting";
 import { useState, useEffect } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, FolderKanban, CheckSquare, Users, MessageSquare, Video, FileText, Calendar, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing } from "lucide-react";
+import { LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -16,11 +17,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
+import GlobalAIAssistant from "./GlobalAIAssistant";
 
 const workspaceItems = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { title: "Projects", href: "/projects", icon: FolderKanban },
   { title: "Task Board", href: "/kanban", icon: CheckSquare },
+  { title: "Tasks", href: "/tasks", icon: ListTodo },
 ];
 
 const collaborationItems = [
@@ -28,19 +31,35 @@ const collaborationItems = [
   { title: "Messages", href: "/messages", icon: MessageSquare },
   { title: "Calendar", href: "/calendar", icon: Calendar },
   { title: "Reminders", href: "/reminders", icon: BellRing },
+  { title: "Leave", href: "/leave", icon: CalendarOff },
+  { title: "Payroll", href: "/payroll", icon: Wallet },
+  { title: "SOPs", href: "/sops", icon: BookOpen },
   { title: "Files", href: "/files", icon: FileText },
   { title: "Video Recording", href: "/video-recording", icon: Video },
 ];
 
 const systemItems = [
+  { title: "Time Tracker", href: "/time-tracker", icon: Timer },
   { title: "Reports", href: "/reports", icon: BarChart2 },
   { title: "AI Assistant", href: "/ai", icon: Bot },
   { title: "Team", href: "/settings?tab=team", icon: Users },
   { title: "Integrations", href: "/integrations", icon: Zap },
+  { title: "Billing", href: "/billing", icon: CreditCard },
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/backend";
+import { db as repoDb } from "@/lib/db";
+import { saveRecording } from "@/lib/recordings";
+import { reminderBucket } from "./reminders/reminderUtils";
+
+const SHIFT_STATUSES = [
+  { label: "Working", dotClass: "bg-green-500" },
+  { label: "Away", dotClass: "bg-yellow-500" },
+  { label: "In Meeting", dotClass: "bg-red-500" },
+  { label: "Offline", dotClass: "bg-gray-400" },
+] as const;
+
 export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -48,6 +67,7 @@ export default function Layout() {
   const { userRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
   const { toast } = useToast();
 
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
@@ -61,7 +81,7 @@ export default function Layout() {
   }));
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    db.auth.getUser().then(({ data: { user } }) => {
       if (user) {
         setCurrentUser(user);
       } else {
@@ -79,8 +99,7 @@ export default function Layout() {
     
     const fetchNotifications = async () => {
       try {
-        const { data, error } = await supabase
-          .from('notifications')
+        const { data, error } = await db          .from('notifications')
           .select('*')
           .eq('workspace_id', activeWorkspace.id)
           .eq('user_id', currentUser.id)
@@ -96,8 +115,7 @@ export default function Layout() {
     
     fetchNotifications();
     
-    const subscription = supabase
-      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
+    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
         setNotifications(prev => [payload.new, ...prev]);
       })
@@ -109,7 +127,7 @@ export default function Layout() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(subscription);
+      db.removeChannel(subscription);
     };
   }, [activeWorkspace, currentUser]);
 
@@ -118,16 +136,16 @@ export default function Layout() {
     
     const fetchRemindersCount = async () => {
       try {
-        const { count, error } = await supabase
-          .from('reminders')
-          .select('*', { count: 'exact', head: true })
-          .eq('workspace_id', activeWorkspace.id)
-          .eq('user_id', currentUser.id)
-          .in('status', ['Upcoming', 'Overdue']);
-          
-        if (!error && count !== null) {
-          setRemindersCount(count);
-        }
+        // Badge = upcoming + overdue (FLOWS §9). Overdue is derived from the
+        // due date, not a stored status, so count via the reminders repo and
+        // the shared bucket logic rather than a stored-status query.
+        const reminders = await repoDb.reminders.list(activeWorkspace.id, currentUser.id);
+        const now = new Date();
+        const count = (reminders as any[]).filter(r => {
+          const bucket = reminderBucket(r, now);
+          return bucket === 'upcoming' || bucket === 'overdue';
+        }).length;
+        setRemindersCount(count);
       } catch (err) {
         console.error("Failed to fetch reminders count", err);
       }
@@ -135,35 +153,69 @@ export default function Layout() {
     
     fetchRemindersCount();
     
-    const remindersSub = supabase
-      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
+    const remindersSub = db      .channel(`public:reminders:workspace_id=eq.${activeWorkspace.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reminders', filter: `user_id=eq.${currentUser.id}` }, () => {
         fetchRemindersCount();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(remindersSub);
+      db.removeChannel(remindersSub);
     };
   }, [activeWorkspace, currentUser]);
 
   const handleMarkAllRead = async () => {
     if (!activeWorkspace || !currentUser) return;
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('workspace_id', activeWorkspace.id).eq('user_id', currentUser.id);
+      await (repoDb as any).notifications.markAllRead(activeWorkspace.id, currentUser.id);
       setNotifications([]);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast({ variant: "destructive", title: "Failed to mark notifications as read", description: err?.message || "Please try again." });
     }
   };
 
   const handleMarkRead = async (id: string, link?: string) => {
     try {
-      await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+      await (repoDb as any).notifications.markRead(id);
       setNotifications(prev => prev.filter(n => n.id !== id));
       if (link) navigate(link);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      toast({ variant: "destructive", title: "Failed to mark notification as read", description: err?.message || "Please try again." });
+    }
+  };
+
+  // ── Shift status (B4) ──────────────────────────────────────────────────
+  // Stored on the profile's `status` field — the same field DM presence reads.
+  const [shiftStatus, setShiftStatus] = useState<string>("Working");
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await (repoDb as any).profiles.get(currentUser.id);
+        if (!cancelled && profile?.status) setShiftStatus(profile.status);
+      } catch (err) {
+        console.error("Failed to load profile status", err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentUser?.id]);
+
+  const handleShiftStatus = async (status: string) => {
+    if (!currentUser?.id || isUpdatingStatus || status === shiftStatus) return;
+    setIsUpdatingStatus(true);
+    try {
+      await (repoDb as any).profiles.updateStatus(currentUser.id, status);
+      setShiftStatus(status);
+    } catch (err: any) {
+      console.error(err);
+      toast({ variant: "destructive", title: "Failed to update status", description: err?.message || "Please try again." });
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -201,7 +253,9 @@ export default function Layout() {
             <Link
               key={item.href}
               to={item.href}
+              aria-current={isActive ? "page" : undefined}
               onClick={() => {
+                setMobileNavOpen(false);
                 if (item.title === 'Projects') {
                   setSelectedProjectId(null);
                 }
@@ -327,7 +381,7 @@ export default function Layout() {
         {activeWorkspace?.logoUrl && (
           <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
         )}
-        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'OneHive'}</h2>
+        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'Flow-sync'}</h2>
       </div>
       <ScrollArea className="flex-1 py-6">
         {filteredWorkspaceItems.length > 0 && <NavGroup title="WORKSPACE" items={filteredWorkspaceItems} />}
@@ -385,15 +439,17 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden w-full bg-background">
+    <div className="flex h-dvh overflow-hidden w-full bg-background">
       {/* Mobile Sidebar */}
-      <Sheet>
+      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="md:hidden absolute top-4 left-4 z-50">
+          <Button variant="ghost" size="icon" aria-label="Open workspace navigation" className="md:hidden absolute top-3 left-3 z-50">
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="w-[320px] p-0 flex">
+        <SheetContent side="left" className="w-[min(320px,100vw)] p-0 flex">
+          <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
+          <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
           <WorkspaceRail />
           <NavigationSidebar />
         </SheetContent>
@@ -410,30 +466,32 @@ export default function Layout() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden relative">
-<header className="header-container h-16 flex items-center justify-end px-4 md:px-8 gap-3 bg-background border-b border-border shadow-sm z-40">
+      <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
+<header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 md:px-8 gap-1 sm:gap-3 bg-background border-b border-border shadow-sm z-40">
           <GlobalReminders />
+          <GlobalAIAssistant />
           
-          <ScreenRecorder onSave={(file) => {
-            const saved = localStorage.getItem('oneflow_files');
-            const items = saved ? JSON.parse(saved) : [];
-            const screenRecFolder = items.find((i: any) => i.name === "Screen Recordings" && i.type === "folder" && i.parentId === null);
-            const newItems = [{
-              id: Date.now(),
-              name: file.name,
-              type: "file",
-              fileType: "video",
-              size: file.size,
-              date: file.date,
-              owner: "You",
-              url: file.url,
-              parentId: screenRecFolder ? screenRecFolder.id : null
-            }, ...items];
-            localStorage.setItem('oneflow_files', JSON.stringify(newItems));
-            window.dispatchEvent(new CustomEvent('onScreenRecordingSaved', { detail: file }));
+          <ScreenRecorder onSave={async (file) => {
+            if (!activeWorkspace || !file.blob) return;
+            try {
+              const { data: { user } } = await db.auth.getUser();
+              const userId = user?.id || currentUser?.id;
+              if (!userId) return;
+              await saveRecording({
+                workspaceId: activeWorkspace.id,
+                userId,
+                blob: file.blob,
+                name: file.name,
+                durationSeconds: file.durationSeconds ?? 0,
+              });
+              window.dispatchEvent(new CustomEvent('onScreenRecordingSaved', { detail: file }));
+            } catch (err) {
+              console.error("Failed to save screen recording", err);
+              toast({ variant: "destructive", title: "Failed to save recording", description: (err as any)?.message || "Please try again." });
+            }
           }} />
 
-          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} className="text-muted-foreground hover:text-accent hover:bg-accent/10">
+          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} aria-label="Open AI Assistant" className="hidden sm:inline-flex text-muted-foreground hover:text-accent hover:bg-accent/10">
             <Bot className="w-5 h-5" />
           </Button>
           
@@ -502,7 +560,7 @@ export default function Layout() {
                     userProfile?.name?.substring(0, 2).toUpperCase() || "ME"
                   )}
                 </div>
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-background rounded-full"></span>
+                <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-background rounded-full ${SHIFT_STATUSES.find(s => s.label === shiftStatus)?.dotClass || "bg-green-500"}`}></span>
               </div>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
@@ -518,10 +576,19 @@ export default function Layout() {
               <div className="px-2 py-1.5">
                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Shift Status</p>
                 <div className="grid grid-cols-2 gap-1">
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-green-500 mr-2"></span>Working</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-yellow-500 mr-2"></span>Away</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-red-500 mr-2"></span>In Meeting</Button>
-                  <Button variant="outline" size="sm" className="h-8 text-xs justify-start px-2"><span className="w-2 h-2 rounded-full bg-gray-400 mr-2"></span>Offline</Button>
+                  {SHIFT_STATUSES.map(({ label, dotClass }) => (
+                    <Button
+                      key={label}
+                      variant={shiftStatus === label ? "default" : "outline"}
+                      size="sm"
+                      className="h-8 text-xs justify-start px-2"
+                      disabled={isUpdatingStatus}
+                      onClick={() => handleShiftStatus(label)}
+                      aria-pressed={shiftStatus === label}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${dotClass} mr-2`}></span>{label}
+                    </Button>
+                  ))}
                 </div>
               </div>
               <DropdownMenuSeparator />
@@ -539,7 +606,7 @@ export default function Layout() {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
-                await supabase.auth.signOut();
+                await db.auth.signOut();
                 navigate('/');
               }}>
                 <LogOut className="mr-2 h-4 w-4" />
@@ -548,7 +615,8 @@ export default function Layout() {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-        <div className={`flex-1 overflow-y-auto ${
+        {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser.</p>}
+        <div className={`min-h-0 flex-1 overflow-y-auto ${
           activeWorkspace?.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
           activeWorkspace?.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 
           'p-4 md:p-8'

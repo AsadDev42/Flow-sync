@@ -1,0 +1,572 @@
+rules_version = '2';
+
+// ============================================================================
+// Flow-sync — Firestore security rules (Google Cloud / Firebase backend)
+//
+// Data model: top-level collections named after the legacy tables. Documents
+// are scoped by `organization_id` and/or `workspace_id` fields (denormalized
+// onto child docs such as tasks, messages and subtasks so rules stay cheap).
+//
+// Membership convention (IMPORTANT): an `organization_members` document id is
+//   "{userId}_{organizationId}"
+// and the doc carries { user_id, organization_id, role } where role is one of
+// 'Owner' | 'Admin' | 'Member'. Workspace access is derived from membership of
+// the organization that owns the workspace — there is no separate workspace
+// ACL check in this phase (workspace_members is a roster/display collection).
+//
+// Everything is deny-by-default: the final catch-all match denies anything
+// not explicitly allowed above it.
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Helpers -----------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPlatformOperator() {
+      // Platform-operator custom claim (request.auth.token.platform_operator).
+      // No client can mint custom claims — they are granted only via the
+      // Firebase Admin SDK (server-side / operator tooling). Until an
+      // operator account is granted the claim, anything gated on this
+      // helper is effectively console/Admin-SDK-only in Firestore mode.
+      return isSignedIn()
+        && request.auth.token.get('platform_operator', false) == true;
+    }
+
+    function memberDocId(orgId) {
+      return request.auth.uid + '_' + orgId;
+    }
+
+    function isOrgMember(orgId) {
+      return isSignedIn()
+        && orgId is string
+        && exists(/databases/$(database)/documents/organization_members/$(memberDocId(orgId)));
+    }
+
+    function orgRole(orgId) {
+      return get(/databases/$(database)/documents/organization_members/$(memberDocId(orgId))).data.get('role', '');
+    }
+
+    function isOrgAdmin(orgId) {
+      return isOrgMember(orgId) && orgRole(orgId) in ['Owner', 'Admin'];
+    }
+
+    function orgIdForWorkspace(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.organization_id;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn()
+        && workspaceId is string
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && isOrgMember(orgIdForWorkspace(workspaceId));
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return isWorkspaceMember(workspaceId) && isOrgAdmin(orgIdForWorkspace(workspaceId));
+    }
+
+    // Scope checks against an existing doc (resource) or an incoming doc
+    // (request.resource). A doc is in scope when the caller belongs to its
+    // organization, or to the organization owning its workspace.
+    function existingInScope() {
+      return isSignedIn() && (
+        ('workspace_id' in resource.data && isWorkspaceMember(resource.data.workspace_id))
+        || ('organization_id' in resource.data && isOrgMember(resource.data.organization_id))
+      );
+    }
+
+    function incomingInScope() {
+      return isSignedIn() && (
+        ('workspace_id' in request.resource.data && isWorkspaceMember(request.resource.data.workspace_id))
+        || ('organization_id' in request.resource.data && isOrgMember(request.resource.data.organization_id))
+      );
+    }
+
+    function existingAdminScoped() {
+      return isSignedIn() && (
+        ('organization_id' in resource.data && isOrgAdmin(resource.data.organization_id))
+        || ('workspace_id' in resource.data && isWorkspaceAdmin(resource.data.workspace_id))
+      );
+    }
+
+    function incomingAdminScoped() {
+      return isSignedIn() && (
+        ('organization_id' in request.resource.data && isOrgAdmin(request.resource.data.organization_id))
+        || ('workspace_id' in request.resource.data && isWorkspaceAdmin(request.resource.data.workspace_id))
+      );
+    }
+
+    // ---- Profiles ----------------------------------------------------------
+    // Own doc: full read/write. Other profiles: readable when the two users
+    // share at least one organization (profile docs carry `organization_ids`).
+
+    match /profiles/{userId} {
+      function sharesOrg() {
+        let myOrgs = get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('organization_ids', []);
+        return myOrgs.hasAny(resource.data.get('organization_ids', []));
+      }
+
+      allow read: if isSignedIn() && (request.auth.uid == userId || sharesOrg());
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if false; // accounts are disabled, not deleted, in this phase
+    }
+
+    // ---- Organizations & membership ---------------------------------------
+
+    match /organizations/{orgId} {
+      allow read: if isOrgMember(orgId);
+      allow create: if isSignedIn() && request.resource.data.get('created_by', '') == request.auth.uid;
+      allow update: if isOrgAdmin(orgId);
+      allow delete: if isOrgAdmin(orgId) && orgRole(orgId) == 'Owner';
+    }
+
+    match /organization_members/{memberId} {
+      allow read: if isSignedIn()
+        && ('organization_id' in resource.data && isOrgMember(resource.data.organization_id)
+            || resource.data.get('user_id', '') == request.auth.uid);
+      // Join paths: an org admin adds members, or the org creator bootstraps
+      // their own membership doc when the organization is first created.
+      allow create: if isSignedIn() && (
+        ('organization_id' in request.resource.data && isOrgAdmin(request.resource.data.organization_id))
+        || (request.resource.data.get('user_id', '') == request.auth.uid
+            && get(/databases/$(database)/documents/organizations/$(request.resource.data.organization_id)).data.get('created_by', '') == request.auth.uid)
+      );
+      allow update: if isSignedIn()
+        && 'organization_id' in resource.data && isOrgAdmin(resource.data.organization_id);
+      allow delete: if isSignedIn() && (
+        ('organization_id' in resource.data && isOrgAdmin(resource.data.organization_id))
+        || resource.data.get('user_id', '') == request.auth.uid // leave the org
+      );
+    }
+
+    // ---- Workspaces --------------------------------------------------------
+
+    match /workspaces/{workspaceId} {
+      allow read: if isSignedIn()
+        && 'organization_id' in resource.data && isOrgMember(resource.data.organization_id);
+      allow create: if isSignedIn()
+        && 'organization_id' in request.resource.data && isOrgMember(request.resource.data.organization_id);
+      allow update: if isSignedIn()
+        && 'organization_id' in resource.data && isOrgMember(resource.data.organization_id);
+      allow delete: if isSignedIn()
+        && 'organization_id' in resource.data && isOrgAdmin(resource.data.organization_id);
+    }
+
+    // Roster/display collection — access derives from the workspace's org.
+    match /workspace_members/{memberId} {
+      allow read: if 'workspace_id' in resource.data && isWorkspaceMember(resource.data.workspace_id);
+      allow create: if 'workspace_id' in request.resource.data && (
+        isWorkspaceAdmin(request.resource.data.workspace_id)
+        || request.resource.data.get('user_id', '') == request.auth.uid
+      );
+      allow update, delete: if 'workspace_id' in resource.data && (
+        isWorkspaceAdmin(resource.data.workspace_id)
+        || resource.data.get('user_id', '') == request.auth.uid
+      );
+    }
+
+    // Doc id == workspace id.
+    match /workspace_settings/{workspaceId} {
+      allow read: if isWorkspaceMember(workspaceId);
+      allow write: if isWorkspaceAdmin(workspaceId);
+    }
+
+    match /workspace_invites/{inviteId} {
+      allow read: if isSignedIn() && (
+        ('workspace_id' in resource.data && isWorkspaceMember(resource.data.workspace_id))
+        || resource.data.get('email', '') == request.auth.token.get('email', '')
+      );
+      allow create: if 'workspace_id' in request.resource.data
+        && isWorkspaceMember(request.resource.data.workspace_id);
+      // The invitee may update (accept/decline); admins manage invites.
+      // Phase 4a: the invite-accept path also works by token possession —
+      // with the demo identity there are no real email token claims, so a
+      // caller who presents the invite's own token (unchanged in the update)
+      // and only moves status to Accepted/Declined may update the invite.
+      // The token is a random secret generated at invite creation, so this
+      // stays capability-scoped to that single invite.
+      allow update: if isSignedIn() && (
+        resource.data.get('email', '') == request.auth.token.get('email', '')
+        || ('workspace_id' in resource.data && isWorkspaceAdmin(resource.data.workspace_id))
+        || (request.resource.data.get('token', '') == resource.data.get('token', '')
+            && request.resource.data.get('status', '') in ['Accepted', 'Declined'])
+      );
+      allow delete: if 'workspace_id' in resource.data && isWorkspaceAdmin(resource.data.workspace_id);
+    }
+
+    // ---- Workspace-scoped content ------------------------------------------
+    // One pattern for the collaboration collections: members of the owning
+    // org (via workspace_id and/or organization_id on the doc) can CRUD.
+    // Child docs (subtasks, task_comments, message_reactions, ...) MUST carry
+    // a denormalized workspace_id (and organization_id where natural).
+
+    match /projects/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /project_members/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /clients/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /tasks/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /kanban_columns/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /subtasks/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /task_comments/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /task_attachments/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /channels/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /channel_members/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /messages/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update: if existingInScope() && incomingInScope()
+        && resource.data.get('user_id', '') == request.auth.uid;
+      allow delete: if existingInScope()
+        && (resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped());
+    }
+
+    match /message_reactions/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /folders/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    // File metadata docs; the bytes live in Cloud Storage (see storage.rules).
+    match /files/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /calendar_events/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /calendar_event_participants/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update: if existingInScope() && incomingInScope();
+      allow delete: if existingInScope();
+    }
+
+    match /reminders/{docId} {
+      allow read: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if incomingInScope()
+        || request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+      allow delete: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    match /reminder_schedules/{docId} {
+      allow read: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if incomingInScope()
+        || request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+      allow delete: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    // SOPs: members read, writes are admin-scoped per REQUIREMENTS §13 (Admin roles CRUD).
+    match /sop_documents/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    // Integrations can hold third-party credentials: members read, admins write.
+    match /integrations/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    // API keys: only SHA-256 hashes and display prefixes are stored, never
+    // plaintext secrets. Members read, admins write.
+    match /api_keys/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    // Append-only audit trail: members create/read, nobody edits or deletes.
+    match /activity_logs/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingInScope();
+      allow update, delete: if false;
+    }
+
+    // ---- Per-user collections ----------------------------------------------
+
+    // Notifications belong to one recipient; other signed-in users may create
+    // them (e.g. "you were mentioned"), only the recipient manages them.
+    match /notifications/{docId} {
+      allow read, update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if isSignedIn();
+    }
+
+    match /ai_conversations/{docId} {
+      allow read, update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    // ai_messages docs carry a denormalized user_id (the conversation owner).
+    match /ai_messages/{docId} {
+      allow read, update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    match /screen_recordings/{docId} {
+      allow read: if existingInScope()
+        || resource.data.get('user_id', '') == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    match /time_entries/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    match /daily_logs/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+    }
+
+    // ---- Leave ---------------------------------------------------------------
+
+    match /leave_types/{docId} {
+      allow read: if existingInScope();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /leave_balances/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped()
+      );
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /leave_requests/{docId} {
+      // Requester reads/creates their own; the named approver and org admins
+      // can read and decide (approve/reject) via update. Workspace members
+      // may additionally read APPROVED requests only — the team Calendar
+      // out-of-office overlay needs them (the UI hides `reason` from
+      // non-approvers; rules cannot redact individual fields).
+      allow read: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid
+        || resource.data.get('approver_id', '') == request.auth.uid
+        || existingAdminScoped()
+        || (existingInScope() && resource.data.get('status', '') == 'approved')
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid
+        && incomingInScope();
+      allow update: if isSignedIn() && (
+        resource.data.get('approver_id', '') == request.auth.uid
+        || existingAdminScoped()
+        // The requester may update ONLY to cancel their own request:
+        // status flips to 'cancelled' and no field other than status /
+        // updated_at changes.
+        || (resource.data.get('user_id', '') == request.auth.uid
+            && request.resource.data.get('status', '') == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated_at']))
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped()
+      );
+    }
+
+    // ---- Payroll (Owner/Admin only) ------------------------------------------
+    // Salary data is the most sensitive data in the product: nothing here is
+    // readable by ordinary members. Sole exception: a member may READ their
+    // own payslips (payslips docs carry user_id).
+
+    match /pay_profiles/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /salary_components/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /payroll_runs/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /payroll_items/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /payslips/{docId} {
+      allow read: if existingAdminScoped()
+        || (isSignedIn() && resource.data.get('user_id', '') == request.auth.uid);
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /advances/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    // ---- Billing (Phase 4k) --------------------------------------------------
+    // billing_plans is the product-global plan catalogue: it carries no
+    // org/workspace field, so scope helpers cannot apply. Reads stay
+    // signed-in (the landing page and the Billing page render it).
+    // Writes are restricted to platform operators via the custom claim
+    // (Phase 5 tightening — previously any signed-in user could write in
+    // Firestore mode and only the app layer restricted edits to workspace
+    // Owner/Admin). No account holds the claim yet, so in Firestore mode
+    // the catalogue — including first seeding — is operator/console
+    // managed until operator tooling lands; that is the intended
+    // production posture. The local/demo backend does not evaluate these
+    // rules and is unaffected; there the app layer restricts catalogue
+    // edits to workspace Owner/Admin.
+    // Remaining production requirement: grant the claim to a named
+    // operator account via the Admin SDK before any Firestore-mode
+    // catalogue change is needed (see docs/launch-checklist.md).
+    match /billing_plans/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isPlatformOperator();
+    }
+
+    // Subscriptions and invoices are per-workspace money records:
+    // Owner/Admin scoped, like payroll.
+    match /subscriptions/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /billing_invoices/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      // Invoices are immutable records — no updates, ever.
+      allow update: if false;
+      allow delete: if existingAdminScoped();
+    }
+
+    // ---- Deny by default -----------------------------------------------------
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

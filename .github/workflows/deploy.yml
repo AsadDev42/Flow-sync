@@ -1,4 +1,4 @@
-﻿name: Deploy to GitHub Pages
+name: Deploy to GitHub Pages
 
 on:
   push:
@@ -32,7 +32,10 @@ jobs:
         run: npm ci || npm install
 
       - name: Build Project
-        run: npm run build
+        env:
+          VITE_PAGES_DEMO: "true"
+          VITE_BACKEND_MODE: local
+        run: npm run build -- --base "/${{ github.event.repository.name }}/"
 
       - name: Prepare SPA 404 Fallback
         run: cp dist/index.html dist/404.html

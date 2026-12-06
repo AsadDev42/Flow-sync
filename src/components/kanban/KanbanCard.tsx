@@ -1,0 +1,179 @@
+import { motion } from "framer-motion";
+import { Calendar, Copy, MoreHorizontal, Trash } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+
+export type KanbanTask = {
+  id: string;
+  title: string;
+  description?: string | null;
+  status: string;
+  priority: "Low" | "Medium" | "High" | "Urgent" | string;
+  assignee_id?: string | null;
+  due_date?: string | null;
+  project_id: string;
+  workspace_id?: string | null;
+  column_id?: string | null;
+  tags?: string[];
+  position?: number;
+  profiles?: { name?: string; avatar_url?: string } | null;
+  [key: string]: any;
+};
+
+export interface KanbanCardProps {
+  task: KanbanTask;
+  assigneeName?: string;
+  assigneeAvatar?: string;
+  onClick?: (task: KanbanTask) => void;
+  onDuplicate?: (task: KanbanTask) => void;
+  onDelete?: (task: KanbanTask) => void;
+  isDone?: boolean;
+  /** Props spread onto the root element for dnd-kit sortable wiring. */
+  dragProps?: Record<string, any>;
+  dragStyle?: React.CSSProperties;
+  isDragging?: boolean;
+}
+
+function priorityClasses(priority: string) {
+  switch (priority) {
+    case "Urgent":
+      return "text-destructive bg-destructive/10";
+    case "High":
+      // Same priority mapping as the Tasks page priorityChipClass (Phase 4b sweep):
+      // High sits in the destructive family, one step lighter than Urgent.
+      return "text-destructive bg-destructive/5";
+    case "Medium":
+      return "bg-secondary text-secondary-foreground";
+    default:
+      return "text-muted-foreground bg-muted";
+  }
+}
+
+function isOverdue(task: KanbanTask, isDone?: boolean) {
+  if (!task.due_date || isDone) return false;
+  const due = new Date(task.due_date);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return due < today;
+}
+
+export default function KanbanCard({
+  task,
+  assigneeName,
+  assigneeAvatar,
+  onClick,
+  onDuplicate,
+  onDelete,
+  isDone,
+  dragProps,
+  dragStyle,
+  isDragging,
+}: KanbanCardProps) {
+  const overdue = isOverdue(task, isDone);
+  const displayAssignee = assigneeName || task.profiles?.name;
+  const displayAvatar = assigneeAvatar || task.profiles?.avatar_url;
+  const initials = displayAssignee
+    ? displayAssignee.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase()
+    : "";
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
+      style={dragStyle}
+      {...(dragProps || {})}
+      onClick={() => onClick?.(task)}
+      className={cn(
+        "p-4 rounded-2xl bg-card border border-border shadow-sm hover:border-primary/50 transition-colors cursor-grab active:cursor-grabbing touch-none",
+        isDone && "opacity-75"
+      )}
+      data-testid="kanban-card"
+    >
+      <div className="flex items-start justify-between mb-2 gap-2">
+        <Badge variant="outline" className={cn("text-[11px] font-medium border-0 px-2 py-0.5", priorityClasses(task.priority || "Medium"))}>
+          {task.priority || "Medium"}
+        </Badge>
+        {(onDuplicate || onDelete) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 -mr-1 -mt-1 text-muted-foreground hover:text-foreground shrink-0"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onClick?.(task); }}>Open task</DropdownMenuItem>
+              {onDuplicate && (
+                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate(task); }}>
+                  <Copy className="w-4 h-4 mr-2" /> Duplicate
+                </DropdownMenuItem>
+              )}
+              {onDelete && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-destructive" onClick={(e) => { e.stopPropagation(); onDelete(task); }}>
+                    <Trash className="w-4 h-4 mr-2" /> Delete
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+
+      <h4 className={cn("text-sm font-semibold text-foreground leading-snug mb-1", isDone && "line-through text-muted-foreground")}>
+        {task.title}
+      </h4>
+      {task.description ? (
+        <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{task.description}</p>
+      ) : null}
+
+      {task.tags && task.tags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          {task.tags.map((tag) => (
+            <Badge key={tag} variant="secondary" className="bg-muted text-muted-foreground text-[10px] px-2 py-0.5 border-0 font-medium">
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between pt-3 border-t border-border/50">
+        <div className={cn("flex items-center gap-1 text-xs font-medium", overdue ? "text-destructive" : "text-muted-foreground")}>
+          {task.due_date ? (
+            <>
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{new Date(task.due_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{overdue ? " · Overdue" : ""}</span>
+            </>
+          ) : (
+            <span />
+          )}
+        </div>
+        {displayAssignee && (
+          <div className="flex items-center gap-1.5" title={displayAssignee}>
+            <Avatar className="h-6 w-6">
+              {displayAvatar ? <AvatarImage src={displayAvatar} alt={displayAssignee} /> : null}
+              <AvatarFallback className="text-[10px]">{initials}</AvatarFallback>
+            </Avatar>
+            <span className="text-xs text-muted-foreground max-w-[90px] truncate hidden xl:inline">{displayAssignee}</span>
+          </div>
+        )}
+      </div>
+    </motion.div>
+  );
+}

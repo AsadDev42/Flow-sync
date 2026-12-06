@@ -1,447 +1,570 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { copyToClipboard } from "@/lib/utils";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  Archive,
+  CalendarDays,
+  CheckCircle2,
+  Circle,
+  Clock,
+  FolderOpen,
+  KanbanSquare,
+  ListTodo,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Plus, MoreHorizontal, Clock, Users, FileText, Activity, MessageSquare, Video, Pencil, Copy, Archive, Trash2, CheckCircle2, AlertTriangle, Sparkles } from "lucide-react";
-import { motion } from "framer-motion";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import ProjectCard, { type ProjectProgress } from "@/components/projects/ProjectCard";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { useEffect } from "react";
 import { db } from "@/lib/db";
-import { toast } from "sonner";
+import type { Project } from "@/lib/database.types";
+
+// ── Repo contract (Phase 4b) ────────────────────────────────────────────────
+// db.projects.progress / db.projects.members are part of the Phase 4b repo
+// contract; access them through this typed view so the page codes against
+// exactly that API.
+interface ProjectMemberRow {
+  id?: string;
+  project_id?: string;
+  user_id: string;
+  profiles?: { name?: string | null; avatar_url?: string | null; email?: string | null } | null;
+}
+
+const projectsRepo = db.projects as typeof db.projects & {
+  progress: (workspaceId: string) => Promise<Record<string, ProjectProgress>>;
+  members: {
+    list: (projectId: string) => Promise<ProjectMemberRow[]>;
+    add: (projectId: string, userId: string, workspaceId?: string) => Promise<unknown>;
+    remove: (rowId: string) => Promise<unknown>;
+  };
+};
+
+const STATUSES = ["Planning", "Active", "Review", "On Hold", "Completed"] as const;
+const PRIORITIES = ["Low", "Normal", "High", "Urgent"] as const;
+
+const EMPTY_PROGRESS: ProjectProgress = { total: 0, done: 0, percent: 0 };
+
+interface ProjectFormState {
+  name: string;
+  description: string;
+  status: string;
+  priority: string;
+  dueDate: string;
+  memberIds: string[];
+}
+
+const EMPTY_FORM: ProjectFormState = {
+  name: "",
+  description: "",
+  status: "Planning",
+  priority: "Normal",
+  dueDate: "",
+  memberIds: [],
+};
+
+function initials(name?: string | null) {
+  if (!name) return "?";
+  return name
+    .split(" ")
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+}
+
+function isDoneStatus(status?: string | null) {
+  const value = (status ?? "").toLowerCase();
+  return value === "done" || value === "completed" || value === "complete";
+}
+
+function formatDate(value?: string | null) {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not set";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+const selectClassName =
+  "flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export default function Projects() {
   const navigate = useNavigate();
-  const { userRole, activeWorkspace, setSelectedProjectId } = useWorkspace();
-  const [projects, setProjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [dbError, setDbError] = useState<string | null>(null);
+  const { activeWorkspace, teamMembers, setSelectedProjectId } = useWorkspace();
+  const workspaceId = activeWorkspace?.id;
 
-  // Filtering and Sorting state
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [progressMap, setProgressMap] = useState<Record<string, ProjectProgress>>({});
+  const [loading, setLoading] = useState(true);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [sortBy, setSortBy] = useState("newest");
 
+  // Create / edit dialog
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+
+  // Delete confirmation
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Detail dialog
+  const [detailProject, setDetailProject] = useState<Project | null>(null);
+  const [detailTasks, setDetailTasks] = useState<any[]>([]);
+  const [detailMembers, setDetailMembers] = useState<ProjectMemberRow[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [memberToAdd, setMemberToAdd] = useState("");
+  const [memberBusy, setMemberBusy] = useState(false);
+
+  const loadProjects = useCallback(async () => {
+    if (!workspaceId) {
+      setProjects([]);
+      setProgressMap({});
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await db.projects.list(workspaceId);
+      setProjects((data as Project[]) ?? []);
+    } catch (e: any) {
+      console.error("Error fetching projects:", e);
+      toast.error(`Failed to load projects: ${e?.message || "Unknown error"}`);
+      setProjects([]);
+    }
+    try {
+      if (typeof projectsRepo.progress === "function") {
+        const progress = await projectsRepo.progress(workspaceId);
+        setProgressMap(progress ?? {});
+      }
+    } catch (e: any) {
+      console.error("Error fetching project progress:", e);
+      toast.error(`Failed to load project progress: ${e?.message || "Unknown error"}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId]);
+
   useEffect(() => {
-    const fetchProjects = async () => {
-      if (!activeWorkspace?.id) {
-        setProjects([]);
-        setLoading(false);
-        return;
+    loadProjects();
+  }, [loadProjects]);
+
+  const refreshProjectMembers = useCallback(
+    async (projectId: string) => {
+      if (typeof projectsRepo.members?.list !== "function") return;
+      const rows = await projectsRepo.members.list(projectId);
+      setDetailMembers(rows ?? []);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                project_members: (rows ?? []).map((row) => ({
+                  user_id: row.user_id,
+                  profiles: row.profiles ?? undefined,
+                })) as Project["project_members"],
+              }
+            : p,
+        ),
+      );
+      setDetailProject((prev) =>
+        prev && prev.id === projectId
+          ? {
+              ...prev,
+              project_members: (rows ?? []).map((row) => ({
+                user_id: row.user_id,
+                profiles: row.profiles ?? undefined,
+              })) as Project["project_members"],
+            }
+          : prev,
+      );
+    },
+    [],
+  );
+
+  const loadDetail = useCallback(
+    async (project: Project) => {
+      setDetailLoading(true);
+      setDetailTasks([]);
+      setDetailMembers((project.project_members as ProjectMemberRow[]) ?? []);
+      try {
+        const tasks = await db.tasks.list(project.id);
+        setDetailTasks(tasks ?? []);
+      } catch (e: any) {
+        console.error("Error fetching project tasks:", e);
+        toast.error(`Failed to load tasks: ${e?.message || "Unknown error"}`);
       }
       try {
-        const data = await db.projects.list(activeWorkspace.id);
-        setProjects(data || []);
-      } catch (err) {
-        console.error("Error fetching projects:", err);
-        setProjects([]);
+        await refreshProjectMembers(project.id);
+      } catch (e: any) {
+        console.error("Error fetching project members:", e);
+        toast.error(`Failed to load members: ${e?.message || "Unknown error"}`);
       } finally {
-        setLoading(false);
+        setDetailLoading(false);
       }
-    };
-    fetchProjects();
-  }, [activeWorkspace?.id]);
+    },
+    [refreshProjectMembers],
+  );
 
-  const [isAddOpen, setIsAddOpen] = useState(false);
-  const [isEditOpen, setIsEditOpen] = useState(false);
-  const [selectedProject, setSelectedProject] = useState<any>(null);
-  const [projectToEdit, setProjectToEdit] = useState<any>(null);
-  const [projectToDelete, setProjectToDelete] = useState<any>(null);
-  
-  const [newProject, setNewProject] = useState({ name: "", status: "Planning", due: "", description: "" });
-  const [workspaceMembers, setWorkspaceMembers] = useState<any[]>([]);
-  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
-  const [showMemberSelect, setShowMemberSelect] = useState(false);
+  const openDetail = (project: Project) => {
+    setDetailProject(project);
+    setMemberToAdd("");
+    loadDetail(project);
+  };
 
-  useEffect(() => {
-    if (isAddOpen && activeWorkspace?.id) {
-      const fetchMembers = async () => {
-        // We need the organization_id from the workspace to fetch members
-        const { data: wsData } = await db.supabase
-          .from("workspaces")
-          .select("organization_id")
-          .eq("id", activeWorkspace.id)
-          .single();
+  // ── Create / edit ─────────────────────────────────────────────────────────
 
-        if (wsData?.organization_id) {
-          const { data, error } = await db.supabase
-            .from("organization_members")
-            .select("profile_id, profiles(name, email)")
-            .eq("organization_id", wsData.organization_id);
-          if (data) setWorkspaceMembers(data);
-        }
-      };
-      fetchMembers();
+  const openCreate = () => {
+    setEditingProject(null);
+    setForm(EMPTY_FORM);
+    setFormOpen(true);
+  };
+
+  const openEdit = (project: Project) => {
+    setEditingProject(project);
+    setForm({
+      name: project.name ?? "",
+      description: project.description ?? "",
+      status: project.status ?? "Planning",
+      priority: project.priority ?? "Normal",
+      dueDate: project.due_date ? project.due_date.slice(0, 10) : "",
+      memberIds: (project.project_members ?? []).map((m) => m.user_id),
+    });
+    setFormOpen(true);
+  };
+
+  const toggleFormMember = (userId: string, checked: boolean) => {
+    setForm((prev) => ({
+      ...prev,
+      memberIds: checked
+        ? [...prev.memberIds, userId]
+        : prev.memberIds.filter((id) => id !== userId),
+    }));
+  };
+
+  const handleSaveProject = async () => {
+    if (!workspaceId) {
+      toast.error("No active workspace");
+      return;
     }
-  }, [isAddOpen, activeWorkspace?.id]);
-
-  const handleAddProject = async () => {
+    if (!form.name.trim()) {
+      toast.error("Project name is required");
+      return;
+    }
+    setSaving(true);
     try {
-      if (!activeWorkspace?.id) throw new Error("No active workspace");
-      if (!newProject.name.trim()) {
-        toast.error("Project name is required");
-        return;
-      }
-      const { data: { user } } = await db.supabase.auth.getUser();
-      if (!user) throw new Error("Not authenticated");
-      
-      const payload: any = {
-        workspace_id: activeWorkspace.id,
-        name: newProject.name.trim(),
-        description: newProject.description || null,
-        status: newProject.status,
-        owner_id: user.id,
-        created_by: user.id
+      const payload = {
+        name: form.name.trim(),
+        description: form.description.trim() || null,
+        status: form.status,
+        priority: form.priority,
+        due_date: form.dueDate || null,
       };
-      
-      const { data: result, error } = await db.supabase
-        .from('projects')
-        .insert([payload] as any)
-        .select();
 
-      if (error) {
-        console.error("Project insert error:", JSON.stringify(error));
-        if (error.code === '42501' || error.message?.includes('row-level security') || error.message?.includes('policy')) {
-          setDbError(`RLS Error: Your user does not have permission to create projects. Please run the SQL fix.`);
-        } else if (error.code === 'PGRST204' || error.message?.includes('column')) {
-          toast.error(`Schema error: ${error.message}`);
-        } else {
-          toast.error(`Failed to create project: ${error.message}`);
+      if (editingProject) {
+        const updated = await db.projects.update(editingProject.id, payload);
+        // Sync membership: add newly selected, remove deselected.
+        if (typeof projectsRepo.members?.list === "function") {
+          const currentRows = await projectsRepo.members.list(editingProject.id);
+          const currentIds = new Set((currentRows ?? []).map((row) => row.user_id));
+          for (const userId of form.memberIds) {
+            if (!currentIds.has(userId)) {
+              await projectsRepo.members.add(editingProject.id, userId, workspaceId);
+            }
+          }
+          for (const row of currentRows ?? []) {
+            if (!form.memberIds.includes(row.user_id) && row.id) {
+              await projectsRepo.members.remove(row.id);
+            }
+          }
         }
-        return;
+        setProjects((prev) => prev.map((p) => (p.id === editingProject.id ? { ...p, ...updated } : p)));
+        toast.success("Project updated");
+      } else {
+        const { data: { user } } = await db.client.auth.getUser();
+        if (!user) throw new Error("Not authenticated");
+        const created = (await db.projects.create({
+          ...payload,
+          workspace_id: workspaceId,
+          created_by: user.id,
+        })) as Project;
+        if (!created?.id) throw new Error("Project was not returned by the server");
+        // Add the selected members against the REAL returned project id.
+        for (const userId of form.memberIds) {
+          await projectsRepo.members.add(created.id, userId, workspaceId);
+        }
+        toast.success("Project created");
       }
-
-      const res = result;
-      
-      if (selectedMembers.length > 0) {
-        await db.supabase.from("project_members").insert(
-          selectedMembers.map(uid => ({ project_id: (res as any).id, user_id: uid }))
-        );
-      }
-      
-      setProjects(prev => [...prev, { ...(res as any), progress: 0, members: selectedMembers.length || 1 }]);
-      setIsAddOpen(false);
-      setNewProject({ name: "", status: "Planning", due: "", description: "" });
-      setSelectedMembers([]);
-      toast.success("Project created successfully");
+      setFormOpen(false);
+      setEditingProject(null);
+      setForm(EMPTY_FORM);
+      await loadProjects();
     } catch (e: any) {
-      console.error("Unexpected project creation error:", e);
-      toast.error(e.message || "Failed to create project");
+      console.error("Error saving project:", e);
+      toast.error(`Failed to ${editingProject ? "update" : "create"} project: ${e?.message || "Unknown error"}`);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleEditProject = async () => {
+  // ── Duplicate / archive / delete ──────────────────────────────────────────
+
+  const handleDuplicate = async (project: Project) => {
+    if (!workspaceId) {
+      toast.error("No active workspace");
+      return;
+    }
     try {
-      if (!projectToEdit?.id) return;
-      const payload: any = {
-        name: projectToEdit.name,
-        description: projectToEdit.description,
-        status: projectToEdit.status,
-      };
-      // Note: due_date is not in the current projects schema
-      const res = await db.projects.update(projectToEdit.id.toString(), payload);
-      setProjects(projects.map(p => p.id === projectToEdit.id ? { ...p, ...res } : p));
-      setIsEditOpen(false);
-      setProjectToEdit(null);
-      toast.success("Project updated successfully");
+      const { data: { user } } = await db.client.auth.getUser();
+      if (!user) throw new Error("Not authenticated");
+      const copy = (await db.projects.create({
+        workspace_id: workspaceId,
+        name: `${project.name} (Copy)`,
+        description: project.description ?? null,
+        status: project.status ?? "Planning",
+        priority: project.priority ?? "Normal",
+        due_date: project.due_date ?? null,
+        created_by: user.id,
+      })) as Project;
+      if (!copy?.id) throw new Error("Project copy was not returned by the server");
+      const sourceMembers =
+        typeof projectsRepo.members?.list === "function"
+          ? await projectsRepo.members.list(project.id).catch(() => null)
+          : null;
+      const memberIds = (sourceMembers ?? project.project_members ?? []).map((m: any) => m.user_id);
+      for (const userId of memberIds) {
+        await projectsRepo.members.add(copy.id, userId, workspaceId);
+      }
+      toast.success("Project duplicated");
+      await loadProjects();
     } catch (e: any) {
-      console.error(e);
-      toast.error(e.message || "Failed to update project");
+      console.error("Error duplicating project:", e);
+      toast.error(`Failed to duplicate project: ${e?.message || "Unknown error"}`);
+    }
+  };
+
+  const handleArchiveToggle = async (project: Project) => {
+    const archived = project.is_archived === true;
+    try {
+      const updated = await db.projects.update(project.id, { is_archived: !archived });
+      setProjects((prev) => prev.map((p) => (p.id === project.id ? { ...p, ...updated } : p)));
+      if (detailProject?.id === project.id) {
+        setDetailProject((prev) => (prev ? { ...prev, ...updated } : prev));
+      }
+      toast.success(archived ? "Project unarchived" : "Project archived");
+    } catch (e: any) {
+      console.error("Error archiving project:", e);
+      toast.error(`Failed to ${archived ? "unarchive" : "archive"} project: ${e?.message || "Unknown error"}`);
     }
   };
 
   const handleDelete = async () => {
     if (!projectToDelete) return;
-    const id = projectToDelete.id;
+    setDeleting(true);
     try {
-      const { error } = await db.supabase.from('projects').delete().eq('id', id.toString());
-      if (error) {
-        console.error("Delete project error:", error);
-        toast.error(`Failed to delete project: ${error.message}`);
-        return;
-      }
-      setProjects(prev => prev.filter(p => p.id !== id));
-      if (selectedProject?.id === id) setSelectedProject(null);
+      await db.projects.delete(projectToDelete.id);
+      setProjects((prev) => prev.filter((p) => p.id !== projectToDelete.id));
+      if (detailProject?.id === projectToDelete.id) setDetailProject(null);
       setProjectToDelete(null);
       toast.success("Project deleted");
     } catch (e: any) {
-      console.error("Delete project error:", e);
-      toast.error(e.message || "Failed to delete project");
+      console.error("Error deleting project:", e);
+      toast.error(`Failed to delete project: ${e?.message || "Unknown error"}`);
+    } finally {
+      setDeleting(false);
     }
   };
 
-  const handleArchive = async (id: number) => {
+  // ── Detail members ────────────────────────────────────────────────────────
+
+  const handleAddDetailMember = async () => {
+    if (!detailProject || !memberToAdd) return;
+    setMemberBusy(true);
     try {
-      const res = await db.projects.update(id.toString(), { status: "Archived" });
-      setProjects(projects.map(p => p.id === id ? { ...p, status: "Archived" } : p));
-      toast.success("Project archived");
-    } catch (e) {
-      toast.error("Failed to archive project");
+      await projectsRepo.members.add(detailProject.id, memberToAdd, workspaceId);
+      setMemberToAdd("");
+      await refreshProjectMembers(detailProject.id);
+      toast.success("Member added");
+    } catch (e: any) {
+      console.error("Error adding project member:", e);
+      toast.error(`Failed to add member: ${e?.message || "Unknown error"}`);
+    } finally {
+      setMemberBusy(false);
     }
   };
 
-  const handleDuplicate = async (project: any) => {
+  const handleRemoveDetailMember = async (row: ProjectMemberRow) => {
+    if (!detailProject) return;
+    if (!row.id) {
+      toast.error("This member cannot be removed yet — reload the project and try again");
+      return;
+    }
+    setMemberBusy(true);
     try {
-      if (!activeWorkspace?.id) return;
-      const { data: { user } } = await db.supabase.auth.getUser();
-      const res = await db.projects.create({
-        workspace_id: activeWorkspace.id,
-        name: `${project.name} (Copy)`,
-        description: project.description,
-        status: project.status,
-        owner_id: user?.id,
-        created_by: user?.id
-      } as any);
-      setProjects([...projects, { ...res, progress: 0, members: 1 }]);
-      toast.success("Project duplicated");
-    } catch (e) {
-      toast.error("Failed to duplicate project");
+      await projectsRepo.members.remove(row.id);
+      await refreshProjectMembers(detailProject.id);
+      toast.success("Member removed");
+    } catch (e: any) {
+      console.error("Error removing project member:", e);
+      toast.error(`Failed to remove member: ${e?.message || "Unknown error"}`);
+    } finally {
+      setMemberBusy(false);
     }
   };
 
-  const filteredProjects = projects.filter(p => {
-    const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase()) || (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase()));
-    const matchesStatus = statusFilter === "All" || p.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  }).sort((a, b) => {
-    if (sortBy === "newest") return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
-    if (sortBy === "oldest") return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
-    if (sortBy === "name-asc") return a.name.localeCompare(b.name);
-    if (sortBy === "name-desc") return b.name.localeCompare(a.name);
-    return 0;
-  });
+  // ── Filtering / sorting ───────────────────────────────────────────────────
+
+  const { visibleProjects, archivedProjects } = useMemo(() => {
+    const matches = (p: Project) => {
+      const query = searchQuery.toLowerCase();
+      const matchesSearch =
+        p.name.toLowerCase().includes(query) ||
+        (p.description ?? "").toLowerCase().includes(query);
+      const matchesStatus =
+        statusFilter === "All" ||
+        statusFilter === "Archived" ||
+        (p.status ?? "Planning") === statusFilter;
+      return matchesSearch && matchesStatus;
+    };
+    const sortFn = (a: Project, b: Project) => {
+      if (sortBy === "newest") return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      if (sortBy === "oldest") return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+      if (sortBy === "name-asc") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      return 0;
+    };
+    const filtered = projects.filter(matches);
+    return {
+      visibleProjects: filtered.filter((p) => p.is_archived !== true).sort(sortFn),
+      archivedProjects: filtered.filter((p) => p.is_archived === true).sort(sortFn),
+    };
+  }, [projects, searchQuery, statusFilter, sortBy]);
+
+  const showArchivedSection =
+    statusFilter === "All" || statusFilter === "Archived" ? archivedProjects.length > 0 : false;
+  const mainProjects = statusFilter === "Archived" ? archivedProjects : visibleProjects;
+
+  const detailProgress: ProjectProgress = detailProject
+    ? progressMap[detailProject.id] ??
+      (detailTasks.length > 0
+        ? {
+            total: detailTasks.length,
+            done: detailTasks.filter((t) => isDoneStatus(t.status)).length,
+            percent: Math.round(
+              (detailTasks.filter((t) => isDoneStatus(t.status)).length / detailTasks.length) * 100,
+            ),
+          }
+        : EMPTY_PROGRESS)
+    : EMPTY_PROGRESS;
+
+  const detailStatusCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const task of detailTasks) {
+      const key = task.status || "To Do";
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [detailTasks]);
+
+  const addableMembers = teamMembers.filter(
+    (member) => !detailMembers.some((row) => row.user_id === member.id),
+  );
+
+  const renderGrid = (list: Project[], offset = 0) => (
+    <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      {list.map((project, i) => (
+        <ProjectCard
+          key={project.id}
+          project={project}
+          index={offset + i}
+          progress={progressMap[project.id] ?? EMPTY_PROGRESS}
+          members={(project.project_members ?? []).map((m) => ({
+            user_id: m.user_id,
+            profiles: m.profiles ?? null,
+          }))}
+          onOpen={openDetail}
+          onEdit={openEdit}
+          onDelete={setProjectToDelete}
+          onDuplicate={handleDuplicate}
+          onArchive={handleArchiveToggle}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <div className="space-y-6">
-      {dbError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-5 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="text-sm font-bold text-red-500 mb-1">Database Permission Error — Projects RLS Policy</p>
-            <p className="text-sm text-muted-foreground mb-1">
-              Your Supabase database has a restrictive Row Level Security policy blocking project creation. Run this one-time SQL fix in your Supabase dashboard.
-            </p>
-            <p className="text-xs text-muted-foreground mb-3 font-mono bg-red-500/5 border border-red-500/20 rounded px-2 py-1 inline-block">
-              new row violates row-level security policy for table "projects"
-            </p>
-            <div className="flex gap-2 flex-wrap items-center">
-              <Button
-                size="sm"
-                className="bg-red-500 hover:bg-red-600 text-white font-semibold"
-                onClick={() => {
-                  const masterSQL = `ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "projects_select_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_insert_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_update_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_delete_policy" ON public.projects;
-DROP POLICY IF EXISTS "Enable insert for authenticated users only" ON public.projects;
-DROP POLICY IF EXISTS "Enable read access for all users" ON public.projects;
-CREATE POLICY "projects_select_policy" ON public.projects FOR SELECT USING (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_insert_policy" ON public.projects FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_update_policy" ON public.projects FOR UPDATE USING (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_delete_policy" ON public.projects FOR DELETE USING (auth.uid() IS NOT NULL);
-
-ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "tasks_select_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_insert_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_update_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_delete_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_workspace_select" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_workspace_insert" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_workspace_update" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_workspace_delete" ON public.tasks;
-DROP POLICY IF EXISTS "Enable insert for authenticated users only" ON public.tasks;
-DROP POLICY IF EXISTS "Enable read access for all users" ON public.tasks;
-CREATE POLICY "tasks_select_policy" ON public.tasks FOR SELECT USING (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_insert_policy" ON public.tasks FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_update_policy" ON public.tasks FOR UPDATE USING (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid() IS NOT NULL);
-
-INSERT INTO storage.buckets (id, name, public) VALUES ('files','files',true) ON CONFLICT (id) DO UPDATE SET public=true;
-SELECT 'All RLS policies fixed!' AS status;`;
-                  window.open(`https://supabase.com/dashboard/project/rfprkxtkvlvxxybqibui/sql/new?content=${encodeURIComponent(masterSQL)}`, '_blank');
-                }}
-              >
-                Open Supabase SQL Editor ↗
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="border-red-500/30 text-red-400 hover:bg-red-500/10"
-                onClick={() => {
-                  const masterSQL = `ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "projects_select_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_insert_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_update_policy" ON public.projects;
-DROP POLICY IF EXISTS "projects_delete_policy" ON public.projects;
-CREATE POLICY "projects_select_policy" ON public.projects FOR SELECT USING (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_insert_policy" ON public.projects FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_update_policy" ON public.projects FOR UPDATE USING (auth.uid() IS NOT NULL);
-CREATE POLICY "projects_delete_policy" ON public.projects FOR DELETE USING (auth.uid() IS NOT NULL);
-
-ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "tasks_select_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_insert_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_update_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_delete_policy" ON public.tasks;
-CREATE POLICY "tasks_select_policy" ON public.tasks FOR SELECT USING (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_insert_policy" ON public.tasks FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_update_policy" ON public.tasks FOR UPDATE USING (auth.uid() IS NOT NULL);
-CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid() IS NOT NULL);`;
-                  copyToClipboard(masterSQL);
-                  toast.success("SQL copied — paste it in Supabase SQL Editor and click Run");
-                }}
-              >
-                Copy SQL
-              </Button>
-              <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setDbError(null)}>Dismiss</Button>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">After running the SQL, refresh this page to continue.</p>
-          </div>
-          <button className="text-muted-foreground hover:text-foreground ml-2 text-lg leading-none" onClick={() => setDbError(null)}>✕</button>
-        </div>
-      )}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Projects</h1>
-          <p className="text-muted-foreground text-lg">Manage and track your team's initiatives.</p>
+          <h1 className="mb-2 text-4xl font-bold tracking-tight text-foreground">Projects</h1>
+          <p className="text-lg text-muted-foreground">Manage and track your team's initiatives.</p>
         </div>
-        <div className="flex items-center gap-3">
-          <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
-                <Plus className="w-4 h-4" /> New Project
-              </Button>
-            </DialogTrigger>
-          <DialogContent className="glass text-foreground max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-xl font-semibold text-foreground">Create New Project</DialogTitle>
-              <p className="text-sm text-muted-foreground">Setup a new project workspace, assign team members, and set milestones.</p>
-            </DialogHeader>
-            <div className="grid grid-cols-2 gap-6 pt-4">
-              <div className="col-span-2 space-y-2">
-                <Label>Project Name <span className="text-red-500">*</span></Label>
-                <Input value={newProject.name} onChange={e => setNewProject({...newProject, name: e.target.value})} placeholder="e.g. Website Redesign Q3" />
-              </div>
-              
-              {/* Client select removed */}
-
-              <div className="space-y-2">
-                <Label>Project Status</Label>
-                <select 
-                  value={newProject.status} 
-                  onChange={e => setNewProject({...newProject, status: e.target.value})}
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <option value="Planning">Planning</option>
-                  <option value="Active">Active</option>
-                  <option value="Review">In Review</option>
-                  <option value="On Hold">On Hold</option>
-                </select>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Priority Level</Label>
-                <select className="flex h-10 w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                  <option>Normal</option>
-                  <option>High</option>
-                  <option>Urgent</option>
-                  <option>Low</option>
-                </select>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Due Date</Label>
-                <Input type="date" value={newProject.due} onChange={e => setNewProject({...newProject, due: e.target.value})} />
-              </div>
-
-              <div className="col-span-2 space-y-2">
-                <Label>Assign Team Members</Label>
-                <div className="flex gap-2 flex-wrap p-2 border border-border/50 rounded-md bg-background/50 relative">
-                  {selectedMembers.map(memberId => {
-                    const member = workspaceMembers.find(m => m.profile_id === memberId);
-                    return member ? (
-                      <Badge key={memberId} variant="secondary" className="bg-primary/10 text-primary cursor-pointer" onClick={() => setSelectedMembers(selectedMembers.filter(id => id !== memberId))}>
-                        {member.profiles?.name || member.profiles?.email} ✕
-                      </Badge>
-                    ) : null;
-                  })}
-                  <Badge 
-                    variant="outline" 
-                    className="border-dashed cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                    onClick={() => setShowMemberSelect(!showMemberSelect)}
-                  >
-                    + Add Member
-                  </Badge>
-                  {showMemberSelect && (
-                    <div className="absolute top-full left-0 mt-1 w-full bg-background border border-border/50 rounded-md shadow-lg z-10 max-h-48 overflow-y-auto">
-                      {workspaceMembers.filter(m => !selectedMembers.includes(m.profile_id)).map(member => (
-                        <div 
-                          key={member.profile_id} 
-                          className="p-2 hover:bg-muted cursor-pointer text-sm"
-                          onClick={() => {
-                            setSelectedMembers([...selectedMembers, member.profile_id]);
-                            setShowMemberSelect(false);
-                          }}
-                        >
-                          {member.profiles?.name || member.profiles?.email}
-                        </div>
-                      ))}
-                      {workspaceMembers.filter(m => !selectedMembers.includes(m.profile_id)).length === 0 && (
-                        <div className="p-2 text-muted-foreground text-sm">No more members to add</div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="col-span-2 space-y-2">
-                <Label>Project Description</Label>
-                <Textarea value={newProject.description} onChange={e => setNewProject({...newProject, description: e.target.value})} className="min-h-[100px]" placeholder="Describe the project goals, scope, and deliverables..." />
-              </div>
-            </div>
-            <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-border/50">
-              <Button variant="outline" onClick={() => setIsAddOpen(false)}>Cancel</Button>
-              <Button onClick={handleAddProject} className="bg-primary hover:bg-primary/90 text-white px-8">Create Project</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-        </div>
+        <Button onClick={openCreate} className="gap-2">
+          <Plus className="h-4 w-4" /> New Project
+        </Button>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-4 mb-6">
-        <Input 
-          placeholder="Search projects..." 
-          value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          className="max-w-xs bg-background/50"
-        />
-        <select 
-          value={statusFilter}
-          onChange={e => setStatusFilter(e.target.value)}
-          className="flex h-10 rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
+      <div className="flex flex-col gap-4 sm:flex-row">
+        <div className="relative max-w-xs flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Search projects..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selectClassName} aria-label="Filter by status">
           <option value="All">All Statuses</option>
-          <option value="Planning">Planning</option>
-          <option value="Active">Active</option>
-          <option value="Review">In Review</option>
-          <option value="On Hold">On Hold</option>
+          {STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {status === "Review" ? "In Review" : status}
+            </option>
+          ))}
           <option value="Archived">Archived</option>
         </select>
-
-        <select 
-          value={sortBy}
-          onChange={e => setSortBy(e.target.value)}
-          className="flex h-10 rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={selectClassName} aria-label="Sort projects">
           <option value="newest">Newest First</option>
           <option value="oldest">Oldest First</option>
           <option value="name-asc">Name (A-Z)</option>
@@ -449,171 +572,413 @@ CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid()
         </select>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {filteredProjects.length === 0 && !loading ? (
-           <div className="col-span-full text-center p-12 glass-panel rounded-[24px] border border-dashed border-border/50">
-             <h3 className="text-lg font-medium text-foreground mb-2">No Projects Found</h3>
-             <p className="text-muted-foreground text-sm mb-4">Try adjusting your filters or create a new project.</p>
-             <Button onClick={() => setIsAddOpen(true)}>Create Project</Button>
-           </div>
-        ) : (
-          filteredProjects.map((project, i) => (
-            <motion.div
-              key={project.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.1 }}
-            >
-              <Card 
-                className="p-6 glass-panel hover:border-primary/50 transition-colors cursor-pointer group"
-                onClick={() => {
-                  setSelectedProjectId(project.id);
-                  navigate('/kanban');
-                }}
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div>
-                    <Badge variant="outline" className={`mb-3 ${
-                      project.status === 'Active' ? 'bg-blue-500/10 text-blue-500 border-blue-500/20' :
-                      project.status === 'Review' ? 'bg-orange-500/10 text-orange-500 border-orange-500/20' :
-                      'bg-primary/10 text-primary border-primary/20'
-                    }`}>
-                      {project.status || 'Active'}
-                    </Badge>
-                    <h3 className="text-xl font-semibold text-foreground group-hover:text-primary transition-colors">{project.name}</h3>
-                    <p className="text-xs text-muted-foreground mt-1">Internal</p>
-                  </div>
-                  
-                  <div onClick={e => e.stopPropagation()}>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground">
-                          <MoreHorizontal className="w-5 h-5" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="glass text-foreground w-48">
-                        <DropdownMenuItem className="hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer" onClick={async () => {
-                          try {
-                            toast.info("Generating project summary...");
-                            const { generateAIResponse } = await import('@/lib/ai');
-                            const res = await generateAIResponse(`Summarize the status and details of this project: Name: ${project.name}, Status: ${project.status}, Description: ${project.description || 'None'}`, activeWorkspace?.id || '');
-                            toast(res, { duration: 15000 });
-                          } catch(e: any) { toast.error(e.message); }
-                        }}>
-                          <Sparkles className="w-4 h-4 mr-2 text-primary" /> AI Summary
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer" onClick={() => {
-                          setProjectToEdit(project);
-                          setIsEditOpen(true);
-                        }}>
-                          <Pencil className="w-4 h-4 mr-2" /> Edit Project
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer" onClick={() => handleDuplicate(project)}>
-                          <Copy className="w-4 h-4 mr-2" /> Duplicate
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer" onClick={() => {
-                          setProjectToEdit(project);
-                          setIsEditOpen(true);
-                        }}>
-                          <CheckCircle2 className="w-4 h-4 mr-2" /> Change Status
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator className="bg-border/50" />
-                        <DropdownMenuItem className="hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer" onClick={() => handleArchive(project.id)}>
-                          <Archive className="w-4 h-4 mr-2" /> Archive
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="text-red-500 hover:bg-red-500/10 cursor-pointer" onClick={() => setProjectToDelete(project)}>
-                          <Trash2 className="w-4 h-4 mr-2" /> Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <div className="flex justify-between text-sm mb-2">
-                      <span className="text-muted-foreground">Progress</span>
-                      <span className="text-white font-medium">{project.progress || 0}%</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-white/5 overflow-hidden">
-                      <div 
-                        className="h-full bg-gradient-to-r from-primary to-secondary rounded-full" 
-                        style={{ width: `${project.progress || 0}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-4 border-t border-white/5">
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Users className="w-4 h-4" />
-                      <span>{project.members || 1} members</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Clock className="w-4 h-4" />
-                      <span>{project.due_date ? new Date(project.due_date).toLocaleDateString() : 'No date'}</span>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </motion.div>
-          ))
-        )}
-      </div>
-
-
-
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="glass text-foreground max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-semibold text-foreground">Edit Project</DialogTitle>
-          </DialogHeader>
-          {projectToEdit && (
-            <div className="grid grid-cols-2 gap-6 pt-4">
-              <div className="col-span-2 space-y-2">
-                <Label>Project Name <span className="text-red-500">*</span></Label>
-                <Input value={projectToEdit.name} onChange={e => setProjectToEdit({...projectToEdit, name: e.target.value})} className="bg-background/50 border-border/50 text-foreground" />
-              </div>
-              <div className="space-y-2">
-                <Label>Project Status</Label>
-                <select 
-                  value={projectToEdit.status} 
-                  onChange={e => setProjectToEdit({...projectToEdit, status: e.target.value})}
-                  className="flex h-10 w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <option value="Planning">Planning</option>
-                  <option value="Active">Active</option>
-                  <option value="Review">In Review</option>
-                  <option value="On Hold">On Hold</option>
-                </select>
-              </div>
-              <div className="col-span-2 space-y-2">
-                <Label>Description</Label>
-                <textarea 
-                  value={projectToEdit.description || ''} 
-                  onChange={e => setProjectToEdit({...projectToEdit, description: e.target.value})}
-                  className="flex min-h-[80px] w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" 
-                />
-              </div>
-              <div className="col-span-2 flex justify-end gap-3 pt-4 border-t border-border/50 mt-4">
-                <Button variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
-                <Button onClick={handleEditProject} className="bg-primary hover:bg-primary/90 text-white">Save Changes</Button>
-              </div>
+      {loading ? (
+        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="space-y-4 rounded-xl border border-border p-6">
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-6 w-3/4" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-2 w-full" />
+              <Skeleton className="h-4 w-1/2" />
             </div>
+          ))}
+        </div>
+      ) : mainProjects.length === 0 && !(showArchivedSection && statusFilter === "All") ? (
+        <div className="rounded-3xl border border-dashed border-border p-12 text-center">
+          <FolderOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+          <h3 className="mb-2 text-lg font-medium text-foreground">No Projects Found</h3>
+          <p className="mb-4 text-sm text-muted-foreground">
+            {projects.length === 0
+              ? "Create your first project to get started."
+              : "Try adjusting your search or filters."}
+          </p>
+          <Button onClick={openCreate}>Create Project</Button>
+        </div>
+      ) : (
+        statusFilter !== "Archived" && renderGrid(mainProjects)
+      )}
+
+      {showArchivedSection && statusFilter === "All" && (
+        <div className="space-y-4 pt-2">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
+            <Archive className="h-5 w-5 text-muted-foreground" /> Archived
+          </h2>
+          {renderGrid(archivedProjects, mainProjects.length)}
+        </div>
+      )}
+      {statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects)}
+
+      {/* ── Create / Edit dialog ─────────────────────────────────────────── */}
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-semibold">
+              {editingProject ? "Edit Project" : "Create New Project"}
+            </DialogTitle>
+            <DialogDescription>
+              {editingProject
+                ? "Update the project details and team membership."
+                : "Set up a new project, assign team members, and set a due date."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-6 pt-2">
+            <div className="col-span-2 space-y-2">
+              <Label htmlFor="project-name">
+                Project Name <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="project-name"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. Website Redesign Q3"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="project-status">Project Status</Label>
+              <select
+                id="project-status"
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value })}
+                className={`${selectClassName} w-full`}
+              >
+                {STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status === "Review" ? "In Review" : status}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="project-priority">Priority Level</Label>
+              <select
+                id="project-priority"
+                value={form.priority}
+                onChange={(e) => setForm({ ...form, priority: e.target.value })}
+                className={`${selectClassName} w-full`}
+              >
+                {PRIORITIES.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="project-due">Due Date</Label>
+              <Input
+                id="project-due"
+                type="date"
+                value={form.dueDate}
+                onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+              />
+            </div>
+
+            <div className="col-span-2 space-y-2">
+              <Label>Assign Team Members</Label>
+              {teamMembers.length === 0 ? (
+                <p className="rounded-md border border-border p-3 text-sm text-muted-foreground">
+                  No team members in this workspace yet.
+                </p>
+              ) : (
+                <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+                  {teamMembers.map((member) => (
+                    <label
+                      key={member.id}
+                      htmlFor={`member-${member.id}`}
+                      className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted"
+                    >
+                      <Checkbox
+                        id={`member-${member.id}`}
+                        checked={form.memberIds.includes(member.id)}
+                        onCheckedChange={(checked) => toggleFormMember(member.id, checked === true)}
+                      />
+                      <Avatar className="h-7 w-7">
+                        {member.avatarUrl ? <AvatarImage src={member.avatarUrl} alt={member.name} /> : null}
+                        <AvatarFallback className="bg-primary/10 text-[10px] font-semibold text-primary">
+                          {initials(member.name)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="flex-1 text-sm text-foreground">{member.name}</span>
+                      <span className="text-xs text-muted-foreground">{member.role}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="col-span-2 space-y-2">
+              <Label htmlFor="project-description">Project Description</Label>
+              <Textarea
+                id="project-description"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="min-h-[100px]"
+                placeholder="Describe the project goals, scope, and deliverables..."
+              />
+            </div>
+          </div>
+          <div className="mt-6 flex justify-end gap-3 border-t border-border pt-4">
+            <Button variant="outline" onClick={() => setFormOpen(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveProject} disabled={saving} className="px-8">
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {editingProject ? "Save Changes" : "Create Project"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Detail dialog ────────────────────────────────────────────────── */}
+      <Dialog open={!!detailProject} onOpenChange={(open) => !open && setDetailProject(null)}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          {detailProject && (
+            <>
+              <DialogHeader>
+                <div className="flex flex-wrap items-center gap-2 pr-8">
+                  <Badge variant="outline">{detailProject.is_archived ? "Archived" : detailProject.status || "Planning"}</Badge>
+                  <Badge variant="outline">{detailProject.priority || "Normal"} priority</Badge>
+                </div>
+                <DialogTitle className="text-2xl font-semibold">{detailProject.name}</DialogTitle>
+                <DialogDescription>
+                  Created {formatDate(detailProject.created_at)} · Due {formatDate(detailProject.due_date)}
+                </DialogDescription>
+              </DialogHeader>
+
+              <Tabs defaultValue="overview" className="pt-2">
+                <TabsList>
+                  <TabsTrigger value="overview">Overview</TabsTrigger>
+                  <TabsTrigger value="tasks">Tasks</TabsTrigger>
+                  <TabsTrigger value="members">Members</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="overview" className="space-y-6 pt-4">
+                  <div>
+                    <h4 className="mb-2 text-sm font-medium text-foreground">Description</h4>
+                    <p className="text-sm text-muted-foreground">
+                      {detailProject.description || "No description provided for this project."}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-xs text-muted-foreground">Status</p>
+                      <p className="mt-1 text-sm font-medium text-foreground">
+                        {detailProject.is_archived ? "Archived" : detailProject.status || "Planning"}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-xs text-muted-foreground">Priority</p>
+                      <p className="mt-1 text-sm font-medium text-foreground">{detailProject.priority || "Normal"}</p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <CalendarDays className="h-3 w-3" /> Due date
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-foreground">{formatDate(detailProject.due_date)}</p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Users className="h-3 w-3" /> Members
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-foreground">{detailMembers.length}</p>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-2 flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Progress</span>
+                      <span className="font-medium text-foreground">{detailProgress.percent}%</span>
+                    </div>
+                    <Progress value={detailProgress.percent} className="h-2" />
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {detailProgress.done} of {detailProgress.total} tasks done
+                    </p>
+                  </div>
+                  <div>
+                    <h4 className="mb-2 text-sm font-medium text-foreground">Tasks by status</h4>
+                    {detailLoading ? (
+                      <Skeleton className="h-16 w-full" />
+                    ) : detailStatusCounts.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">No tasks in this project yet.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {detailStatusCounts.map(([status, count]) => (
+                          <Badge key={status} variant="secondary" className="gap-1.5">
+                            {isDoneStatus(status) ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Circle className="h-3.5 w-3.5" />
+                            )}
+                            {status}: {count}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="tasks" className="space-y-4 pt-4">
+                  <Button variant="outline" size="sm" className="rounded-full" onClick={() => navigate(`/tasks?project=${encodeURIComponent(detailProject.id)}`)}>
+                    Open project task list
+                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button asChild variant="outline" size="sm">
+                      <Link to="/tasks">
+                        <ListTodo className="mr-2 h-4 w-4" /> Open in Tasks
+                      </Link>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedProjectId(detailProject.id);
+                        setDetailProject(null);
+                        navigate("/kanban");
+                      }}
+                    >
+                      <KanbanSquare className="mr-2 h-4 w-4" /> Open Kanban Board
+                    </Button>
+                  </div>
+                  {detailLoading ? (
+                    <div className="space-y-2">
+                      {[0, 1, 2].map((i) => (
+                        <Skeleton key={i} className="h-12 w-full" />
+                      ))}
+                    </div>
+                  ) : detailTasks.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No tasks in this project yet.</p>
+                  ) : (
+                    <ul className="divide-y divide-border rounded-lg border border-border">
+                      {detailTasks.map((task) => (
+                        <li key={task.id} className="flex items-center gap-3 px-4 py-3">
+                          {isDoneStatus(task.status) ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          ) : (
+                            <Circle className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="flex-1 truncate text-sm font-medium text-foreground">{task.title}</span>
+                          <Badge variant="outline">{task.status || "To Do"}</Badge>
+                          {task.priority && <Badge variant="secondary">{task.priority}</Badge>}
+                          <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+                            <Avatar className="h-5 w-5">
+                              {task.profiles?.avatar_url ? (
+                                <AvatarImage src={task.profiles.avatar_url} alt={task.profiles?.name ?? "Assignee"} />
+                              ) : null}
+                              <AvatarFallback className="bg-primary/10 text-[8px] font-semibold text-primary">
+                                {initials(task.profiles?.name)}
+                              </AvatarFallback>
+                            </Avatar>
+                            {task.profiles?.name || "Unassigned"}
+                          </span>
+                          <span className="hidden items-center gap-1 text-xs text-muted-foreground md:flex">
+                            <Clock className="h-3.5 w-3.5" />
+                            {task.due_date ? formatDate(task.due_date) : "No date"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="members" className="space-y-4 pt-4">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Select value={memberToAdd} onValueChange={setMemberToAdd}>
+                      <SelectTrigger className="sm:max-w-xs">
+                        <SelectValue placeholder="Select a team member" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {addableMembers.length === 0 ? (
+                          <SelectItem value="__none" disabled>
+                            All team members are already on this project
+                          </SelectItem>
+                        ) : (
+                          addableMembers.map((member) => (
+                            <SelectItem key={member.id} value={member.id}>
+                              {member.name}
+                            </SelectItem>
+                          ))
+                        )}
+                      </SelectContent>
+                    </Select>
+                    <Button onClick={handleAddDetailMember} disabled={!memberToAdd || memberBusy} className="gap-2">
+                      {memberBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
+                      Add Member
+                    </Button>
+                  </div>
+                  {detailLoading ? (
+                    <div className="space-y-2">
+                      {[0, 1].map((i) => (
+                        <Skeleton key={i} className="h-12 w-full" />
+                      ))}
+                    </div>
+                  ) : detailMembers.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No members on this project yet.</p>
+                  ) : (
+                    <ul className="divide-y divide-border rounded-lg border border-border">
+                      {detailMembers.map((row) => {
+                        const teamMember = teamMembers.find((m) => m.id === row.user_id);
+                        const name = row.profiles?.name || teamMember?.name || "Unknown member";
+                        const avatarUrl = row.profiles?.avatar_url || teamMember?.avatarUrl;
+                        return (
+                          <li key={row.id ?? row.user_id} className="flex items-center gap-3 px-4 py-3">
+                            <Avatar className="h-8 w-8">
+                              {avatarUrl ? <AvatarImage src={avatarUrl} alt={name} /> : null}
+                              <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+                                {initials(name)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span className="flex-1 text-sm font-medium text-foreground">{name}</span>
+                            {teamMember?.role && (
+                              <span className="text-xs text-muted-foreground">{teamMember.role}</span>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={memberBusy}
+                              onClick={() => handleRemoveDetailMember(row)}
+                              aria-label={`Remove ${name} from project`}
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </TabsContent>
+              </Tabs>
+            </>
           )}
         </DialogContent>
       </Dialog>
-      
+
+      {/* ── Delete confirmation ──────────────────────────────────────────── */}
       <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
-        <AlertDialogContent className="glass text-foreground">
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Project</AlertDialogTitle>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-5 w-5 text-destructive" /> Delete Project
+            </AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to delete "{projectToDelete?.name}"? This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">Delete</AlertDialogAction>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleDelete();
+              }}
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Delete
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
