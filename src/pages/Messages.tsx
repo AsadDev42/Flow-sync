@@ -1,9 +1,10 @@
+import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Hash, Search, Phone, Video, Info, Paperclip, Send, Smile, Plus, MoreHorizontal, Reply, Mic, Image as ImageIcon, FileText, X, Play, Square, Pause, MessageSquare, MonitorPlay, Video as VideoIcon, Users, CheckSquare } from "lucide-react";
+import { Hash, Search, Phone, Video, Info, Paperclip, Send, Smile, Plus, MoreHorizontal, Reply, Mic, Image as ImageIcon, FileText, X, Play, Square, Pause, MessageSquare, MonitorPlay, Video as VideoIcon, Users, CheckSquare, ArrowLeft } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -46,8 +47,19 @@ function ResolvedAnchor({ value, className, children }: { value?: string | null;
 
 export default function Messages() {
   const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
+  const [searchParams] = useSearchParams();
+  const linkedChatId = searchParams.get("chat");
+  const linkedMessageId = searchParams.get("msg");
   const [dms, setDms] = useState<any[]>([]);
   const [activeChat, setActiveChat] = useState<any>(null);
+  const currentChatId = useRef<string | null>(null);
+  const currentWorkspaceId = useRef<string | undefined>(undefined);
+  const [showConversation, setShowConversation] = useState(false);
+  const [threadSearchOpen, setThreadSearchOpen] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [listError, setListError] = useState(false);
+  const [threadError, setThreadError] = useState(false);
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [messageToDelete, setMessageToDelete] = useState<any>(null);
@@ -124,9 +136,16 @@ export default function Messages() {
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspace || !currentUser) return;
+    if (!activeWorkspace?.id || !currentUser?.id) return;
+    currentWorkspaceId.current = activeWorkspace.id;
+    currentChatId.current = null;
+    setActiveChat(null);
+    setDms([]);
+    setMessages([]);
+    setShowConversation(false);
     loadDms();
-  }, [activeWorkspace, currentUser]);
+    return () => { currentWorkspaceId.current = undefined; currentChatId.current = null; };
+  }, [activeWorkspace?.id, currentUser?.id]);
 
   useEffect(() => {
     if (activeChat) {
@@ -135,6 +154,7 @@ export default function Messages() {
       
       const subscription = client        .channel(`public:messages:channel_id=eq.${activeChat.id}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, (payload: any) => {
+          if (currentChatId.current !== activeChat.id) return;
           if (payload?.eventType === 'DELETE' && payload?.old?.id) {
             setMessages(prev => prev.filter((x: any) => x.id !== payload.old.id));
           } else if (payload?.new?.id) {
@@ -155,8 +175,13 @@ export default function Messages() {
   }, [activeChat]);
 
   const loadDms = async () => {
+    const workspaceId = activeWorkspace?.id;
+    if (!workspaceId) return;
+    setListError(false);
+    setLoading(true);
     try {
-      const data = await db.channels.listDirect(activeWorkspace.id);
+      const data = await db.channels.listDirect(workspaceId);
+      if (currentWorkspaceId.current !== workspaceId) return;
       
       const formattedDms = data.map((dm: any) => {
         const otherMember = dm.channel_members?.find((m: any) => m.user_id !== currentUser?.id);
@@ -169,25 +194,27 @@ export default function Messages() {
       });
       
       setDms(formattedDms);
+      const linked = formattedDms.find((dm: any) => dm.id === linkedChatId);
+      if (linked && !currentChatId.current) openConversation(linked);
       try {
         const fn = (db.channels as any).unreadCounts;
         if (typeof fn === 'function') { const c = await fn(activeWorkspace.id); if (c) setUnreadCounts(c); }
       } catch (e) { console.error('unreadCounts failed', e); }
-      if (formattedDms.length > 0 && !activeChat) {
-        setActiveChat(formattedDms[0]);
-      }
-      setLoading(false);
     } catch (error: any) {
+      if (currentWorkspaceId.current === workspaceId) setListError(true);
       console.error("Failed to load DMs:", error);
+    } finally {
+      if (currentWorkspaceId.current === workspaceId) setLoading(false);
     }
   };
 
   const loadMessages = async (channelId: string) => {
     try {
       const data = await db.messages.list(channelId);
-      if (!data) return;
+      if (currentChatId.current !== channelId) return;
+      setThreadError(false);
       
-      const formatted = data.map((m: any) => ({
+      const formatted = (data ?? []).map((m: any) => ({
         id: m.id,
         user: m.profiles?.name || 'Unknown',
         time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -204,7 +231,10 @@ export default function Messages() {
       }));
       setMessages(formatted);
     } catch (error: any) {
+      if (currentChatId.current === channelId) setThreadError(true);
       console.error("Failed to load messages:", error);
+    } finally {
+      if (currentChatId.current === channelId) setLoadingMessages(false);
     }
   };
 
@@ -218,7 +248,7 @@ export default function Messages() {
     try {
       const existingDm = dms.find(dm => dm.channel_members?.some((m: any) => m.user_id === selectedUserId));
       if (existingDm) {
-        setActiveChat(existingDm);
+        openConversation(existingDm);
         setNewDmName("");
         setIsCreateDmOpen(false);
         return;
@@ -241,7 +271,7 @@ export default function Messages() {
       };
       
       setDms([...dms, formattedDm]);
-      setActiveChat(formattedDm);
+      openConversation(formattedDm);
       setNewDmName("");
       setIsCreateDmOpen(false);
       toast.success("Direct message started");
@@ -272,18 +302,22 @@ export default function Messages() {
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [activeChat, messages]);
+    if (!scrollRef.current || threadSearch.trim()) return;
+    const linkedMessage = activeChat?.id === linkedChatId && linkedMessageId
+      ? document.getElementById(`dm-${linkedMessageId}`) : null;
+    if (linkedMessage) linkedMessage.scrollIntoView({ block: "center" });
+    else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [activeChat, messages, linkedChatId, linkedMessageId, threadSearch]);
 
   const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
     if (!content.trim() && type === 'text' && attachments.length === 0) return;
     if (!activeChat || !currentUser) return;
-    
+    const channelId = activeChat.id;
+
     try {
       if (editingMessage) {
         const updated = await db.messages.update(editingMessage.id, { content });
+        if (currentChatId.current !== channelId) return;
         if (updated) mergeMessages([{ ...updated, profiles: { name: userProfile?.name || 'You' } }]);
         setEditingMessage(null);
       } else {
@@ -297,6 +331,7 @@ export default function Messages() {
           file_path: filePath ?? (attachments.length > 0 ? attachments[0].path ?? null : null),
           parent_id: replyContext?.id || replyingTo?.id || null
         });
+        if (currentChatId.current !== channelId) return;
         if (created) {
           const row = Array.isArray(created) ? created[0] : created;
           if (row) mergeMessages([{ ...row, profiles: row.profiles || { name: userProfile?.name || 'You' }, parent: row.parent || (replyingTo ? { content: replyingTo.content, profiles: { name: replyingTo.user } } : null) }]);
@@ -409,16 +444,20 @@ export default function Messages() {
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image' = 'file') => {
     const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+    const channelId = activeChat?.id;
+    const workspaceId = activeWorkspace?.id;
+    e.target.value = "";
+    if (!files.length || !channelId || !workspaceId) return;
 
     try {
       toast.info(`Uploading ${files.length} file(s)...`);
       const newAttachments = [];
       for (const file of files) {
-        const filePath = messageAttachmentPath(activeWorkspace!.id, activeChat?.id ?? 'dm', uniqueFileName(file.name));
+        const filePath = messageAttachmentPath(workspaceId, channelId, uniqueFileName(file.name));
         const { path, url } = await uploadFile(filePath, file, { upsert: false });
         newAttachments.push({ name: file.name, type: type, url, path });
       }
+      if (currentChatId.current !== channelId || currentWorkspaceId.current !== workspaceId) return;
       setAttachments(prev => [...prev, ...newAttachments]);
       toast.success("Files uploaded");
     } catch (error: any) {
@@ -541,13 +580,46 @@ export default function Messages() {
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
 
+  const openConversation = (conversation: any) => {
+    if (currentChatId.current !== conversation.id) {
+      if (recordingState !== "idle" || videoState !== "idle") {
+        toast.info("Finish or cancel your recording before switching conversations.");
+        return;
+      }
+      currentChatId.current = conversation.id;
+      setMessages([]);
+      setLoadingMessages(true);
+      setThreadError(false);
+      setNewMessage("");
+      setAttachments([]);
+      setReplyingTo(null);
+      setEditingMessage(null);
+      setThreadSearch("");
+      setThreadSearchOpen(false);
+      setActiveTab("chat");
+      setActiveChat(conversation);
+      setUnreadCounts((prev) => ({ ...prev, [conversation.id]: 0 }));
+    }
+    setShowConversation(true);
+  };
+
+  const visibleDms = dms.filter((dm) => dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const query = threadSearch.trim().toLowerCase();
+  const visibleMessages = query
+    ? messages.filter((message) => message.content.toLowerCase().includes(query))
+    : messages;
+
   return (
-    <div className="h-full flex border border-border/50 rounded-2xl overflow-hidden bg-background shadow-sm">
-      <div className="w-64 border-r border-border/50 bg-sidebar flex flex-col hidden md:flex">
-        <div className="p-4 border-b border-border/50">
+    <div className="flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm">
+      <aside aria-label="Conversations" className={`${showConversation ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col border-border/50 bg-sidebar xl:w-72 xl:flex-none xl:border-r`}>
+        <div className="space-y-3 border-b border-border/50 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-xl font-bold tracking-tight">Messages</h1>
+            <Button variant="ghost" size="sm" className="rounded-full" asChild><Link to="/channels"><Hash className="mr-1 h-4 w-4" /> Channels</Link></Button>
+          </div>
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input placeholder="Search messages..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
+            <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
           </div>
         </div>
 
@@ -558,7 +630,7 @@ export default function Messages() {
                 <h3 className="text-[11px] font-[600] text-muted-foreground uppercase tracking-[0.08em]">Direct Messages</h3>
                 <Dialog open={isCreateDmOpen} onOpenChange={setIsCreateDmOpen}>
                   <DialogTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-5 w-5 text-muted-foreground hover:bg-black/5"><Plus className="w-3 h-3" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="New direct message" className="h-8 w-8 rounded-full text-muted-foreground hover:bg-muted"><Plus className="w-3 h-3" /></Button>
                   </DialogTrigger>
                   <DialogContent className="glass">
                     <DialogHeader>
@@ -584,13 +656,17 @@ export default function Messages() {
                 </Dialog>
               </div>
               <div className="space-y-0.5">
-                {dms.filter((dm: any) => !searchQuery.trim() || (dm.displayName || '').toLowerCase().includes(searchQuery.trim().toLowerCase())).map((dm) => {
+                {loading ? <p className="px-2 py-4 text-sm text-muted-foreground">Loading conversations…</p> :
+                  listError ? <Button variant="outline" size="sm" onClick={loadDms}>Retry loading conversations</Button> :
+                  !visibleDms.length ? <p className="px-2 py-4 text-sm text-muted-foreground">{searchQuery.trim() ? "No matching conversations." : "No conversations yet. Start a direct message above."}</p> :
+                  visibleDms.map((dm) => {
                   const unread = activeChat?.id === dm.id ? 0 : (unreadCounts[dm.id] || 0);
                   const presence = presenceFor(dm);
                   return (
                   <button
                     key={dm.id}
-                    onClick={() => { setActiveChat(dm); setUnreadCounts(prev => ({ ...prev, [dm.id]: 0 })); }}
+                    aria-current={activeChat?.id === dm.id ? "true" : undefined}
+                    onClick={() => openConversation(dm)}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                   >
                     <span className="flex items-center">
@@ -612,21 +688,23 @@ export default function Messages() {
             </div>
           </div>
         </ScrollArea>
-      </div>
+      </aside>
 
       {activeChat ? (
-        <div className="flex-1 flex flex-col bg-background">
+        <section aria-label="Conversation" className={`${showConversation ? "flex" : "hidden xl:flex"} min-w-0 flex-1 flex-col bg-background`}>
           <div className="flex flex-col border-b border-border/50 bg-card">
-            <div className="h-14 flex items-center justify-between px-6">
-              <div className="flex items-center">
-                <h2 className="font-[700] text-foreground text-lg">{activeChat.displayName || activeChat.name}</h2>
+            <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:px-5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button variant="ghost" size="icon" aria-label="Back to conversations" className="shrink-0 rounded-full xl:hidden" onClick={() => setShowConversation(false)}><ArrowLeft className="h-4 w-4" /></Button>
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-bold sm:text-lg">{activeChat.displayName || activeChat.name}</h2>
+                  <p className="text-xs text-muted-foreground">{presenceFor(activeChat).status}</p>
+                </div>
               </div>
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-primary rounded-xl"><Search className="h-4 w-4" /></Button>
-                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-primary rounded-xl"><Info className="h-4 w-4" /></Button>
-              </div>
+              <Button variant="ghost" size="icon" aria-label="Search this conversation" aria-pressed={threadSearchOpen} className="shrink-0 rounded-full text-muted-foreground" onClick={() => { setActiveTab("chat"); setThreadSearchOpen(!threadSearchOpen); if (threadSearchOpen) setThreadSearch(""); }}><Search className="h-4 w-4" /></Button>
             </div>
-            <div className="flex items-center gap-6 px-6 h-10">
+            {threadSearchOpen && <div className="px-3 pb-2 sm:px-5"><Input autoFocus value={threadSearch} onChange={(e) => setThreadSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setThreadSearch(""); setThreadSearchOpen(false); } }} aria-label="Search conversation messages" placeholder="Search the loaded messages…" /></div>}
+            <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
               <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
               <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
               <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-accent border-b-2 border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
@@ -636,8 +714,11 @@ export default function Messages() {
 
           {activeTab === 'chat' && (
             <>
-            <div className="flex-1 p-6 overflow-y-auto space-y-6" ref={scrollRef}>
-              {messages.length === 0 && (
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-5" ref={scrollRef}>
+              {loadingMessages ? <p role="status" className="p-4 text-sm text-muted-foreground">Loading messages…</p>
+                : threadError ? <Button variant="outline" size="sm" onClick={() => loadMessages(activeChat.id)}>Retry loading messages</Button>
+                : query && !visibleMessages.length ? <p className="p-4 text-sm text-muted-foreground">No messages match your search.</p>
+                : messages.length === 0 && (
                 <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
                   <div className="text-center">
                     <div className="w-16 h-16 bg-primary/10 text-primary rounded-full flex items-center justify-center mx-auto mb-4">
@@ -648,16 +729,16 @@ export default function Messages() {
                   </div>
                 </div>
               )}
-              {messages.map((msg) => (
-                <motion.div key={msg.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
-                  <Avatar className="h-10 w-10 shrink-0 shadow-sm mt-1">
+              {visibleMessages.map((msg) => (
+                <motion.div key={msg.id} id={`dm-${msg.id}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="group relative flex items-start gap-2 sm:gap-4">
+                  <Avatar className="mt-1 h-8 w-8 shrink-0 sm:h-10 sm:w-10">
                     {msg.isMe && userProfile?.avatarUrl ? (
                       <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
                     ) : (
                       <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                     )}
                   </Avatar>
-                  <div className="flex flex-col items-start w-full max-w-[85%]">
+                  <div className="flex min-w-0 max-w-[85%] flex-col items-start">
                     <div className="flex items-baseline gap-2 mb-1 px-1">
                       <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
                       <span className="text-[11px] text-muted-foreground">{msg.time}</span>
@@ -690,7 +771,7 @@ export default function Messages() {
                       ) : msg.type === 'video' && msg.fileUrl ? (
                         <ResolvedVideo value={msg.filePath ?? msg.fileUrl} className="max-w-xs rounded-lg border border-border/50" />
                       ) : (
-                        <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{renderMessageContent(msg.content)}</p>
+                        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[15px] leading-relaxed">{renderMessageContent(msg.content)}</p>
                       )}
                     </div>
 
@@ -715,7 +796,7 @@ export default function Messages() {
                     )}
                   </div>
                   
-                  <div className="absolute right-0 top-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
+                  <div className="absolute right-0 top-0 opacity-100 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
                     <Popover>
                       <PopoverTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Smile className="h-4 w-4" /></Button>
@@ -732,7 +813,7 @@ export default function Messages() {
                         <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="rounded-xl">
-                        <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?msg=${msg.id}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                           {msg.is_pinned ? "Unpin Message" : "Pin Message"}
                         </DropdownMenuItem>
@@ -796,7 +877,8 @@ export default function Messages() {
               <div className="flex flex-col bg-background border border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all overflow-hidden">
                 
                 {recordingState === 'idle' ? (
-                  <Input 
+                  <Input
+                    aria-label="Message"
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
@@ -1026,10 +1108,12 @@ export default function Messages() {
               </div>
             </div>
           )}
-        </div>
+        </section>
       ) : (
-        <div className="flex-1 flex items-center justify-center text-muted-foreground bg-background">
-          Select a conversation to start messaging
+        <div className="hidden flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center xl:flex">
+          <MessageSquare aria-hidden className="h-8 w-8 text-primary" />
+          <p className="font-semibold">Open a conversation</p>
+          <p className="text-sm text-muted-foreground">Choose a person on the left or start a new direct message.</p>
         </div>
       )}
       
