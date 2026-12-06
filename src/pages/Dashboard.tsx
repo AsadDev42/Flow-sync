@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { 
   AlertCircle, Clock, CheckCircle2, Video, FileText, MessageSquare, 
   Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, MoreHorizontal, AlertTriangle,
-  PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing,
+  PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing, CalendarOff,
   FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
   TrendingUp, Check
 } from "lucide-react";
@@ -17,11 +17,13 @@ import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
+import { askAssistant, assistantMode } from "@/lib/aiAssistant";
+import { dayRange, entryElapsedSeconds, filterEntriesByRange, formatHM, formatHMS, sumEntriesSeconds, weekRange } from "@/lib/time";
 
 // Widget Definitions
-type WidgetId = 'kpis' | 'ai' | 'action_center' | 'my_work' | 'schedule' | 'project_health' | 'team_capacity' | 'recent_activity' | 'recent_files' | 'recent_messages' | 'time_tracker' | 'db_health' | 'reminders';
+type WidgetId = 'kpis' | 'ai' | 'action_center' | 'my_work' | 'schedule' | 'project_health' | 'team_capacity' | 'recent_activity' | 'recent_files' | 'recent_messages' | 'time_tracker' | 'db_health' | 'reminders' | 'leave_approvals';
 type WidgetSize = 'sm' | 'md' | 'lg' | 'xl';
 
 interface WidgetConfig {
@@ -45,6 +47,7 @@ const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize
   time_tracker: { title: "Active Timers", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member'] },
   db_health: { title: "Database Health", defaultSize: "xl", allowedRoles: ['Super Admin'] },
   reminders: { title: "Upcoming Reminders", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
+  leave_approvals: { title: "Leave Approvals", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
 };
 
 const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
@@ -68,6 +71,7 @@ const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
     add('my_work', 'lg');
     add('schedule', 'md');
     add('reminders', 'md');
+    add('leave_approvals', 'md');
     add('recent_activity', 'xl');
     if (role === 'Super Admin') add('db_health', 'xl');
   } else if (isManager) {
@@ -75,6 +79,7 @@ const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
     add('my_work', 'lg');
     add('schedule', 'md');
     add('reminders', 'md');
+    add('leave_approvals', 'md');
     add('project_health', 'lg');
     add('team_capacity', 'md');
     add('recent_activity', 'xl');
@@ -116,7 +121,10 @@ export default function Dashboard() {
     messages: [] as any[],
     team: [] as any[],
     timers: [] as any[],
+    timeEntries: [] as any[],
+    capacityTasks: [] as any[],
     reminders: [] as any[],
+    leavePending: [] as any[],
     kpis: { completedTasks: 0, activeProjects: 0, onlineTeam: 0, hoursTracked: 0 }
   });
   const [loading, setLoading] = useState(true);
@@ -155,21 +163,45 @@ export default function Dashboard() {
       setLoading(true);
       try {
         const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes] = await Promise.all([
-          supabase.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
-          supabase.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
-          supabase.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
-          supabase.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
-          supabase.from('workspace_members').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id),
-          supabase.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
-          supabase.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
+          client.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
+          client.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
+          client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          client.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          client.from('workspace_members').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id),
+          client.from('tasks').select('*').eq('assignee_id', userProfile.id).limit(20),
+          client.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
         ]);
         
+        // Leave approvals (Phase 4f): pending requests awaiting ME —
+        // assigned to me, or (for admins) every pending request.
+        const isAdminRole = ['Super Admin', 'Owner', 'Admin'].includes(userRole);
+        const leaveAll = await db.leaveRequests.list(activeWorkspace.id, { status: 'pending' }).catch(() => [] as any[]);
+        const leavePending = (leaveAll || []).filter((r: any) => r.approver_id === userProfile.id || (isAdminRole && r.user_id !== userProfile.id));
+
         const meetingsData = await db.calendar.list(activeWorkspace.id).catch(() => []);
         let allTasks = tasksRes.data || [];
         if (['Super Admin', 'Owner', 'Admin', 'Manager'].includes(userRole)) {
-            const allTasksRes = await supabase.from('tasks').select('id, status').limit(100);
+            const allTasksRes = await client.from('tasks').select('id, status').limit(100);
             allTasks = allTasksRes.data || [];
         }
+
+        // Real time data (Phase 4e): all workspace entries, plus all
+        // workspace tasks for the capacity widget (data.tasks stays my tasks).
+        const timeEntries = await db.timeEntries.list(activeWorkspace.id).catch(() => [] as any[]);
+        const capacityRes = await client.from('tasks').select('id, assignee_id, status').eq('workspace_id', activeWorkspace.id);
+        const capacityTasks = capacityRes.data || [];
+
+        const myEntries = (timeEntries || []).filter((e: any) => e.user_id === userProfile.id);
+        const week = weekRange(new Date());
+        const myWeekSeconds = sumEntriesSeconds(filterEntriesByRange(myEntries, week.from, week.to));
+        const hoursTracked = Math.round((myWeekSeconds / 3600) * 10) / 10;
+
+        const nameByProfileId = new Map<string, string>(
+          (teamRes.data || []).map((m: any) => [m.profile_id, m.profiles?.name as string])
+        );
+        const openTimers = (timeEntries || [])
+          .filter((e: any) => !e.end_time)
+          .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || 'Team member' }));
 
         setData({
           projects: projectsRes.data || [],
@@ -180,12 +212,15 @@ export default function Dashboard() {
           tasks: tasksRes.data || [],
           meetings: meetingsData || [],
           reminders: remindersRes.data || [],
-          timers: [],
+          leavePending,
+          timers: openTimers,
+          timeEntries: timeEntries || [],
+          capacityTasks,
           kpis: {
             completedTasks: allTasks.filter((t: any) => t.status === 'Completed').length,
             activeProjects: projectsRes.data?.filter(p => p.status === 'Active').length || 0,
             onlineTeam: teamRes.data?.filter((m: any) => m.status === 'Online').length || 0,
-            hoursTracked: 124
+            hoursTracked
           }
         });
       } catch (error) {
@@ -264,23 +299,31 @@ export default function Dashboard() {
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
-      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.tasks} navigate={navigate} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} navigate={navigate} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
       case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
-      case 'time_tracker': return <TimeTrackerWidget timers={data.timers} navigate={navigate} />;
+      case 'time_tracker': {
+        const today = dayRange(new Date());
+        const myTodaySeconds = sumEntriesSeconds(filterEntriesByRange((data.timeEntries || []).filter((e: any) => e.user_id === userProfile?.id), today.from, today.to));
+        return <TimeTrackerWidget timers={data.timers} todaySeconds={myTodaySeconds} navigate={navigate} />;
+      }
       case 'reminders': return <RemindersWidget reminders={data.reminders} navigate={navigate} setReminders={(t: any) => setData(p => ({...p, reminders: typeof t === 'function' ? t(p.reminders) : t}))} />;
+      case 'leave_approvals': return <LeaveApprovalsWidget requests={data.leavePending} navigate={navigate} />;
       case 'db_health': return <DatabaseHealthPanel />;
       default: return null;
     }
   };
+
+  const currentHour = new Date().getHours();
+  const greeting = currentHour < 12 ? "Good morning" : currentHour < 17 ? "Good afternoon" : "Good evening";
 
   return (
     <div className="space-y-6 pb-24 max-w-[1600px] mx-auto">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
         <div>
           <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">
-            {isEditMode ? "Customize Dashboard" : `Good Morning, ${userProfile?.name?.split(' ')[0] || 'User'} 👋`}
+            {isEditMode ? "Customize Dashboard" : `${greeting}, ${userProfile?.name?.split(' ')[0] || 'User'}`}
           </h1>
           {!isEditMode && (
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
@@ -392,11 +435,11 @@ export default function Dashboard() {
 }
 
 function KPIWidget({ data }: { data: any }) {
-  const kpis = [
-    { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-blue-500", bg: "bg-blue-500/10", trend: "+2 this week" },
-    { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-green-500", bg: "bg-green-500/10", trend: "+14 this week" },
-    { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-purple-500", bg: "bg-purple-500/10", trend: "Active now" },
-    { title: "Hours Tracked", value: data.hoursTracked, icon: Clock, color: "text-orange-500", bg: "bg-orange-500/10", trend: "This week" },
+  const kpis: Array<{ title: string; value: any; icon: any; color: string; bg: string; trend?: string }> = [
+    { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-primary", bg: "bg-primary/10" },
+    { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-secondary-foreground", bg: "bg-secondary" },
+    { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-muted-foreground", bg: "bg-muted" },
+    { title: "Hours Tracked", value: data.hoursTracked, icon: Clock, color: "text-accent-foreground", bg: "bg-accent", trend: "This week" },
   ];
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 h-full">
@@ -406,9 +449,11 @@ function KPIWidget({ data }: { data: any }) {
             <div className={`p-2.5 rounded-xl ${kpi.bg}`}>
               <kpi.icon className={`w-5 h-5 ${kpi.color}`} />
             </div>
-            <span className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" /> {kpi.trend}
-            </span>
+            {kpi.trend && (
+              <span className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <TrendingUp className="w-3 h-3" /> {kpi.trend}
+              </span>
+            )}
           </div>
           <div>
             <h3 className="text-3xl font-bold text-foreground mb-1">{kpi.value}</h3>
@@ -424,11 +469,12 @@ function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
   const [insight, setInsight] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const generate = async () => {
+    if (!workspaceId) return;
     setLoading(true);
     try {
-      const { generateAIResponse } = await import('@/lib/ai');
-      const res = await generateAIResponse(`Based on my workspace context, give me a 2-sentence executive summary of what needs attention today. Focus on overdue tasks and upcoming meetings.`, workspaceId || '');
-      setInsight(res);
+      const { data: { user } } = await client.auth.getUser();
+      const res = await askAssistant('What needs my attention today?', { workspaceId, userId: user?.id ?? '' });
+      setInsight(res.text);
     } catch(e) {
       setInsight("AI is currently unavailable.");
     }
@@ -441,13 +487,16 @@ function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
     <Card className="p-6 glass-panel rounded-2xl h-full flex flex-col relative overflow-hidden border-primary/20 bg-gradient-to-br from-background to-primary/5">
       <div className="absolute top-0 right-0 p-6 opacity-10 pointer-events-none"><Bot className="w-32 h-32" /></div>
       <div className="flex items-center justify-between mb-4 relative z-10">
-        <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
+        <div>
+          <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
+          {assistantMode() === 'local-demo' && <p className="text-xs text-muted-foreground mt-1">From live workspace data (demo assistant)</p>}
+        </div>
         <Button variant="ghost" size="icon" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
           <Activity className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
       <div className="flex-1 flex items-center relative z-10">
-        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-lg text-foreground/90 font-medium leading-relaxed">{insight || "Click refresh to generate AI insights."}</p>}
+        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-sm text-foreground/90 font-medium leading-relaxed whitespace-pre-wrap">{insight || "Click refresh to generate AI insights."}</p>}
       </div>
     </Card>
   );
@@ -486,10 +535,14 @@ function MyWorkWidget({ tasks, navigate, setTasks }: { tasks: any[], navigate: a
   const handleComplete = async (e: React.MouseEvent, task: any) => {
     e.stopPropagation();
     try {
-      await supabase.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
+      const { error } = await client.from('tasks').update({ status: 'Completed' }).eq('id', task.id);
+      if (error) throw error;
       setTasks((prev: any[]) => prev.filter(t => t.id !== task.id));
       toast.success("Task completed");
-    } catch (err) {}
+    } catch (err: any) {
+      // Surface the failure and leave local state untouched.
+      toast.error("Failed to complete task: " + (err?.message ?? "Unknown error"));
+    }
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
@@ -573,9 +626,9 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
 function TeamCapacityWidget({ team, tasks, navigate }: { team: any[], tasks: any[], navigate: any }) {
   const getWorkload = (memberId: string) => {
     const count = tasks.filter(t => t.assignee_id === memberId && t.status !== 'Completed').length;
-    if (count > 10) return { label: 'Overloaded', color: 'bg-red-500', width: '90%' };
-    if (count > 5) return { label: 'At Capacity', color: 'bg-yellow-500', width: '70%' };
-    return { label: 'Available', color: 'bg-green-500', width: '30%' };
+    if (count > 10) return { label: 'Overloaded', color: 'bg-destructive', width: '90%' };
+    if (count > 5) return { label: 'At Capacity', color: 'bg-primary', width: '70%' };
+    return { label: 'Available', color: 'bg-muted-foreground', width: '30%' };
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
@@ -660,13 +713,59 @@ function RecentMessagesWidget({ messages, navigate }: { messages: any[], navigat
   );
 }
 
-function TimeTrackerWidget({ timers, navigate }: { timers: any[], navigate: any }) {
+function TimeTrackerWidget({ timers, todaySeconds, navigate }: { timers: any[], todaySeconds?: number, navigate: any }) {
+  const [, setTick] = useState(0);
+  const hasTimers = !!timers && timers.length > 0;
+  useEffect(() => {
+    if (!hasTimers) return;
+    const id = setInterval(() => setTick(t => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [hasTimers]);
+
+  const now = new Date();
+  const visible = (timers || []).slice(0, 4);
+  const extra = (timers || []).length - visible.length;
+
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Clock className="w-4 h-4" /> Active Timers</h2><Button variant="ghost" size="sm" onClick={() => navigate('/reports')} className="text-xs h-8">Reports</Button></div>
-      <div className="flex-1 p-5 flex flex-col items-center justify-center">
-        <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><Button size="sm" onClick={() => navigate('/reports')}>View Reports</Button></div>
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Clock className="w-4 h-4" /> Active Timers</h2>
+          {typeof todaySeconds === 'number' && (
+            <p className="text-xs text-muted-foreground mt-1">Today: {formatHM(todaySeconds)}</p>
+          )}
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/time-tracker')} className="text-xs h-8">Open</Button>
       </div>
+      {visible.length === 0 ? (
+        <div className="flex-1 p-5 flex flex-col items-center justify-center">
+          <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><p className="text-xs text-muted-foreground mb-3">No time is being tracked right now.</p><Button size="sm" onClick={() => navigate('/time-tracker')}>Start tracking</Button></div>
+        </div>
+      ) : (
+        <div className="flex-1 p-5">
+          <div className="space-y-3">
+            {visible.map((timer) => {
+              const name = timer.user_name || 'Team member';
+              const label = timer.task_title || timer.project_name || timer.description || 'Time tracking';
+              return (
+                <div key={timer.id} className="flex items-center gap-3">
+                  <Avatar className="w-8 h-8 shrink-0"><AvatarFallback>{name.substring(0, 2).toUpperCase()}</AvatarFallback></Avatar>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate text-foreground">{name}</p>
+                    <p className="text-xs text-muted-foreground truncate">{label}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-medium text-foreground tabular-nums">{formatHMS(entryElapsedSeconds(timer, now))}</p>
+                    {timer.paused_at && <p className="text-[10px] text-muted-foreground">Paused</p>}
+                  </div>
+                </div>
+              );
+            })}
+            {extra > 0 && <p className="text-xs text-muted-foreground">+{extra} more active {extra === 1 ? 'timer' : 'timers'}</p>}
+          </div>
+          <Button variant="outline" size="sm" className="w-full mt-4" onClick={() => navigate('/reports')}>View Reports</Button>
+        </div>
+      )}
     </Card>
   );
 }
@@ -682,7 +781,7 @@ function DatabaseHealthPanel() {
     setHealthStatus({ ...newStatus });
     for (const table of tablesToCheck) {
       try {
-        const { error } = await supabase.from(table as any).select('id').limit(1);
+        const { error } = await client.from(table as any).select('id').limit(1);
         newStatus[table] = error ? { status: 'error', message: error.message } : { status: 'ok' };
       } catch (err: any) { newStatus[table] = { status: 'error', message: err.message }; }
       setHealthStatus({ ...newStatus });
@@ -714,10 +813,13 @@ function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any
   const handleComplete = async (e: React.MouseEvent, reminder: any) => {
     e.stopPropagation();
     try {
-      await supabase.from('reminders').update({ status: 'Completed' }).eq('id', reminder.id);
+      await db.reminders.complete(reminder.id);
       setReminders((prev: any[]) => prev.filter(r => r.id !== reminder.id));
       toast.success("Reminder completed");
-    } catch (err) {}
+    } catch (err: any) {
+      // Surface the failure and leave local state untouched.
+      toast.error("Failed to complete reminder: " + (err?.message ?? "Unknown error"));
+    }
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
@@ -749,6 +851,51 @@ function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any
             </div>
           ))}
         </div>
+      </ScrollArea>
+    </Card>
+  );
+}
+
+function LeaveApprovalsWidget({ requests, navigate }: { requests: any[], navigate: any }) {
+  const visible = (requests || []).slice(0, 3);
+  const fmtDate = (key: string) =>
+    new Date(`${key}T12:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return (
+    <Card className="glass-panel rounded-2xl h-full flex flex-col">
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2">
+          <CalendarOff className="w-4 h-4" /> Leave Approvals
+          {requests.length > 0 && (
+            <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-xs">{requests.length}</Badge>
+          )}
+        </h2>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/leave')} className="text-xs h-8">Review</Button>
+      </div>
+      <ScrollArea className="flex-1">
+        {visible.length === 0 ? (
+          <div className="p-8 text-center text-sm text-muted-foreground">No leave requests waiting for you.</div>
+        ) : (
+          <div className="divide-y divide-border/50">
+            {visible.map((req) => (
+              <div
+                key={req.id}
+                className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                onClick={() => navigate('/leave')}
+              >
+                <p className="text-sm font-medium text-foreground">{req.user_name || 'Team member'}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {req.type_name || 'Leave'} · {fmtDate(req.start_date)} – {fmtDate(req.end_date)} · {req.days_count}{' '}
+                  {req.days_count === 1 ? 'day' : 'days'}
+                </p>
+              </div>
+            ))}
+            {requests.length > visible.length && (
+              <p className="p-3 text-xs text-muted-foreground text-center">
+                +{requests.length - visible.length} more waiting
+              </p>
+            )}
+          </div>
+        )}
       </ScrollArea>
     </Card>
   );

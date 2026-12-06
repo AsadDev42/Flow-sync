@@ -1,5 +1,4 @@
-import { useState, useEffect } from "react";
-import { Card } from "@/components/ui/card";
+import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,124 +8,128 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { BellRing, Plus, Calendar as CalendarIcon, Clock, Check, MoreVertical, Trash2, Edit, AlertTriangle, ExternalLink, X, Search } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { BellRing, BellOff, Plus, Check, AlertTriangle, Search } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { db } from "@/lib/db";
 import { toast } from "sonner";
-import { copyToClipboard } from "@/lib/utils";
+import ReminderCard from "@/components/reminders/ReminderCard";
+import {
+  REMINDER_COLORS,
+  REMINDER_COLOR_KEYS,
+  resolveReminderColorKey,
+  reminderBucket,
+  type Reminder,
+  type ReminderColorKey,
+  type ReminderBucket,
+} from "@/components/reminders/reminderUtils";
 
-const REMINDERS_SQL = `-- Fix Reminders Schema
-CREATE TABLE IF NOT EXISTS public.reminders (
-    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-    workspace_id UUID REFERENCES public.workspaces(id) ON DELETE CASCADE,
-    user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    description TEXT,
-    category TEXT DEFAULT 'Personal',
-    due_date DATE,
-    due_time TIME,
-    priority TEXT DEFAULT 'Medium',
-    color TEXT DEFAULT 'bg-blue-500',
-    notes TEXT,
-    project_id UUID REFERENCES public.projects(id) ON DELETE SET NULL,
-    task_id UUID REFERENCES public.tasks(id) ON DELETE SET NULL,
-    client_id UUID,
-    status TEXT DEFAULT 'Upcoming',
-    repeat_type TEXT DEFAULT 'None',
-    snoozed_until TIMESTAMP WITH TIME ZONE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+const SCHEDULE_TYPES = ["At exact time", "1 Hour Before", "1 Day Before", "1 Week Before"] as const;
 
-CREATE TABLE IF NOT EXISTS public.reminder_schedules (
-    id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-    reminder_id UUID REFERENCES public.reminders(id) ON DELETE CASCADE,
-    schedule_type TEXT NOT NULL,
-    notify_at TIMESTAMP WITH TIME ZONE,
-    is_notified BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+type TabValue = ReminderBucket | "all";
+type NotifPermission = NotificationPermission | "unsupported";
 
-ALTER TABLE public.reminders ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.reminder_schedules ENABLE ROW LEVEL SECURITY;
+function buildSchedulePayloads(types: string[], dueDate: string, dueTime: string) {
+  return types.map((type) => {
+    const notifyAt = new Date(`${dueDate}T${dueTime || "09:00"}:00`);
+    if (type === "1 Hour Before") notifyAt.setHours(notifyAt.getHours() - 1);
+    if (type === "1 Day Before") notifyAt.setDate(notifyAt.getDate() - 1);
+    if (type === "1 Week Before") notifyAt.setDate(notifyAt.getDate() - 7);
+    return { schedule_type: type, notify_at: notifyAt.toISOString() };
+  });
+}
 
-DROP POLICY IF EXISTS "reminders_select" ON public.reminders;
-CREATE POLICY "reminders_select" ON public.reminders FOR SELECT USING (user_id = auth.uid());
-DROP POLICY IF EXISTS "reminders_insert" ON public.reminders;
-CREATE POLICY "reminders_insert" ON public.reminders FOR INSERT WITH CHECK (user_id = auth.uid());
-DROP POLICY IF EXISTS "reminders_update" ON public.reminders;
-CREATE POLICY "reminders_update" ON public.reminders FOR UPDATE USING (user_id = auth.uid());
-DROP POLICY IF EXISTS "reminders_delete" ON public.reminders;
-CREATE POLICY "reminders_delete" ON public.reminders FOR DELETE USING (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "reminder_schedules_select" ON public.reminder_schedules;
-CREATE POLICY "reminder_schedules_select" ON public.reminder_schedules FOR SELECT USING (reminder_id IN (SELECT id FROM public.reminders WHERE user_id = auth.uid()));
-DROP POLICY IF EXISTS "reminder_schedules_insert" ON public.reminder_schedules;
-CREATE POLICY "reminder_schedules_insert" ON public.reminder_schedules FOR INSERT WITH CHECK (reminder_id IN (SELECT id FROM public.reminders WHERE user_id = auth.uid()));
-DROP POLICY IF EXISTS "reminder_schedules_update" ON public.reminder_schedules;
-CREATE POLICY "reminder_schedules_update" ON public.reminder_schedules FOR UPDATE USING (reminder_id IN (SELECT id FROM public.reminders WHERE user_id = auth.uid()));
-DROP POLICY IF EXISTS "reminder_schedules_delete" ON public.reminder_schedules;
-CREATE POLICY "reminder_schedules_delete" ON public.reminder_schedules FOR DELETE USING (reminder_id IN (SELECT id FROM public.reminders WHERE user_id = auth.uid()));
-
-NOTIFY pgrst, 'reload schema';
-`;
+function errMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err ?? "Unknown error");
+}
 
 export default function Reminders() {
   const { activeWorkspace, userProfile } = useWorkspace();
-  const [reminders, setReminders] = useState<any[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dbError, setDbError] = useState(false);
-  
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  
+  const [saving, setSaving] = useState(false);
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("Personal");
   const [dueDate, setDueDate] = useState("");
   const [dueTime, setDueTime] = useState("");
   const [priority, setPriority] = useState("Medium");
-  const [color, setColor] = useState("bg-blue-500");
+  const [colorKey, setColorKey] = useState<ReminderColorKey>("primary");
   const [repeatType, setRepeatType] = useState("None");
   const [schedules, setSchedules] = useState<string[]>(["At exact time"]);
-  
+
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("All");
+  const [activeTab, setActiveTab] = useState<TabValue>("upcoming");
 
-  useEffect(() => {
-    if (activeWorkspace && userProfile?.id) {
-      fetchReminders();
-    }
-  }, [activeWorkspace, userProfile]);
+  const [notifPermission, setNotifPermission] = useState<NotifPermission>(() =>
+    typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported"
+  );
 
-  const fetchReminders = async () => {
+  const fetchReminders = useCallback(async () => {
+    if (!activeWorkspace || !userProfile?.id) return;
     setLoading(true);
-    setDbError(false);
+    setLoadError(null);
     try {
-      const { data, error } = await supabase
-        .from('reminders')
-        .select('*, reminder_schedules(*)')
-        .eq('workspace_id', activeWorkspace!.id)
-        .eq('user_id', userProfile!.id)
-        .order('due_date', { ascending: true });
-        
-      if (error) throw error;
-      setReminders(data || []);
-      
-      // Request browser notification permission
-      if (Notification.permission === 'default') {
-        Notification.requestPermission();
-      }
-    } catch (err: any) {
-      console.error(err);
-      if (err.code === '42P01' || err.message?.includes('schema cache')) {
-        setDbError(true);
+      const data = (await db.reminders.list(activeWorkspace.id, userProfile.id)) as Reminder[];
+      const now = Date.now();
+
+      // Lazy status flip: a snooze whose snoozed_until has passed belongs
+      // back in Upcoming/Overdue. The bucket logic already treats it that
+      // way at render time; persist the flip so the stored status catches up.
+      const expiredSnoozes = data.filter(
+        (r) => r.status === "Snoozed" && r.snoozed_until && new Date(r.snoozed_until).getTime() <= now
+      );
+      if (expiredSnoozes.length > 0) {
+        const results = await Promise.allSettled(
+          expiredSnoozes.map((r) => db.reminders.update(r.id, { status: "Upcoming", snoozed_until: null }))
+        );
+        const failed = results.filter((res) => res.status === "rejected").length;
+        if (failed > 0) {
+          toast.error(`Could not restore ${failed} expired snoozed reminder${failed > 1 ? "s" : ""} — please retry.`);
+        }
+        const flippedIds = new Set(
+          expiredSnoozes.filter((_, i) => results[i].status === "fulfilled").map((r) => r.id)
+        );
+        setReminders(
+          data.map((r) => (flippedIds.has(r.id) ? { ...r, status: "Upcoming" as const, snoozed_until: null } : r))
+        );
       } else {
-        toast.error("Failed to load reminders: " + err.message);
+        setReminders(data);
       }
+    } catch (err) {
+      console.error(err);
+      setLoadError(errMessage(err));
+      toast.error("Failed to load reminders: " + errMessage(err));
     } finally {
       setLoading(false);
+    }
+  }, [activeWorkspace, userProfile?.id]);
+
+  useEffect(() => {
+    fetchReminders();
+  }, [fetchReminders]);
+
+  const enableNotifications = async () => {
+    if (!("Notification" in window)) {
+      setNotifPermission("unsupported");
+      toast.error("This browser does not support notifications.");
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPermission(result);
+      if (result === "granted") {
+        toast.success("Browser notifications enabled");
+      } else if (result === "denied") {
+        toast.error("Notifications are blocked — enable them in your browser's site settings.");
+      }
+    } catch (err) {
+      toast.error("Could not request notification permission: " + errMessage(err));
     }
   };
 
@@ -135,117 +138,169 @@ export default function Reminders() {
       toast.error("Title and Due Date are required");
       return;
     }
-    
+    if (!activeWorkspace || !userProfile?.id) return;
+
+    setSaving(true);
     try {
-      const payload = {
-        workspace_id: activeWorkspace!.id,
-        user_id: userProfile!.id,
-        title,
+      const existing = editingId ? reminders.find((r) => r.id === editingId) : undefined;
+      const payload: Record<string, any> = {
+        workspace_id: activeWorkspace.id,
+        user_id: userProfile.id,
+        title: title.trim(),
         description,
         category,
         due_date: dueDate,
-        due_time: dueTime || null,
+        due_time: dueTime ? `${dueTime}:00` : null,
         priority,
-        color,
+        color: colorKey,
         repeat_type: repeatType,
-        status: 'Upcoming'
+        status: existing?.status === "Snoozed" ? "Snoozed" : "Upcoming",
+        // Preserve links/notes the form doesn't edit.
+        notes: existing?.notes ?? null,
+        project_id: existing?.project_id ?? null,
+        task_id: existing?.task_id ?? null,
+        client_id: existing?.client_id ?? null,
       };
-      
-      let newReminderId = editingId;
-      
+      const schedulePayloads = buildSchedulePayloads(schedules, dueDate, dueTime);
+
       if (editingId) {
-        const { error } = await supabase.from('reminders').update(payload).eq('id', editingId);
-        if (error) throw error;
-        // Delete old schedules
-        await supabase.from('reminder_schedules').delete().eq('reminder_id', editingId);
+        // Passing the schedules array replaces the existing set (repo
+        // contract); a failure here throws and is surfaced — no silent
+        // schedule-write failures.
+        const updated = await db.reminders.update(editingId, payload, schedulePayloads);
+        setReminders((prev) =>
+          prev.map((r) =>
+            r.id === editingId
+              ? { ...r, ...payload, ...((updated as Reminder) ?? {}), schedules: ((updated as Reminder)?.schedules ?? schedulePayloads) as Reminder["schedules"] }
+              : r
+          )
+        );
+        toast.success("Reminder updated");
       } else {
-        const { data, error } = await supabase.from('reminders').insert([payload]).select().single();
-        if (error) throw error;
-        newReminderId = data.id;
+        const created = (await db.reminders.create(payload, schedulePayloads)) as Reminder | undefined;
+        const merged: Reminder = {
+          ...(payload as Reminder),
+          ...((created as Reminder) ?? {}),
+          id: created?.id ?? `temp-${Date.now()}`,
+          schedules: created?.schedules ?? (schedulePayloads as Reminder["schedules"]),
+        };
+        setReminders((prev) => [...prev, merged]);
+        toast.success("Reminder created");
       }
-      
-      // Create schedules
-      if (newReminderId && schedules.length > 0) {
-        const schedulePayloads = schedules.map(type => {
-          let notifyAt = new Date(dueDate + 'T' + (dueTime || '09:00:00'));
-          if (type === '1 Hour Before') notifyAt.setHours(notifyAt.getHours() - 1);
-          if (type === '1 Day Before') notifyAt.setDate(notifyAt.getDate() - 1);
-          if (type === '1 Week Before') notifyAt.setDate(notifyAt.getDate() - 7);
-          
-          return {
-            reminder_id: newReminderId,
-            schedule_type: type,
-            notify_at: notifyAt.toISOString()
-          };
-        });
-        
-        await supabase.from('reminder_schedules').insert(schedulePayloads);
-      }
-      
-      toast.success(editingId ? "Reminder updated" : "Reminder created");
       setIsDialogOpen(false);
       resetForm();
-      fetchReminders();
-    } catch (err: any) {
-      toast.error("Error saving reminder: " + err.message);
+    } catch (err) {
+      toast.error("Error saving reminder: " + errMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleComplete = async (id: string) => {
     try {
-      await supabase.from('reminders').update({ status: 'Completed' }).eq('id', id);
-      fetchReminders();
-      toast.success("Reminder completed");
-    } catch (err: any) {
-      toast.error("Error: " + err.message);
+      // The repo advances recurring reminders and returns the next
+      // occurrence; merge both into local state (no full refetch).
+      const result: any = await db.reminders.complete(id);
+      setReminders((prev) => {
+        let next = prev.map((r) =>
+          r.id === id ? ((result?.completed as Reminder) ?? { ...r, status: "Completed" as const }) : r
+        );
+        if (result?.next) {
+          const occurrence = result.next as Reminder;
+          next = next.some((r) => r.id === occurrence.id)
+            ? next.map((r) => (r.id === occurrence.id ? occurrence : r))
+            : [...next, occurrence];
+        }
+        return next;
+      });
+      if (result?.next) {
+        toast.success(
+          `Reminder completed. Next occurrence created for ${new Date(`${result.next.due_date}T${(result.next.due_time || "09:00:00").slice(0, 8)}`).toLocaleDateString()}`
+        );
+      } else {
+        toast.success("Reminder completed");
+      }
+    } catch (err) {
+      toast.error("Error completing reminder: " + errMessage(err));
     }
   };
 
   const handleDelete = async (id: string) => {
     try {
-      await supabase.from('reminders').delete().eq('id', id);
-      fetchReminders();
+      await db.reminders.delete(id);
+      setReminders((prev) => prev.filter((r) => r.id !== id));
       toast.success("Reminder deleted");
-    } catch (err: any) {
-      toast.error("Error: " + err.message);
+    } catch (err) {
+      toast.error("Error deleting reminder: " + errMessage(err));
     }
   };
 
   const handleSnooze = async (id: string, hours: number) => {
     try {
-      const snoozedUntil = new Date(Date.now() + hours * 3600000).toISOString();
-      await supabase.from('reminders').update({ snoozed_until: snoozedUntil, status: 'Snoozed' }).eq('id', id);
-      fetchReminders();
+      const untilISO = new Date(Date.now() + hours * 3600000).toISOString();
+      await db.reminders.snooze(id, untilISO);
+      setReminders((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, status: "Snoozed" as const, snoozed_until: untilISO } : r))
+      );
       toast.success("Reminder snoozed");
-    } catch (err: any) {
-      toast.error("Error: " + err.message);
+    } catch (err) {
+      toast.error("Error snoozing reminder: " + errMessage(err));
     }
   };
 
-  const handleDuplicate = async (reminder: any) => {
+  const handleDuplicate = async (reminder: Reminder) => {
     try {
-      const { id, created_at, updated_at, reminder_schedules, ...rest } = reminder;
-      const payload = { ...rest, title: `${rest.title} (Copy)` };
-      const { data, error } = await supabase.from('reminders').insert([payload]).select().single();
-      if (error) throw error;
+      const payload: Record<string, any> = {
+        workspace_id: reminder.workspace_id,
+        user_id: reminder.user_id,
+        title: `${reminder.title} (Copy)`,
+        description: reminder.description ?? null,
+        category: reminder.category ?? "Personal",
+        due_date: reminder.due_date,
+        due_time: reminder.due_time ?? null,
+        priority: reminder.priority ?? "Medium",
+        color: reminder.color ?? "primary",
+        notes: reminder.notes ?? null,
+        project_id: reminder.project_id ?? null,
+        task_id: reminder.task_id ?? null,
+        client_id: reminder.client_id ?? null,
+        status: reminder.status,
+        repeat_type: reminder.repeat_type ?? "None",
+        snoozed_until: reminder.snoozed_until ?? null,
+      };
+      const schedulePayloads = (reminder.schedules ?? []).map((s) => ({
+        schedule_type: s.schedule_type,
+        notify_at: s.notify_at,
+      }));
+      const created = (await db.reminders.create(payload, schedulePayloads)) as Reminder | undefined;
+      const merged: Reminder = {
+        ...(payload as Reminder),
+        ...((created as Reminder) ?? {}),
+        id: created?.id ?? `temp-${Date.now()}`,
+        schedules: created?.schedules ?? (schedulePayloads as Reminder["schedules"]),
+      };
+      setReminders((prev) => [...prev, merged]);
       toast.success("Reminder duplicated");
-      fetchReminders();
-    } catch (err: any) {
-      toast.error("Error: " + err.message);
+    } catch (err) {
+      toast.error("Error duplicating reminder: " + errMessage(err));
     }
   };
 
-  const openEdit = (reminder: any) => {
+  const openEdit = (reminder: Reminder) => {
     setEditingId(reminder.id);
     setTitle(reminder.title);
     setDescription(reminder.description || "");
     setCategory(reminder.category || "Personal");
     setDueDate(reminder.due_date || "");
-    setDueTime(reminder.due_time || "");
+    setDueTime(reminder.due_time ? reminder.due_time.slice(0, 5) : "");
     setPriority(reminder.priority || "Medium");
-    setColor(reminder.color || "bg-blue-500");
+    setColorKey(resolveReminderColorKey(reminder.color));
     setRepeatType(reminder.repeat_type || "None");
-    setSchedules(reminder.reminder_schedules?.map((s: any) => s.schedule_type) || ["At exact time"]);
+    setSchedules(
+      reminder.schedules && reminder.schedules.length > 0
+        ? reminder.schedules.map((s) => s.schedule_type)
+        : ["At exact time"]
+    );
     setIsDialogOpen(true);
   };
 
@@ -257,39 +312,79 @@ export default function Reminders() {
     setDueDate("");
     setDueTime("");
     setPriority("Medium");
-    setColor("bg-blue-500");
+    setColorKey("primary");
     setRepeatType("None");
     setSchedules(["At exact time"]);
   };
 
   const toggleSchedule = (type: string) => {
-    if (schedules.includes(type)) {
-      setSchedules(schedules.filter(s => s !== type));
-    } else {
-      setSchedules([...schedules, type]);
-    }
+    setSchedules((prev) => (prev.includes(type) ? prev.filter((s) => s !== type) : [...prev, type]));
   };
 
-  const filteredReminders = reminders.filter(r => {
-    const matchesSearch = r.title.toLowerCase().includes(searchQuery.toLowerCase()) || (r.description && r.description.toLowerCase().includes(searchQuery.toLowerCase()));
+  const now = new Date();
+  const filteredReminders = reminders.filter((r) => {
+    const matchesSearch =
+      r.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (r.description ? r.description.toLowerCase().includes(searchQuery.toLowerCase()) : false);
     const matchesCategory = filterCategory === "All" || r.category === filterCategory;
     return matchesSearch && matchesCategory;
   });
 
-  if (dbError) {
+  const byBucket = (bucket: TabValue) =>
+    bucket === "all" ? filteredReminders : filteredReminders.filter((r) => reminderBucket(r, now) === bucket);
+
+  const counts: Record<TabValue, number> = {
+    upcoming: byBucket("upcoming").length,
+    overdue: byBucket("overdue").length,
+    snoozed: byBucket("snoozed").length,
+    completed: byBucket("completed").length,
+    all: filteredReminders.length,
+  };
+
+  const sortForTab = (list: Reminder[]) =>
+    [...list].sort((a, b) => {
+      const da = new Date(`${a.due_date}T${(a.due_time || "09:00:00").slice(0, 8)}`).getTime();
+      const dbTime = new Date(`${b.due_date}T${(b.due_time || "09:00:00").slice(0, 8)}`).getTime();
+      return da - dbTime;
+    });
+
+  const renderGrid = (bucket: TabValue, emptyMessage: string) => {
+    const list = sortForTab(byBucket(bucket));
+    return (
+      <ScrollArea className="h-[calc(100vh-320px)]">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-12">
+          {list.length === 0 ? (
+            <div className="col-span-full py-12 text-center text-muted-foreground">{emptyMessage}</div>
+          ) : (
+            list.map((r) => (
+              <ReminderCard
+                key={r.id}
+                reminder={r}
+                onComplete={() => handleComplete(r.id)}
+                onEdit={() => openEdit(r)}
+                onDelete={() => handleDelete(r.id)}
+                onSnooze={(h: number) => handleSnooze(r.id, h)}
+                onDuplicate={() => handleDuplicate(r)}
+              />
+            ))
+          )}
+        </div>
+      </ScrollArea>
+    );
+  };
+
+  if (loadError && !loading) {
     return (
       <div className="flex flex-col items-center justify-center h-full max-w-2xl mx-auto text-center space-y-6">
-        <div className="w-16 h-16 bg-amber-500/10 text-amber-500 rounded-full flex items-center justify-center">
+        <div className="w-16 h-16 bg-destructive/10 text-destructive rounded-full flex items-center justify-center">
           <AlertTriangle className="w-8 h-8" />
         </div>
-        <h2 className="text-2xl font-bold">Database Setup Required</h2>
-        <p className="text-muted-foreground">The Reminders module requires new database tables. Please run this SQL in your Supabase SQL Editor.</p>
-        <div className="w-full relative text-left">
-          <pre className="bg-muted p-4 rounded-xl text-xs overflow-auto max-h-96 text-foreground">{REMINDERS_SQL}</pre>
-          <Button variant="outline" size="sm" className="absolute top-2 right-2" onClick={() => { copyToClipboard(REMINDERS_SQL); toast.success("Copied!"); }}>Copy SQL</Button>
-        </div>
-        <Button onClick={() => window.open("https://app.supabase.com/project/rfprkxtkvlvxxybqibui/sql/new", "_blank")} className="w-full"><ExternalLink className="w-4 h-4 mr-2" /> Open Supabase SQL Editor</Button>
-        <Button variant="ghost" onClick={fetchReminders}>I have run the SQL, refresh page</Button>
+        <h2 className="text-2xl font-bold">Couldn&apos;t load reminders</h2>
+        <p className="text-muted-foreground">
+          Something went wrong while loading your reminders. Your data hasn&apos;t changed — please try again.
+        </p>
+        <p className="text-sm text-destructive">{loadError}</p>
+        <Button onClick={fetchReminders}>Retry</Button>
       </div>
     );
   }
@@ -305,6 +400,34 @@ export default function Reminders() {
           <Plus className="w-4 h-4 mr-2" /> New Reminder
         </Button>
       </div>
+
+      {notifPermission === "default" && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-card p-4 rounded-xl border border-border/50">
+          <BellRing className="w-5 h-5 text-primary shrink-0" />
+          <p className="text-sm text-muted-foreground flex-1">
+            Browser notifications are off, so reminders can only alert you inside the app.
+          </p>
+          <Button size="sm" onClick={enableNotifications}>Enable browser notifications</Button>
+        </div>
+      )}
+      {notifPermission === "denied" && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-card p-4 rounded-xl border border-destructive/30">
+          <BellOff className="w-5 h-5 text-destructive shrink-0" />
+          <p className="text-sm text-muted-foreground flex-1">
+            Browser notifications are blocked for this site. To enable them, allow notifications in your
+            browser&apos;s site settings, then reload this page.
+          </p>
+          <Button size="sm" variant="outline" onClick={enableNotifications}>Enable browser notifications</Button>
+        </div>
+      )}
+      {notifPermission === "unsupported" && (
+        <div className="flex items-center gap-3 bg-card p-4 rounded-xl border border-border/50">
+          <BellOff className="w-5 h-5 text-muted-foreground shrink-0" />
+          <p className="text-sm text-muted-foreground">
+            This browser does not support notifications, so reminders can only alert you inside the app.
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row gap-4 items-center justify-between bg-card p-4 rounded-xl border border-border/50">
         <div className="relative w-full sm:w-96">
@@ -326,55 +449,54 @@ export default function Reminders() {
         </Select>
       </div>
 
-      <Tabs defaultValue="upcoming" className="flex-1 flex flex-col">
-        <TabsList>
-          <TabsTrigger value="upcoming">Upcoming</TabsTrigger>
-          <TabsTrigger value="today">Due Today</TabsTrigger>
-          <TabsTrigger value="completed">Completed</TabsTrigger>
-        </TabsList>
-        
-        <TabsContent value="upcoming" className="flex-1 mt-4">
-          <ScrollArea className="h-[calc(100vh-280px)]">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-12">
-              {filteredReminders.filter(r => r.status !== 'Completed' && new Date(r.due_date) > new Date()).length === 0 ? (
-                <div className="col-span-full py-12 text-center text-muted-foreground">No upcoming reminders.</div>
-              ) : (
-                filteredReminders.filter(r => r.status !== 'Completed' && new Date(r.due_date) > new Date()).map(r => (
-                  <ReminderCard key={r.id} reminder={r} onComplete={() => handleComplete(r.id)} onEdit={() => openEdit(r)} onDelete={() => handleDelete(r.id)} onSnooze={(h: number) => handleSnooze(r.id, h)} onDuplicate={() => handleDuplicate(r)} />
-                ))
+      {loading ? (
+        <div className="flex items-center justify-center h-64">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : (
+        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabValue)} className="flex-1 flex flex-col">
+          <TabsList>
+            <TabsTrigger value="upcoming">
+              Upcoming
+              {counts.upcoming > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.upcoming}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="overdue" className="text-destructive data-[state=active]:text-destructive">
+              Overdue
+              {counts.overdue > 0 && (
+                <Badge variant="destructive" className="ml-2 px-1.5 py-0 text-xs">{counts.overdue}</Badge>
               )}
-            </div>
-          </ScrollArea>
-        </TabsContent>
-        
-        <TabsContent value="today" className="flex-1 mt-4">
-          <ScrollArea className="h-[calc(100vh-280px)]">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-12">
-              {filteredReminders.filter(r => r.status !== 'Completed' && new Date(r.due_date).toDateString() === new Date().toDateString()).length === 0 ? (
-                <div className="col-span-full py-12 text-center text-muted-foreground">No reminders due today.</div>
-              ) : (
-                filteredReminders.filter(r => r.status !== 'Completed' && new Date(r.due_date).toDateString() === new Date().toDateString()).map(r => (
-                  <ReminderCard key={r.id} reminder={r} onComplete={() => handleComplete(r.id)} onEdit={() => openEdit(r)} onDelete={() => handleDelete(r.id)} onSnooze={(h: number) => handleSnooze(r.id, h)} onDuplicate={() => handleDuplicate(r)} />
-                ))
-              )}
-            </div>
-          </ScrollArea>
-        </TabsContent>
+            </TabsTrigger>
+            <TabsTrigger value="snoozed">
+              Snoozed
+              {counts.snoozed > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.snoozed}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="completed">
+              Completed
+              {counts.completed > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.completed}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="all">
+              All
+              {counts.all > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.all}</Badge>}
+            </TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="completed" className="flex-1 mt-4">
-          <ScrollArea className="h-[calc(100vh-280px)]">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-12">
-              {filteredReminders.filter(r => r.status === 'Completed').length === 0 ? (
-                <div className="col-span-full py-12 text-center text-muted-foreground">No completed reminders.</div>
-              ) : (
-                filteredReminders.filter(r => r.status === 'Completed').map(r => (
-                  <ReminderCard key={r.id} reminder={r} onComplete={() => handleComplete(r.id)} onEdit={() => openEdit(r)} onDelete={() => handleDelete(r.id)} onSnooze={(h: number) => handleSnooze(r.id, h)} onDuplicate={() => handleDuplicate(r)} />
-                ))
-              )}
-            </div>
-          </ScrollArea>
-        </TabsContent>
-      </Tabs>
+          <TabsContent value="upcoming" className="flex-1 mt-4">
+            {renderGrid("upcoming", "No upcoming reminders.")}
+          </TabsContent>
+          <TabsContent value="overdue" className="flex-1 mt-4">
+            {renderGrid("overdue", "Nothing overdue. You're all caught up.")}
+          </TabsContent>
+          <TabsContent value="snoozed" className="flex-1 mt-4">
+            {renderGrid("snoozed", "No snoozed reminders.")}
+          </TabsContent>
+          <TabsContent value="completed" className="flex-1 mt-4">
+            {renderGrid("completed", "No completed reminders.")}
+          </TabsContent>
+          <TabsContent value="all" className="flex-1 mt-4">
+            {renderGrid("all", "No reminders yet.")}
+          </TabsContent>
+        </Tabs>
+      )}
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-xl">
@@ -384,16 +506,16 @@ export default function Reminders() {
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
               <Label>Title</Label>
-              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Cancel Adobe Subscription" />
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Cancel Adobe Subscription" />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label>Due Date</Label>
-                <Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
+                <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </div>
               <div className="grid gap-2">
                 <Label>Due Time (Optional)</Label>
-                <Input type="time" value={dueTime} onChange={e => setDueTime(e.target.value)} />
+                <Input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -424,12 +546,34 @@ export default function Reminders() {
               </div>
             </div>
             <div className="grid gap-2">
+              <Label>Colour</Label>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Reminder colour">
+                {REMINDER_COLOR_KEYS.map((key) => {
+                  const selected = colorKey === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      title={REMINDER_COLORS[key].label}
+                      aria-label={REMINDER_COLORS[key].label}
+                      onClick={() => setColorKey(key)}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-transform ${REMINDER_COLORS[key].swatch} ${selected ? "ring-2 ring-ring ring-offset-2 ring-offset-background" : "opacity-70 hover:opacity-100"}`}
+                    >
+                      {selected && <Check className="w-4 h-4 text-white" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid gap-2">
               <Label>When to Notify</Label>
               <div className="flex flex-wrap gap-2">
-                {["At exact time", "1 Hour Before", "1 Day Before", "1 Week Before"].map(type => (
-                  <Badge 
-                    key={type} 
-                    variant={schedules.includes(type) ? "default" : "outline"} 
+                {SCHEDULE_TYPES.map((type) => (
+                  <Badge
+                    key={type}
+                    variant={schedules.includes(type) ? "default" : "outline"}
                     className="cursor-pointer"
                     onClick={() => toggleSchedule(type)}
                   >
@@ -453,57 +597,15 @@ export default function Reminders() {
             </div>
             <div className="grid gap-2">
               <Label>Description / Notes</Label>
-              <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Add any extra details here..." className="h-20" />
+              <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add any extra details here..." className="h-20" />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave}>Save Reminder</Button>
+            <Button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Reminder"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function ReminderCard({ reminder, onComplete, onEdit, onDelete, onSnooze, onDuplicate }: any) {
-  return (
-    <Card className="p-4 flex flex-col gap-3 glass-panel group relative overflow-hidden">
-      <div className={`absolute top-0 left-0 w-1 h-full ${reminder.color}`} />
-      <div className="flex items-start justify-between">
-        <Badge variant="outline" className="text-[10px] uppercase font-semibold">{reminder.category}</Badge>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6 -mr-2"><MoreVertical className="w-4 h-4" /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onComplete}><Check className="w-4 h-4 mr-2" /> Mark Complete</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onSnooze(1)}><Clock className="w-4 h-4 mr-2" /> Snooze 1 Hour</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onSnooze(24)}><Clock className="w-4 h-4 mr-2" /> Snooze Tomorrow</DropdownMenuItem>
-            <DropdownMenuItem onClick={onEdit}><Edit className="w-4 h-4 mr-2" /> Edit</DropdownMenuItem>
-            <DropdownMenuItem onClick={onDuplicate}><Plus className="w-4 h-4 mr-2" /> Duplicate</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => {
-              if (window.confirm("Delete reminder?")) onDelete();
-            }} className="text-destructive"><Trash2 className="w-4 h-4 mr-2" /> Delete</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      <div>
-        <h3 className={`font-semibold text-foreground line-clamp-2 ${reminder.status === 'Completed' ? 'line-through text-muted-foreground' : ''}`}>{reminder.title}</h3>
-        {reminder.description && <p className="text-sm text-muted-foreground line-clamp-2 mt-1">{reminder.description}</p>}
-      </div>
-      <div className="mt-auto pt-3 flex items-center justify-between text-xs text-muted-foreground border-t border-border/50">
-        <div className="flex items-center gap-1">
-          <CalendarIcon className="w-3.5 h-3.5" />
-          {new Date(reminder.due_date).toLocaleDateString()}
-        </div>
-        {reminder.due_time && (
-          <div className="flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" />
-            {reminder.due_time.substring(0, 5)}
-          </div>
-        )}
-      </div>
-    </Card>
   );
 }

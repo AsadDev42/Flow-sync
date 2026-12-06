@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useNavigate, Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,34 +9,103 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, Video, Users, Clock, MoreHorizontal, Link as LinkIcon, FileText, Trash2, Edit2, X, Bell, BellOff, Sparkles } from "lucide-react";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, Video, Clock, MoreHorizontal, Link as LinkIcon, FileText, Trash2, Edit2, X, Bell, BellOff, BellRing, Repeat, Sparkles, ArrowRight, CalendarOff } from "lucide-react";
 import { toast } from "sonner";
-import { format, addDays, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, addWeeks, subWeeks } from "date-fns";
+import { format, addDays, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isSameMonth, isSameDay, addMonths, subMonths, addWeeks, subWeeks } from "date-fns";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
 import { db } from "@/lib/db";
+import { effectiveStatus } from "@/lib/integrations";
+import type { IntegrationRecord } from "@/lib/database.types";
+import { occurrenceStarts } from "@/lib/recurrence";
 import { copyToClipboard } from "@/lib/utils";
 
 type EventType = "Meeting" | "Event" | "Deadline" | "Milestone" | "Task" | "Reminder";
+type ReminderOffset = "5m" | "15m" | "30m" | "1h" | "none";
+type RepeatFreq = "none" | "daily" | "weekly" | "monthly";
 
 interface CalendarEvent {
   id: string;
   title: string;
   description?: string;
+  /** Start of the (base) event. For an opened occurrence this is the occurrence start. */
   date: Date;
+  endDate?: Date;
   time: string;
+  /** Closest duration option label, derived from end_time − start_time. */
   duration: string;
+  /** Real duration in minutes, derived from end_time − start_time. */
+  durationMinutes: number;
   type: EventType;
+  /** 'event' = a calendar_events row; 'reminder' = a reminders row (different API). */
+  source: "event" | "reminder";
   link?: string;
   participants?: string[];
   participantDetails?: any[];
-  reminder?: string;
-  status?: "Upcoming" | "In Progress" | "Completed" | "Cancelled";
+  /** Persisted reminder_offset ('5m' | '15m' | '30m' | '1h' | 'none'). */
+  reminder?: ReminderOffset;
+  status?: "Upcoming" | "In Progress" | "Completed" | "Cancelled" | string;
   project_id?: string;
   channel_id?: string;
+  is_recurring?: boolean;
+  recurrence?: { freq: "daily" | "weekly" | "monthly" } | null;
+  /** Form-friendly mirror of recurrence. */
+  repeat?: RepeatFreq;
 }
 
-// Reminder offset in milliseconds
+interface Occurrence {
+  event: CalendarEvent;
+  date: Date;
+  key: string;
+}
+
+/**
+ * Approved leave request (db.leaveRequests contract). Leave is rendered as
+ * read-only all-day "Out of office" entries in a SEPARATE model from events —
+ * leave rows are never calendar_events, so no event mutation path (edit /
+ * delete / duplicate / complete) can ever touch them.
+ */
+interface LeaveRequest {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  leave_type_id: string;
+  start_date: string; // 'YYYY-MM-DD'
+  end_date: string; // 'YYYY-MM-DD'
+  half_day_start?: boolean | null;
+  half_day_end?: boolean | null;
+  days_count: number;
+  reason?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  approver_id?: string | null;
+  decision_note?: string | null;
+  type_name?: string;
+  user_name?: string;
+}
+
+/** Equivalent of leaveCoversDate from src/lib/leave.ts (inlined). */
+function leaveCoversDate(request: LeaveRequest, dateKey: string): boolean {
+  return request.status === 'approved' && request.start_date <= dateKey && dateKey <= request.end_date;
+}
+
+function leaveFirstName(request: LeaveRequest): string {
+  return (request.user_name || 'Team member').trim().split(/\s+/)[0];
+}
+
+function leaveChipLabel(request: LeaveRequest): string {
+  return `${leaveFirstName(request)} · ${request.type_name || 'Leave'}`;
+}
+
+function isHalfDayOn(request: LeaveRequest, dateKey: string): boolean {
+  return (dateKey === request.start_date && !!request.half_day_start) ||
+    (dateKey === request.end_date && !!request.half_day_end);
+}
+
+function formatLeaveDate(dateKey: string): string {
+  const d = new Date(`${dateKey}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? dateKey : format(d, 'MMM d, yyyy');
+}
+
+// Reminder offset in milliseconds ('none' intentionally absent)
 const REMINDER_OFFSETS: Record<string, number> = {
   '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
@@ -43,16 +113,126 @@ const REMINDER_OFFSETS: Record<string, number> = {
   '1h': 60 * 60 * 1000,
 };
 
+const DURATION_OPTIONS: { value: string; minutes: number }[] = [
+  { value: "15m", minutes: 15 },
+  { value: "30m", minutes: 30 },
+  { value: "45m", minutes: 45 },
+  { value: "1h", minutes: 60 },
+  { value: "2h", minutes: 120 },
+  { value: "All Day", minutes: 24 * 60 },
+];
+
+function durationToMinutes(duration?: string): number {
+  const opt = DURATION_OPTIONS.find(o => o.value === duration);
+  return opt ? opt.minutes : 30;
+}
+
+/** Map a real minute count to the closest duration option label. */
+function minutesToDurationLabel(minutes: number): string {
+  let best = DURATION_OPTIONS[1];
+  let bestDiff = Infinity;
+  for (const opt of DURATION_OPTIONS) {
+    const diff = Math.abs(opt.minutes - minutes);
+    if (diff < bestDiff) { bestDiff = diff; best = opt; }
+  }
+  return best.value;
+}
+
+/** Derive duration from a row's real start/end — never a hardcoded value. */
+function deriveDuration(start: Date, end?: Date | null): { label: string; minutes: number } {
+  if (!end) return { label: "30m", minutes: 30 };
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
+  if (!Number.isFinite(minutes) || minutes <= 0) return { label: "30m", minutes: 30 };
+  return { label: minutesToDurationLabel(minutes), minutes };
+}
+
+function normalizeReminderOffset(value: any): ReminderOffset {
+  if (value === "None") return "none";
+  if (value === "5m" || value === "15m" || value === "30m" || value === "1h" || value === "none") return value;
+  return "15m"; // default only when the stored value is absent/unknown
+}
+
+/** Map a calendar_events row (as returned by db.calendar) to the page model. */
+function mapDbEvent(e: any, prev?: CalendarEvent): CalendarEvent {
+  const start = new Date(e.start_time);
+  const end = e.end_time ? new Date(e.end_time) : undefined;
+  const { label, minutes } = deriveDuration(start, end);
+  const participants = e.calendar_event_participants
+    ? e.calendar_event_participants.map((p: any) => p.user_id)
+    : (prev?.participants ?? []);
+  return {
+    id: e.id,
+    title: e.title,
+    description: e.description || '',
+    date: start,
+    endDate: end,
+    time: format(start, 'HH:mm'),
+    duration: label,
+    durationMinutes: minutes,
+    type: e.type || 'Meeting',
+    source: 'event',
+    link: e.meeting_link || '',
+    participants,
+    participantDetails: e.calendar_event_participants ?? prev?.participantDetails ?? [],
+    reminder: normalizeReminderOffset(e.reminder_offset),
+    status: e.status || 'Upcoming',
+    project_id: e.project_id ?? undefined,
+    channel_id: e.channel_id ?? undefined,
+    is_recurring: !!e.is_recurring,
+    recurrence: e.recurrence ?? null,
+    repeat: (e.recurrence?.freq as RepeatFreq) || 'none',
+  };
+}
+
+/** Map a reminders row (as returned by db.reminders.list) to the page model. */
+function mapReminder(r: any): CalendarEvent {
+  const date = new Date(`${r.due_date}T${r.due_time || '00:00:00'}`);
+  return {
+    id: r.id,
+    title: r.title,
+    description: r.description || '',
+    date,
+    time: r.due_time ? String(r.due_time).substring(0, 5) : 'All Day',
+    duration: '',
+    durationMinutes: 0,
+    type: 'Reminder',
+    source: 'reminder',
+    link: '',
+    participants: [],
+    participantDetails: [],
+    reminder: 'none',
+    status: r.status,
+    project_id: r.project_id ?? undefined,
+    channel_id: undefined,
+    is_recurring: false,
+    recurrence: null,
+    repeat: 'none',
+  };
+}
+
+const emptyEventForm = (): Partial<CalendarEvent> => ({
+  title: "", description: "", link: "", date: new Date(), time: "10:00",
+  duration: "30m", durationMinutes: 30, type: "Meeting", source: "event",
+  participants: [], reminder: "15m", repeat: "none", status: "Upcoming",
+});
+
 export default function Calendar() {
-  const { activeWorkspace, teamMembers, userProfile } = useWorkspace();
+  const navigate = useNavigate();
+  const { activeWorkspace, teamMembers, userProfile, userRole } = useWorkspace();
   const [currentDate, setCurrentDate] = useState(new Date());
   const [view, setView] = useState<"Month" | "Week" | "Day" | "Agenda">("Month");
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>('default');
-  
+
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  // Approved leave for the workspace — separate read-only model, never mixed
+  // into `events` (see LeaveRequest note above).
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [selectedLeave, setSelectedLeave] = useState<LeaveRequest | null>(null);
+  const [isLeaveDetailsOpen, setIsLeaveDetailsOpen] = useState(false);
   const [projects, setProjects] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
   const [eventToDelete, setEventToDelete] = useState<CalendarEvent | null>(null);
+  const [googleCalendarRecord, setGoogleCalendarRecord] = useState<IntegrationRecord | null>(null);
 
   // Map of eventId -> timeout ids for pending reminders
   const reminderTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -60,68 +240,63 @@ export default function Calendar() {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
-  const [newEvent, setNewEvent] = useState<Partial<CalendarEvent>>({
-    title: "", description: "", link: "", date: new Date(), time: "10:00", duration: "30m", type: "Meeting", participants: [], reminder: "15m", status: "Upcoming"
-  });
+  const [newEvent, setNewEvent] = useState<Partial<CalendarEvent>>(emptyEventForm());
 
   useEffect(() => {
     const fetchEvents = async () => {
       if (!activeWorkspace?.id) return;
       try {
-        const [data, projData, chanData, remindersRes] = await Promise.all([
+        const [data, projData, chanData, remindersData, leaveData] = await Promise.all([
           db.calendar.list(activeWorkspace.id),
           db.projects.list(activeWorkspace.id).catch(() => []),
           db.channels.list(activeWorkspace.id).catch(() => []),
-          supabase.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile?.id || '').neq('status', 'Completed')
+          userProfile?.id
+            ? db.reminders.list(activeWorkspace.id, userProfile.id).catch(() => [])
+            : Promise.resolve([] as any[]),
+          // Failure-isolated like reminders: a leave-load failure must not
+          // break the calendar — log it and continue with no leave entries.
+          db.leaveRequests.list(activeWorkspace.id, { status: 'approved' }).catch((err: any) => {
+            console.error("Error fetching approved leave for calendar:", err);
+            return [] as any[];
+          }),
         ]);
         if (projData) setProjects(projData);
         if (chanData) setChannels(chanData);
-        if (data) {
-          const eventsList = (data as any[]).map((e: any) => ({
-            id: e.id,
-            title: e.title,
-            description: e.description || '',
-            date: new Date(e.start_time),
-            time: new Date(e.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            duration: '30m',
-            type: e.type || 'Meeting',
-            link: e.meeting_link || '',
-            participants: e.calendar_event_participants ? e.calendar_event_participants.map((p: any) => p.user_id) : [],
-            participantDetails: e.calendar_event_participants || [],
-            reminder: '15m',
-            status: e.status || 'Upcoming',
-            project_id: e.project_id,
-            channel_id: e.channel_id,
-          }));
+        setLeaveRequests((leaveData as any[]) as LeaveRequest[]);
 
-          const remindersList: CalendarEvent[] = (remindersRes?.data || []).map((r: any) => {
-            const date = new Date(r.due_date + 'T' + (r.due_time || '00:00:00'));
-            return {
-              id: r.id,
-              title: `Reminder: ${r.title}`,
-              description: r.description || '',
-              date: date,
-              time: r.due_time ? r.due_time.substring(0, 5) : 'All Day',
-              duration: '30m',
-              type: 'Reminder' as EventType,
-              link: '',
-              participants: [],
-              participantDetails: [],
-              reminder: 'None',
-              status: r.status,
-              project_id: r.project_id,
-              channel_id: r.task_id // Map task_id to channel_id or similar if needed for the UI
-            };
-          });
+        const eventsList = (data as any[]).map((e: any) => mapDbEvent(e));
+        // Only real reminders render alongside real calendar events — no
+        // synthesised task items. Completed reminders are managed on the
+        // Reminders page, so they stay off the calendar.
+        const remindersList: CalendarEvent[] = (remindersData as any[])
+          .filter((r: any) => (r.status || '').toLowerCase() !== 'completed')
+          .map((r: any) => mapReminder(r));
 
-          setEvents([...eventsList, ...remindersList]);
-        }
+        setEvents([...eventsList, ...remindersList]);
       } catch (err: any) {
         console.error("Error fetching events:", err);
         toast.error(err.message || 'Failed to fetch events');
       }
     };
     fetchEvents();
+  }, [activeWorkspace?.id, userProfile?.id]);
+
+  // Google Calendar integration state for the sync banner — failure to load
+  // renders the not-connected variant.
+  useEffect(() => {
+    if (!activeWorkspace?.id) return;
+    let cancelled = false;
+    db.integrations
+      .get(activeWorkspace.id, 'google_calendar')
+      .then((record) => {
+        if (!cancelled) setGoogleCalendarRecord(record);
+      })
+      .catch(() => {
+        if (!cancelled) setGoogleCalendarRecord(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeWorkspace?.id]);
 
   // Request notification permission on mount
@@ -131,38 +306,30 @@ export default function Calendar() {
     }
   }, []);
 
-  // Schedule push reminders whenever events change
+  // Schedule push reminders whenever events change — uses the persisted
+  // reminder_offset carried on each event.
   useEffect(() => {
-    // Clear existing timers
     reminderTimers.current.forEach(t => clearTimeout(t));
     reminderTimers.current.clear();
 
     events.forEach(event => {
-      if (!event.reminder || event.reminder === 'None') return;
+      if (event.source !== 'event') return;
+      if (!event.reminder || event.reminder === 'none') return;
       if (event.status === 'Completed' || event.status === 'Cancelled') return;
       const offset = REMINDER_OFFSETS[event.reminder];
       if (!offset) return;
 
       const eventTime = new Date(event.date);
-      // Apply the event's time string to the date
-      const [h, m] = event.time.split(':').map(Number);
-      eventTime.setHours(h || 0, m || 0, 0, 0);
-
       const fireAt = eventTime.getTime() - offset;
       const delay = fireAt - Date.now();
-      if (delay <= 0) return; // already passed
+      if (delay <= 0) return;
 
       const timer = setTimeout(() => {
-        const title = `⏰ Reminder: ${event.title}`;
-        const body = `Starts in ${event.reminder?.replace('m', ' min').replace('1h', '1 hour')} at ${event.time}`;
+        const title = `Reminder: ${event.title}`;
+        const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
         if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(title, {
-            body,
-            icon: '/favicon.svg',
-            tag: `event-${event.id}`,
-          });
+          new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
         }
-        // Always show a toast as fallback
         toast(title, { description: body });
       }, delay);
 
@@ -197,25 +364,22 @@ export default function Calendar() {
     else if (view === "Day") setCurrentDate(subDays(currentDate, 1));
   };
 
-  // Schedule a single reminder for a newly saved event
+  // Schedule a single reminder for a newly saved event (persisted offset).
   const scheduleImmediateReminder = (event: CalendarEvent) => {
-    if (!event.reminder || event.reminder === 'None') return;
+    if (event.source !== 'event') return;
+    if (!event.reminder || event.reminder === 'none') return;
     const offset = REMINDER_OFFSETS[event.reminder];
     if (!offset) return;
-    const eventTime = new Date(event.date);
-    const [h, m] = event.time.split(':').map(Number);
-    eventTime.setHours(h || 0, m || 0, 0, 0);
-    const fireAt = eventTime.getTime() - offset;
+    const fireAt = event.date.getTime() - offset;
     const delay = fireAt - Date.now();
     if (delay <= 0) return;
 
-    // Clear any existing timer for this event
     const existing = reminderTimers.current.get(event.id);
     if (existing) clearTimeout(existing);
 
     const timer = setTimeout(() => {
-      const title = `⏰ Reminder: ${event.title}`;
-      const body = `Starts in ${event.reminder?.replace('m', ' min').replace('1h', '1 hour')} at ${event.time}`;
+      const title = `Reminder: ${event.title}`;
+      const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
       }
@@ -224,14 +388,30 @@ export default function Calendar() {
     reminderTimers.current.set(event.id, timer);
   };
 
+  /** Merge a row returned by db.calendar into local state (no full refetch). */
+  const mergeEventRow = (row: any, fallback?: CalendarEvent): CalendarEvent => {
+    const prev = fallback ?? events.find(e => e.id === row?.id);
+    const mapped = mapDbEvent(row, prev);
+    setEvents(prevEvents => prevEvents.map(e => e.id === mapped.id ? mapped : e));
+    return mapped;
+  };
 
+  /** Open the details dialog. For an occurrence, details show that occurrence's
+   *  date/time, but actions resolve to the base event (the series). */
+  const openDetails = (event: CalendarEvent, occurrenceDate?: Date) => {
+    if (occurrenceDate && event.source === 'event') {
+      setSelectedEvent({ ...event, date: occurrenceDate, time: format(occurrenceDate, 'HH:mm') });
+    } else {
+      setSelectedEvent(event);
+    }
+    setIsDetailsOpen(true);
+  };
 
   const handleSaveEvent = async () => {
     if (!newEvent.title) {
       toast.error("Title is required.");
       return;
     }
-    
     if (newEvent.type === 'Meeting' && newEvent.link) {
       try {
         new URL(newEvent.link);
@@ -240,20 +420,20 @@ export default function Calendar() {
         return;
       }
     }
-    
+
     try {
       if (!activeWorkspace?.id) return;
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      // Merge date and time
+
       const [hours, minutes] = newEvent.time?.split(':') || ['10', '00'];
       const startTime = new Date(newEvent.date || new Date());
       startTime.setHours(parseInt(hours) || 10, parseInt(minutes) || 0, 0, 0);
-      
-      const endTime = new Date(startTime);
-      endTime.setMinutes(endTime.getMinutes() + 30);
-      
-      const payload = {
+
+      // Real duration: end = start + the chosen duration (never hardcoded).
+      const durationMinutes = durationToMinutes(newEvent.duration);
+      const endTime = new Date(startTime.getTime() + durationMinutes * 60000);
+
+      const repeat: RepeatFreq = newEvent.repeat || 'none';
+      const payload: Record<string, any> = {
         title: newEvent.title,
         description: newEvent.description,
         start_time: startTime.toISOString(),
@@ -262,56 +442,149 @@ export default function Calendar() {
         meeting_link: newEvent.link,
         status: newEvent.status || 'Scheduled',
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        project_id: newEvent.project_id,
-        channel_id: newEvent.channel_id,
+        project_id: newEvent.project_id || null,
+        channel_id: newEvent.channel_id || null,
+        reminder_offset: normalizeReminderOffset(newEvent.reminder),
+        is_recurring: repeat !== 'none',
+        recurrence: repeat !== 'none' ? { freq: repeat } : null,
       };
 
       if (newEvent.id) {
-        await db.calendar.update(newEvent.id, payload, newEvent.participants);
-        const updated = { ...newEvent, date: startTime } as CalendarEvent;
-        setEvents(events.map(e => e.id === newEvent.id ? updated : e));
+        const row = await db.calendar.update(newEvent.id, payload, newEvent.participants);
+        const updated = row ? mergeEventRow(row) : (() => {
+          const local: CalendarEvent = {
+            ...(newEvent as CalendarEvent), date: startTime, endDate: endTime,
+            durationMinutes, duration: minutesToDurationLabel(durationMinutes),
+            reminder: payload.reminder_offset, is_recurring: payload.is_recurring,
+            recurrence: payload.recurrence, repeat,
+          };
+          setEvents(prev => prev.map(e => e.id === local.id ? local : e));
+          return local;
+        })();
         toast.success("Event updated");
         scheduleImmediateReminder(updated);
       } else {
         const res = await db.calendar.create({
           ...payload,
           workspace_id: activeWorkspace.id,
-          organizer_id: user?.id,
-          created_by: user?.id,
+          organizer_id: userProfile?.id,
+          created_by: userProfile?.id,
         }, newEvent.participants);
-        const created = { ...newEvent, id: (res as any).id, date: startTime } as CalendarEvent;
+        const created = mapDbEvent(res, { ...(newEvent as CalendarEvent), date: startTime, endDate: endTime });
         setEvents(prev => [...prev, created]);
-        toast.success("Event created" + (newEvent.reminder && newEvent.reminder !== 'None' ? ` — reminder set for ${newEvent.reminder} before` : ''));
+        toast.success("Event created" + (payload.reminder_offset !== 'none' ? ` — reminder set for ${payload.reminder_offset} before` : ''));
         scheduleImmediateReminder(created);
       }
       setIsAddOpen(false);
-      setNewEvent({ title: "", description: "", link: "", date: new Date(), time: "10:00", duration: "30m", type: "Meeting", participants: [], reminder: "15m", status: "Upcoming" });
+      setNewEvent(emptyEventForm());
     } catch (e: any) {
-      if (e.message?.includes('row-level security') || e.code === '42501') {
-        toast.error(e.message);
-      } else {
-        toast.error(e.message || "Failed to save event");
-      }
+      toast.error(e.message || "Failed to save event");
     }
   };
 
   const handleDelete = async () => {
     if (!eventToDelete) return;
-    const id = eventToDelete.id;
+    const target = eventToDelete;
     try {
-      await db.calendar.delete(id);
-      setEvents(events.filter(e => e.id !== id));
-      if (selectedEvent?.id === id) setSelectedEvent(null);
+      if (target.source === 'reminder') {
+        await db.reminders.delete(target.id);
+        toast.success("Reminder deleted");
+      } else {
+        await db.calendar.delete(target.id);
+        toast.success("Event deleted");
+      }
+      setEvents(prev => prev.filter(e => e.id !== target.id));
+      if (selectedEvent?.id === target.id) setSelectedEvent(null);
       setEventToDelete(null);
       setIsDetailsOpen(false);
-      toast.success("Event deleted");
     } catch (e: any) {
-      toast.error(e.message || "Failed to delete event");
+      toast.error(e.message || "Failed to delete");
+    }
+  };
+
+  /** Duplicate — persisted through db.calendar with the real computed end_time. */
+  const handleDuplicate = async (event: CalendarEvent) => {
+    if (event.source === 'reminder') {
+      toast.info("Reminders are managed on the Reminders page.");
+      return;
+    }
+    if (!activeWorkspace?.id) return;
+    try {
+      const base = events.find(e => e.id === event.id) ?? event;
+      const startTime = new Date(base.date);
+      const endTime = new Date(startTime.getTime() + base.durationMinutes * 60000);
+      const payload: Record<string, any> = {
+        title: `${base.title} (Copy)`,
+        description: base.description,
+        start_time: startTime.toISOString(),
+        end_time: endTime.toISOString(),
+        type: base.type,
+        status: base.status,
+        meeting_link: base.link,
+        project_id: base.project_id || null,
+        channel_id: base.channel_id || null,
+        reminder_offset: normalizeReminderOffset(base.reminder),
+        is_recurring: !!base.is_recurring,
+        recurrence: base.recurrence ?? null,
+        workspace_id: activeWorkspace.id,
+        organizer_id: userProfile?.id,
+        created_by: userProfile?.id,
+      };
+      const res = await db.calendar.create(payload, base.participants);
+      const duplicated = mapDbEvent(res, { ...base, title: payload.title });
+      setEvents(prev => [...prev, duplicated]);
+      toast.success("Event duplicated");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to duplicate event");
+    }
+  };
+
+  /** Complete / Cancel — one persisted path shared by cards, agenda and details. */
+  const handleSetStatus = async (event: CalendarEvent, status: 'Completed' | 'Cancelled') => {
+    if (event.source === 'reminder') {
+      if (status !== 'Completed') {
+        toast.info("Reminders are managed on the Reminders page.");
+        return;
+      }
+      try {
+        const result: any = await db.reminders.complete(event.id);
+        setEvents(prev => prev.filter(e => e.id !== event.id));
+        if (result?.next) {
+          const nextItem = mapReminder(result.next);
+          setEvents(prev => [...prev, nextItem]);
+        }
+        if (selectedEvent?.id === event.id) setSelectedEvent(null);
+        setIsDetailsOpen(false);
+        toast.success("Reminder completed");
+      } catch (err: any) {
+        toast.error(err.message || "Failed to complete reminder");
+      }
+      return;
+    }
+    try {
+      const row = await db.calendar.update(event.id, { status });
+      if (row) {
+        const merged = mergeEventRow(row);
+        if (selectedEvent?.id === event.id) setSelectedEvent(merged);
+      } else {
+        setEvents(prev => prev.map(e => e.id === event.id ? { ...e, status } : e));
+        if (selectedEvent?.id === event.id) setSelectedEvent({ ...selectedEvent, status });
+      }
+      toast.success(status === 'Completed' ? "Marked as complete" : "Event cancelled");
+    } catch (err: any) {
+      toast.error(err.message || `Failed to ${status === 'Completed' ? 'complete' : 'cancel'} event`);
     }
   };
 
   const handleEdit = (e: CalendarEvent) => {
-    setNewEvent(e);
+    if (e.source === 'reminder') {
+      // No second reminder editor — reminders are edited on their own page.
+      navigate('/reminders');
+      return;
+    }
+    // Editing an occurrence edits the base event (the series).
+    const base = events.find(x => x.id === e.id) ?? e;
+    setNewEvent({ ...base });
     setIsAddOpen(true);
   };
 
@@ -323,47 +596,188 @@ export default function Calendar() {
     }, 1000);
   };
 
+  const projectName = (id?: string) => projects.find(p => p.id === id)?.name;
+  const channelName = (id?: string) => channels.find(c => c.id === id)?.name;
+
+  /** Approved leave covering a given calendar day (multi-day leave appears on every covered day). */
+  const leaveForDay = (day: Date): LeaveRequest[] => {
+    const key = format(day, 'yyyy-MM-dd');
+    return leaveRequests.filter(r => leaveCoversDate(r, key));
+  };
+
+  const openLeaveDetails = (request: LeaveRequest) => {
+    setSelectedLeave(request);
+    setIsLeaveDetailsOpen(true);
+  };
+
+  /** The request reason is private: only the requester, the approver, or an
+   *  admin-capable role may see it in the leave details view. */
+  const canViewLeaveReason = (request: LeaveRequest): boolean =>
+    !!userProfile?.id && (
+      request.user_id === userProfile.id ||
+      request.approver_id === userProfile.id ||
+      userRole === 'Super Admin' || userRole === 'Owner' || userRole === 'Admin'
+    );
+
+  /** Read-only all-day "Out of office" chip for approved leave. Accent-toned
+   *  semantic tokens keep it distinct from event chips (primary/destructive)
+   *  and reminder chips (secondary). Clicking opens read-only leave details —
+   *  there is deliberately no action menu / mutation path for leave. */
+  const renderLeaveChip = (request: LeaveRequest, day: Date) => {
+    const dateKey = format(day, 'yyyy-MM-dd');
+    return (
+      <div
+        key={`leave-${request.id}-${dateKey}`}
+        className="text-xs p-1 rounded truncate cursor-pointer bg-accent text-accent-foreground"
+        title={`Out of office — ${request.user_name || 'Team member'} · ${request.type_name || 'Leave'}`}
+        onClick={(ev) => { ev.stopPropagation(); openLeaveDetails(request); }}
+      >
+        <CalendarOff className="w-3 h-3 inline mr-1" />
+        {leaveChipLabel(request)}{isHalfDayOn(request, dateKey) ? ' (half day)' : ''}
+      </div>
+    );
+  };
+
+  /** Expand events (incl. recurring series) into occurrences over a range. */
+  const expandOccurrences = (rangeStart: Date, rangeEnd: Date): Occurrence[] => {
+    const out: Occurrence[] = [];
+    for (const ev of events) {
+      if (ev.source === 'event' && ev.is_recurring) {
+        try {
+          const starts = occurrenceStarts(
+            { start_time: ev.date.toISOString(), is_recurring: ev.is_recurring, recurrence: ev.recurrence ?? undefined },
+            rangeStart, rangeEnd,
+          );
+          for (const d of starts) out.push({ event: ev, date: d, key: `${ev.id}@${d.toISOString()}` });
+        } catch {
+          if (ev.date >= rangeStart && ev.date < rangeEnd) out.push({ event: ev, date: ev.date, key: ev.id });
+        }
+      } else if (ev.date >= rangeStart && ev.date < rangeEnd) {
+        out.push({ event: ev, date: ev.date, key: ev.id });
+      }
+    }
+    return out;
+  };
+
+  const typeChipClass = (type: EventType) =>
+    type === 'Meeting' ? 'bg-primary/10 text-primary' :
+    type === 'Deadline' ? 'bg-destructive/10 text-destructive' :
+    type === 'Reminder' ? 'bg-secondary text-secondary-foreground' :
+    'bg-primary/10 text-primary';
+
+  const typeBlockClass = (type: EventType) =>
+    type === 'Meeting' ? 'bg-primary border border-primary text-primary-foreground z-10' :
+    type === 'Deadline' ? 'bg-destructive border border-destructive text-destructive-foreground z-10' :
+    type === 'Reminder' ? 'bg-secondary border border-border text-secondary-foreground z-10' :
+    'bg-primary border border-primary/80 text-primary-foreground z-10';
+
+  const statusBadgeClass = (status?: string) =>
+    status === 'Completed' ? 'bg-primary/10 text-primary' :
+    status === 'In Progress' ? 'bg-secondary text-secondary-foreground' :
+    status === 'Cancelled' ? 'bg-destructive/10 text-destructive' :
+    'bg-muted text-muted-foreground';
+
+  /** Shared action menu for event cards, agenda rows and occurrences. */
+  const renderActionMenu = (event: CalendarEvent, occurrenceDate?: Date) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+          <MoreHorizontal className="w-4 h-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+        <DropdownMenuItem onClick={() => openDetails(event, occurrenceDate)}>
+          <FileText className="w-4 h-4 mr-2" /> View Details
+        </DropdownMenuItem>
+        {event.source === 'reminder' ? (
+          <>
+            <DropdownMenuItem onClick={() => navigate('/reminders')}>
+              <ArrowRight className="w-4 h-4 mr-2" /> Open in Reminders
+            </DropdownMenuItem>
+            {event.status !== 'Completed' && (
+              <DropdownMenuItem onClick={() => handleSetStatus(event, 'Completed')}>
+                <Clock className="w-4 h-4 mr-2" /> Complete
+              </DropdownMenuItem>
+            )}
+          </>
+        ) : (
+          <>
+            <DropdownMenuItem onClick={() => handleEdit(event)}>
+              <Edit2 className="w-4 h-4 mr-2" /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => handleDuplicate(event)}>
+              <CalendarIcon className="w-4 h-4 mr-2" /> Duplicate
+            </DropdownMenuItem>
+            {event.status !== 'Completed' && (
+              <DropdownMenuItem onClick={() => handleSetStatus(event, 'Completed')}>
+                <Clock className="w-4 h-4 mr-2" /> Complete
+              </DropdownMenuItem>
+            )}
+            {event.status !== 'Cancelled' && (
+              <DropdownMenuItem onClick={() => handleSetStatus(event, 'Cancelled')}>
+                <X className="w-4 h-4 mr-2" /> Cancel
+              </DropdownMenuItem>
+            )}
+            {event.link && (
+              <DropdownMenuItem onClick={() => copyToClipboard(event.link!).then(() => toast.success("Link copied"))}>
+                <LinkIcon className="w-4 h-4 mr-2" /> Copy Link
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
+        <DropdownMenuItem className="text-destructive" onClick={(e) => { e.stopPropagation(); setEventToDelete(event); }}>
+          <Trash2 className="w-4 h-4 mr-2" /> Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const renderMonthView = () => {
     const monthStart = startOfMonth(currentDate);
     const monthEnd = endOfMonth(monthStart);
     const startDate = startOfWeek(monthStart);
     const endDate = endOfWeek(monthEnd);
-    
-    const dateFormat = "d";
+    const rangeEnd = addDays(endDate, 1);
+    const occurrences = expandOccurrences(startDate, rangeEnd);
+
     const rows = [];
-    
     let days = [];
     let day = startDate;
-    let formattedDate = "";
-    
+
     while (day <= endDate) {
       for (let i = 0; i < 7; i++) {
-        formattedDate = format(day, dateFormat);
         const cloneDay = day;
-        const dayEvents = events.filter(e => isSameDay(e.date, cloneDay));
-        
+        const dayOccurrences = occurrences.filter(o => isSameDay(o.date, cloneDay));
+        const dayLeave = leaveForDay(cloneDay);
+        const shownLeave = dayLeave.slice(0, 3);
+        const shownOccurrences = dayOccurrences.slice(0, Math.max(0, 3 - shownLeave.length));
+        const hiddenCount = (dayLeave.length - shownLeave.length) + (dayOccurrences.length - shownOccurrences.length);
+
         days.push(
-          <div 
-            key={day.toString()} 
-            className={`min-h-[100px] p-2 border-r border-b border-border/50 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${!isSameMonth(day, monthStart) ? "text-muted-foreground bg-black/5 dark:bg-white/5" : "bg-background/50"}`}
+          <div
+            key={cloneDay.toString()}
+            className={`min-h-[100px] p-2 border-r border-b border-border/50 transition-colors hover:bg-accent/50 ${!isSameMonth(cloneDay, monthStart) ? "text-muted-foreground bg-muted/30" : "bg-background/50"}`}
             onClick={() => {
               setCurrentDate(cloneDay);
               setView("Day");
             }}
           >
             <div className="flex justify-between items-start">
-              <span className={`text-sm font-medium ${isSameDay(day, new Date()) ? "bg-primary text-primary-foreground w-6 h-6 rounded-full flex items-center justify-center" : ""}`}>
-                {formattedDate}
+              <span className={`text-sm font-medium ${isSameDay(cloneDay, new Date()) ? "bg-primary text-primary-foreground w-6 h-6 rounded-full flex items-center justify-center" : ""}`}>
+                {format(cloneDay, "d")}
               </span>
             </div>
             <div className="mt-2 space-y-1">
-              {dayEvents.slice(0, 3).map((e, idx) => (
-                <div key={idx} className={`text-xs p-1 rounded truncate cursor-pointer ${e.type === 'Meeting' ? 'bg-blue-500/10 text-blue-500' : e.type === 'Deadline' ? 'bg-red-500/10 text-red-500' : 'bg-primary/10 text-primary'}`} onClick={(ev) => { ev.stopPropagation(); handleEdit(e); }}>
-                  {e.time} {e.title}
+              {shownLeave.map((request) => renderLeaveChip(request, cloneDay))}
+              {shownOccurrences.map((occ) => (
+                <div key={occ.key} className={`text-xs p-1 rounded truncate cursor-pointer ${typeChipClass(occ.event.type)}`} onClick={(ev) => { ev.stopPropagation(); openDetails(occ.event, occ.date); }}>
+                  {occ.event.source === 'reminder' ? <BellRing className="w-3 h-3 inline mr-1" /> : null}
+                  {format(occ.date, 'HH:mm')} {occ.event.title}
+                  {occ.event.is_recurring ? <Repeat className="w-3 h-3 inline ml-1" /> : null}
                 </div>
               ))}
-              {dayEvents.length > 3 && (
-                <div className="text-xs text-muted-foreground pl-1">+{dayEvents.length - 3} more</div>
+              {hiddenCount > 0 && (
+                <div className="text-xs text-muted-foreground pl-1">+{hiddenCount} more</div>
               )}
             </div>
           </div>
@@ -377,12 +791,12 @@ export default function Calendar() {
       );
       days = [];
     }
-    
+
     return (
       <div className="border border-border/50 rounded-xl overflow-hidden bg-card">
         <div className="grid grid-cols-7 bg-muted/50 border-b border-border/50">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-            <div key={day} className="py-2 text-center text-sm font-medium text-muted-foreground border-r border-border/50 last:border-0">{day}</div>
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
+            <div key={d} className="py-2 text-center text-sm font-medium text-muted-foreground border-r border-border/50 last:border-0">{d}</div>
           ))}
         </div>
         {rows}
@@ -393,123 +807,113 @@ export default function Calendar() {
   const renderAgendaView = () => {
     const startOfDay = (d: Date) => {
       const newD = new Date(d);
-      newD.setHours(0,0,0,0);
+      newD.setHours(0, 0, 0, 0);
       return newD;
     };
+    const rangeStart = startOfDay(new Date());
+    const rangeEnd = addMonths(rangeStart, 3);
+    const sortedOccurrences = expandOccurrences(rangeStart, rangeEnd)
+      .sort((a, b) => a.date.getTime() - b.date.getTime());
 
-    const sortedEvents = [...events].sort((a, b) => {
-      if (isSameDay(a.date, b.date)) return a.time.localeCompare(b.time);
-      return a.date.getTime() - b.date.getTime();
-    }).filter(e => e.date >= startOfDay(new Date()));
+    // One agenda entry per covered day for each approved leave in range.
+    type AgendaItem =
+      | { kind: 'occurrence'; date: Date; key: string; occ: Occurrence }
+      | { kind: 'leave'; date: Date; key: string; request: LeaveRequest };
+    const agendaItems: AgendaItem[] = [
+      ...sortedOccurrences.map((occ): AgendaItem => ({ kind: 'occurrence', date: occ.date, key: occ.key, occ })),
+      ...leaveRequests.flatMap((request): AgendaItem[] => {
+        const items: AgendaItem[] = [];
+        const first = new Date(`${request.start_date}T12:00:00`);
+        const last = new Date(`${request.end_date}T12:00:00`);
+        if (Number.isNaN(first.getTime()) || Number.isNaN(last.getTime())) return items;
+        for (let d = first; d <= last; d = addDays(d, 1)) {
+          if (d >= rangeStart && d < rangeEnd) {
+            items.push({ kind: 'leave', date: new Date(d), key: `leave-${request.id}-${format(d, 'yyyy-MM-dd')}`, request });
+          }
+        }
+        return items;
+      }),
+    ].sort((a, b) => a.date.getTime() - b.date.getTime());
 
     return (
       <div className="space-y-4">
-        {sortedEvents.length === 0 ? (
+        {agendaItems.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground border border-dashed border-border/50 rounded-xl bg-background/50">
             No upcoming events.
           </div>
         ) : (
-          sortedEvents.map(event => (
-            <Card 
-              key={event.id} 
-              className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
-              onClick={() => { setSelectedEvent(event); setIsDetailsOpen(true); }}
-            >
-              <div className="flex items-start gap-4">
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
-                  event.type === 'Meeting' ? 'bg-blue-500/10 text-blue-500' : 
-                  event.type === 'Deadline' ? 'bg-red-500/10 text-red-500' : 
-                  'bg-primary/10 text-primary'
-                }`}>
-                  {event.type === 'Meeting' ? <Video className="w-6 h-6" /> : <CalendarIcon className="w-6 h-6" />}
+          agendaItems.map(item => {
+            if (item.kind === 'leave') {
+              const request = item.request;
+              const dateKey = format(item.date, 'yyyy-MM-dd');
+              return (
+                <Card
+                  key={item.key}
+                  className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+                  onClick={() => openLeaveDetails(request)}
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 bg-accent text-accent-foreground">
+                      <CalendarOff className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-foreground flex items-center gap-2">
+                        {request.user_name || 'Team member'} — Out of office
+                        <Badge variant="secondary" className="text-[10px]">Leave</Badge>
+                      </h3>
+                      <p className="text-sm text-muted-foreground flex items-center gap-2 mt-1">
+                        <span className="font-medium text-foreground">{format(item.date, 'MMM d, yyyy')}</span> • {request.type_name || 'Leave'} • All Day{isHalfDayOn(request, dateKey) ? ' (half day)' : ''}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {formatLeaveDate(request.start_date)} – {formatLeaveDate(request.end_date)} · {request.days_count} {request.days_count === 1 ? 'day' : 'days'}
+                      </p>
+                    </div>
+                  </div>
+                </Card>
+              );
+            }
+            const occ = item.occ;
+            const event = occ.event;
+            const displayEvent: CalendarEvent = { ...event, date: occ.date, time: format(occ.date, 'HH:mm') };
+            return (
+              <Card
+                key={occ.key}
+                className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+                onClick={() => openDetails(event, occ.date)}
+              >
+                <div className="flex items-start gap-4">
+                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${typeChipClass(event.type)}`}>
+                    {event.type === 'Meeting' ? <Video className="w-6 h-6" /> : event.type === 'Reminder' ? <BellRing className="w-6 h-6" /> : <CalendarIcon className="w-6 h-6" />}
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-foreground flex items-center gap-2">
+                      {event.title}
+                      {event.source === 'reminder' && <Badge variant="secondary" className="text-[10px]">Reminder</Badge>}
+                      {event.is_recurring && <Repeat className="w-3.5 h-3.5 text-muted-foreground" />}
+                    </h3>
+                    <p className="text-sm text-muted-foreground flex items-center gap-2 mt-1">
+                      <span className="font-medium text-foreground">{format(occ.date, 'MMM d, yyyy')}</span> • {format(occ.date, 'HH:mm')}{event.duration ? ` (${event.duration})` : ''}
+                    </p>
+                    {(projectName(event.project_id) || channelName(event.channel_id)) && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {projectName(event.project_id)}{projectName(event.project_id) && channelName(event.channel_id) ? ' • ' : ''}{channelName(event.channel_id) ? `#${channelName(event.channel_id)}` : ''}
+                      </p>
+                    )}
+                    {event.description && <p className="text-sm text-muted-foreground mt-1">{event.description}</p>}
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-semibold text-foreground">{event.title}</h3>
-                  <p className="text-sm text-muted-foreground flex items-center gap-2 mt-1">
-                    <span className="font-medium text-foreground">{format(event.date, 'MMM d, yyyy')}</span> • {event.time} ({event.duration})
-                  </p>
-                  {event.description && <p className="text-sm text-muted-foreground mt-1">{event.description}</p>}
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                {event.type === 'Meeting' && event.link && (
-                  <Button onClick={(e) => { e.stopPropagation(); handleJoinMeeting(event.link); }} className="bg-primary text-primary-foreground hover:bg-primary/90">
-                    Join
-                  </Button>
-                )}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                    <Button variant="ghost" size="icon" className="text-muted-foreground">
-                      <MoreHorizontal className="w-5 h-5" />
+
+                <div className="flex items-center gap-2">
+                  {event.type === 'Meeting' && event.link && (
+                    <Button onClick={(e) => { e.stopPropagation(); handleJoinMeeting(event.link); }} className="bg-primary text-primary-foreground hover:bg-primary/90">
+                      Join
                     </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                    <DropdownMenuItem onClick={() => { setSelectedEvent(event); setIsDetailsOpen(true); }}>
-                      <FileText className="w-4 h-4 mr-2" /> View Details
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleEdit(event)}>
-                      <Edit2 className="w-4 h-4 mr-2" /> Edit
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={async () => {
-                      try {
-                        const payload = {
-                          title: `${event.title} (Copy)`,
-                          description: event.description,
-                          start_time: new Date(event.date).toISOString(),
-                          end_time: new Date(event.date.getTime() + 30 * 60000).toISOString(),
-                          type: event.type,
-                          status: event.status,
-                          meeting_link: event.link,
-                          project_id: event.project_id,
-                          channel_id: event.channel_id,
-                          workspace_id: activeWorkspace?.id,
-                        };
-                        const res = await db.calendar.create(payload, event.participants);
-                        const duplicated = { ...event, id: (res as any).id, title: `${event.title} (Copy)` };
-                        setEvents([...events, duplicated]);
-                        toast.success("Event duplicated");
-                      } catch (err) {
-                        toast.error("Failed to duplicate event");
-                      }
-                    }}>
-                      <CalendarIcon className="w-4 h-4 mr-2" /> Duplicate
-                    </DropdownMenuItem>
-                    {event.status !== 'Completed' && (
-                      <DropdownMenuItem onClick={async () => {
-                        try {
-                          await db.calendar.update(event.id, { status: 'Completed' });
-                          setEvents(events.map(e => e.id === event.id ? { ...e, status: 'Completed' } : e));
-                          toast.success("Marked as complete");
-                        } catch (err) {}
-                      }}>
-                        <Clock className="w-4 h-4 mr-2" /> Complete
-                      </DropdownMenuItem>
-                    )}
-                    {event.status !== 'Cancelled' && (
-                      <DropdownMenuItem onClick={async () => {
-                        try {
-                          await db.calendar.update(event.id, { status: 'Cancelled' });
-                          setEvents(events.map(e => e.id === event.id ? { ...e, status: 'Cancelled' } : e));
-                          toast.success("Event cancelled");
-                        } catch (err) {}
-                      }}>
-                        <X className="w-4 h-4 mr-2" /> Cancel
-                      </DropdownMenuItem>
-                    )}
-                    {event.link && (
-                      <DropdownMenuItem onClick={() => copyToClipboard(event.link!).then(() => toast.success("Link copied"))}>
-                        <LinkIcon className="w-4 h-4 mr-2" /> Copy Link
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem className="text-red-500" onClick={(e) => { e.stopPropagation(); setEventToDelete(event); }}>
-                      <Trash2 className="w-4 h-4 mr-2" /> Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </Card>
-          ))
+                  )}
+                  {renderActionMenu(displayEvent, occ.date)}
+                </div>
+              </Card>
+            );
+          })
         )}
       </div>
     );
@@ -521,6 +925,7 @@ export default function Calendar() {
     for (let i = 0; i < 7; i++) {
       days.push(addDays(startDate, i));
     }
+    const occurrences = expandOccurrences(startDate, addDays(startDate, 7));
 
     return (
       <div className="border border-border/50 rounded-xl overflow-hidden bg-card flex flex-col h-[600px]">
@@ -535,41 +940,47 @@ export default function Calendar() {
             </div>
           ))}
         </div>
+        {days.some(day => leaveForDay(day).length > 0) && (
+          <div className="grid grid-cols-8 border-b border-border/50 bg-muted/30">
+            <div className="py-1.5 text-center text-xs font-medium text-muted-foreground border-r border-border/50">All day</div>
+            {days.map(day => (
+              <div key={`leave-${day.toString()}`} className="p-1 space-y-1 border-r border-border/50 last:border-0">
+                {leaveForDay(day).map(request => renderLeaveChip(request, day))}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto relative">
           <div className="grid grid-cols-8 min-h-[800px]">
             <div className="border-r border-border/50">
-              {Array.from({length: 24}).map((_, i) => (
+              {Array.from({ length: 24 }).map((_, i) => (
                 <div key={i} className="h-16 border-b border-border/50 text-xs text-muted-foreground text-right pr-2 pt-1">
                   {i === 0 ? '12 AM' : i < 12 ? `${i} AM` : i === 12 ? '12 PM' : `${i - 12} PM`}
                 </div>
               ))}
             </div>
             {days.map(day => {
-              const dayEvents = events.filter(e => isSameDay(e.date, day));
+              const dayOccurrences = occurrences.filter(o => isSameDay(o.date, day));
               return (
                 <div key={day.toString()} className="border-r border-border/50 relative last:border-0">
-                  {Array.from({length: 24}).map((_, i) => (
+                  {Array.from({ length: 24 }).map((_, i) => (
                     <div key={i} className="h-16 border-b border-border/50 border-dashed" onClick={() => {
-                      setNewEvent({ ...newEvent, date: day, time: `${i.toString().padStart(2, '0')}:00` });
+                      setNewEvent({ ...emptyEventForm(), date: day, time: `${i.toString().padStart(2, '0')}:00` });
                       setIsAddOpen(true);
                     }}></div>
                   ))}
-                  {dayEvents.map(event => {
-                    const [hours, minutes] = event.time.split(':').map(Number);
-                    const top = (hours + minutes / 60) * 64; // 64px per hour
+                  {dayOccurrences.map(occ => {
+                    const top = (occ.date.getHours() + occ.date.getMinutes() / 60) * 64;
+                    const height = occ.event.source === 'event' ? Math.max(32, (occ.event.durationMinutes / 60) * 64) : 32;
                     return (
-                      <div 
-                        key={event.id}
-                        className={`absolute left-1 right-1 p-1 rounded-md text-xs cursor-pointer shadow-sm overflow-hidden ${
-                          event.type === 'Meeting' ? 'bg-blue-500 border border-blue-600 text-white z-10' : 
-                          event.type === 'Deadline' ? 'bg-red-500 border border-red-600 text-white z-10' : 
-                          'bg-primary border border-primary/80 text-primary-foreground z-10'
-                        }`}
-                        style={{ top: `${top}px`, minHeight: '32px' }}
-                        onClick={(e) => { e.stopPropagation(); handleEdit(event); }}
+                      <div
+                        key={occ.key}
+                        className={`absolute left-1 right-1 p-1 rounded-md text-xs cursor-pointer shadow-sm overflow-hidden ${typeBlockClass(occ.event.type)}`}
+                        style={{ top: `${top}px`, height: `${height}px` }}
+                        onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
                       >
-                        <div className="font-medium truncate">{event.title}</div>
-                        <div className="text-[10px] opacity-90">{event.time}</div>
+                        <div className="font-medium truncate">{occ.event.title}</div>
+                        <div className="text-[10px] opacity-90">{format(occ.date, 'HH:mm')}</div>
                       </div>
                     );
                   })}
@@ -583,46 +994,48 @@ export default function Calendar() {
   };
 
   const renderDayView = () => {
-    const dayEvents = events.filter(e => isSameDay(e.date, currentDate));
+    const dayStart = new Date(currentDate); dayStart.setHours(0, 0, 0, 0);
+    const dayOccurrences = expandOccurrences(dayStart, addDays(dayStart, 1));
 
     return (
       <div className="border border-border/50 rounded-xl overflow-hidden bg-card flex flex-col h-[600px]">
         <div className="bg-muted/50 border-b border-border/50 py-4 text-center">
           <div className="text-lg font-bold text-foreground">{format(currentDate, 'EEEE, MMMM d, yyyy')}</div>
         </div>
+        {leaveForDay(currentDate).length > 0 && (
+          <div className="border-b border-border/50 bg-muted/30 px-4 py-2 space-y-1">
+            {leaveForDay(currentDate).map(request => renderLeaveChip(request, currentDate))}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto relative">
           <div className="flex min-h-[800px]">
             <div className="w-20 border-r border-border/50 shrink-0">
-              {Array.from({length: 24}).map((_, i) => (
+              {Array.from({ length: 24 }).map((_, i) => (
                 <div key={i} className="h-16 border-b border-border/50 text-xs text-muted-foreground text-right pr-2 pt-1">
                   {i === 0 ? '12 AM' : i < 12 ? `${i} AM` : i === 12 ? '12 PM' : `${i - 12} PM`}
                 </div>
               ))}
             </div>
             <div className="flex-1 relative">
-              {Array.from({length: 24}).map((_, i) => (
+              {Array.from({ length: 24 }).map((_, i) => (
                 <div key={i} className="h-16 border-b border-border/50 border-dashed" onClick={() => {
-                  setNewEvent({ ...newEvent, date: currentDate, time: `${i.toString().padStart(2, '0')}:00` });
+                  setNewEvent({ ...emptyEventForm(), date: currentDate, time: `${i.toString().padStart(2, '0')}:00` });
                   setIsAddOpen(true);
                 }}></div>
               ))}
-              {dayEvents.map(event => {
-                const [hours, minutes] = event.time.split(':').map(Number);
-                const top = (hours + minutes / 60) * 64;
+              {dayOccurrences.map(occ => {
+                const top = (occ.date.getHours() + occ.date.getMinutes() / 60) * 64;
+                const height = occ.event.source === 'event' ? Math.max(48, (occ.event.durationMinutes / 60) * 64) : 48;
                 return (
-                  <div 
-                    key={event.id}
-                    className={`absolute left-2 right-4 p-2 rounded-lg cursor-pointer shadow-md ${
-                      event.type === 'Meeting' ? 'bg-blue-500 border border-blue-600 text-white z-10' : 
-                      event.type === 'Deadline' ? 'bg-red-500 border border-red-600 text-white z-10' : 
-                      'bg-primary border border-primary/80 text-primary-foreground z-10'
-                    }`}
-                    style={{ top: `${top}px`, minHeight: '48px' }}
-                    onClick={(e) => { e.stopPropagation(); handleEdit(event); }}
+                  <div
+                    key={occ.key}
+                    className={`absolute left-2 right-4 p-2 rounded-lg cursor-pointer shadow-md ${typeBlockClass(occ.event.type)}`}
+                    style={{ top: `${top}px`, height: `${height}px` }}
+                    onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
                   >
-                    <div className="font-medium">{event.title}</div>
-                    <div className="text-xs opacity-90 mt-1">{event.time} ({event.duration}) - {event.type}</div>
-                    {event.description && <div className="text-xs opacity-80 mt-1 truncate">{event.description}</div>}
+                    <div className="font-medium">{occ.event.title}</div>
+                    <div className="text-xs opacity-90 mt-1">{format(occ.date, 'HH:mm')}{occ.event.duration ? ` (${occ.event.duration})` : ''} - {occ.event.type}</div>
+                    {occ.event.description && <div className="text-xs opacity-80 mt-1 truncate">{occ.event.description}</div>}
                   </div>
                 );
               })}
@@ -634,96 +1047,50 @@ export default function Calendar() {
   };
 
   const renderEventCard = (event: CalendarEvent) => (
-    <Card 
-      key={event.id} 
+    <Card
+      key={event.id}
       className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col gap-3 cursor-pointer"
-      onClick={() => { setSelectedEvent(event); setIsDetailsOpen(true); }}
+      onClick={() => openDetails(event)}
     >
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-2">
-          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-            event.type === 'Meeting' ? 'bg-blue-500/10 text-blue-500' : 
-            event.type === 'Deadline' ? 'bg-red-500/10 text-red-500' : 
-            'bg-primary/10 text-primary'
-          }`}>
-            {event.type === 'Meeting' ? <Video className="w-4 h-4" /> : <CalendarIcon className="w-4 h-4" />}
+          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${typeChipClass(event.type)}`}>
+            {event.type === 'Meeting' ? <Video className="w-4 h-4" /> : event.type === 'Reminder' ? <BellRing className="w-4 h-4" /> : <CalendarIcon className="w-4 h-4" />}
           </div>
           <div>
-            <h4 className="font-semibold text-sm text-foreground">{event.title}</h4>
+            <h4 className="font-semibold text-sm text-foreground flex items-center gap-1.5">
+              {event.title}
+              {event.is_recurring && <Repeat className="w-3 h-3 text-muted-foreground" />}
+            </h4>
             <p className="text-xs text-muted-foreground">
               {format(event.date, 'MMM d, yyyy')} • {event.time}
             </p>
+            {(projectName(event.project_id) || channelName(event.channel_id)) && (
+              <p className="text-xs text-muted-foreground">
+                {projectName(event.project_id)}{projectName(event.project_id) && channelName(event.channel_id) ? ' • ' : ''}{channelName(event.channel_id) ? `#${channelName(event.channel_id)}` : ''}
+              </p>
+            )}
           </div>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-              <MoreHorizontal className="w-4 h-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem onClick={() => { setSelectedEvent(event); setIsDetailsOpen(true); }}>
-              <FileText className="w-4 h-4 mr-2" /> View Details
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => handleEdit(event)}>
-              <Edit2 className="w-4 h-4 mr-2" /> Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => {
-              const duplicated = { ...event, id: Date.now().toString(), title: `${event.title} (Copy)` };
-              setEvents([...events, duplicated]);
-              toast.success("Event duplicated");
-            }}>
-              <CalendarIcon className="w-4 h-4 mr-2" /> Duplicate
-            </DropdownMenuItem>
-            {event.status !== 'Completed' && (
-              <DropdownMenuItem onClick={() => {
-                setEvents(events.map(e => e.id === event.id ? { ...e, status: 'Completed' } : e));
-                toast.success("Marked as complete");
-              }}>
-                <Clock className="w-4 h-4 mr-2" /> Complete
-              </DropdownMenuItem>
-            )}
-            {event.status !== 'Cancelled' && (
-              <DropdownMenuItem onClick={() => {
-                setEvents(events.map(e => e.id === event.id ? { ...e, status: 'Cancelled' } : e));
-                toast.success("Event cancelled");
-              }}>
-                <X className="w-4 h-4 mr-2" /> Cancel
-              </DropdownMenuItem>
-            )}
-            {event.link && (
-              <DropdownMenuItem onClick={() => copyToClipboard(event.link!).then(() => toast.success("Link copied"))}>
-                <LinkIcon className="w-4 h-4 mr-2" /> Copy Link
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem className="text-red-500" onClick={(e) => { e.stopPropagation(); setEventToDelete(event); }}>
-              <Trash2 className="w-4 h-4 mr-2" /> Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {renderActionMenu(event)}
       </div>
-      
+
       <div className="flex items-center justify-between mt-1">
         <div className="flex items-center gap-2">
-          <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-            event.status === 'Completed' ? 'bg-green-500/10 text-green-500' :
-            event.status === 'In Progress' ? 'bg-blue-500/10 text-blue-500' :
-            event.status === 'Cancelled' ? 'bg-red-500/10 text-red-500' :
-            'bg-muted text-muted-foreground'
-          }`}>
+          <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${statusBadgeClass(event.status)}`}>
             {event.status || 'Upcoming'}
           </span>
           <span className="text-[10px] text-muted-foreground px-2 py-0.5 bg-muted rounded-full">
             {event.type}
           </span>
-          {event.reminder && event.reminder !== 'None' && (
+          {event.source === 'event' && event.reminder && event.reminder !== 'none' && (
             <span className="text-[10px] flex items-center gap-0.5 text-muted-foreground px-2 py-0.5 bg-muted rounded-full">
               <Bell className="w-2.5 h-2.5" /> {event.reminder}
             </span>
           )}
         </div>
         {event.type === 'Meeting' && event.link && (
-          <Button size="sm" className="h-7 text-xs bg-primary text-white" onClick={(e) => { e.stopPropagation(); handleJoinMeeting(event.link); }}>
+          <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground" onClick={(e) => { e.stopPropagation(); handleJoinMeeting(event.link); }}>
             Join
           </Button>
         )}
@@ -733,6 +1100,7 @@ export default function Calendar() {
 
   return (
     <div className="space-y-6">
+      {/* External calendar sync — state driven by the real google_calendar record */}
       <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -740,11 +1108,17 @@ export default function Calendar() {
           </div>
           <div>
             <h3 className="text-sm font-medium text-foreground">Connect your calendar</h3>
-            <p className="text-xs text-muted-foreground">Sync meetings across your devices with Google, Outlook, or Apple Calendar.</p>
+            <p className="text-xs text-muted-foreground">
+              {effectiveStatus(googleCalendarRecord) === 'verified'
+                ? 'Google Calendar is connected and verified.'
+                : googleCalendarRecord
+                  ? 'Google Calendar is configured but not verified — open Integrations to run the check.'
+                  : "External calendar sync isn't connected. Google Calendar connects with OAuth, which needs the live backend — it can't be connected in demo mode."}
+            </p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={() => window.location.href = '/settings?tab=integrations'}>
-          Connect Calendar
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/integrations">View Integrations</Link>
         </Button>
       </div>
 
@@ -755,11 +1129,11 @@ export default function Calendar() {
           <div className="flex items-center gap-2 mt-2">
             {'Notification' in window && (
               notifPermission === 'granted' ? (
-                <Badge variant="secondary" className="gap-1 text-green-600 bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800 text-xs">
+                <Badge variant="secondary" className="gap-1 text-primary bg-primary/10 border-primary/20 text-xs">
                   <Bell className="w-3 h-3" /> Reminders On
                 </Badge>
               ) : notifPermission === 'denied' ? (
-                <Badge variant="secondary" className="gap-1 text-red-500 bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-xs">
+                <Badge variant="secondary" className="gap-1 text-destructive bg-destructive/10 border-destructive/20 text-xs">
                   <BellOff className="w-3 h-3" /> Notifications Blocked
                 </Badge>
               ) : (
@@ -785,10 +1159,10 @@ export default function Calendar() {
 
           <Dialog open={isAddOpen} onOpenChange={(open) => {
             setIsAddOpen(open);
-            if (!open) setNewEvent({ title: "", description: "", link: "", date: new Date(), time: "10:00", duration: "30m", type: "Meeting", participants: [], reminder: "15m" });
+            if (!open) setNewEvent(emptyEventForm());
           }}>
             <DialogTrigger asChild>
-              <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
+              <Button className="bg-primary hover:bg-primary/90 text-primary-foreground gap-2">
                 <Plus className="w-4 h-4" /> Create
               </Button>
             </DialogTrigger>
@@ -800,7 +1174,7 @@ export default function Calendar() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Type</Label>
-                    <Select value={newEvent.type} onValueChange={(v: any) => setNewEvent({...newEvent, type: v})}>
+                    <Select value={newEvent.type} onValueChange={(v: any) => setNewEvent({ ...newEvent, type: v })}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -815,7 +1189,7 @@ export default function Calendar() {
                   </div>
                   <div className="space-y-2">
                     <Label>Status</Label>
-                    <Select value={newEvent.status || "Upcoming"} onValueChange={(v: any) => setNewEvent({...newEvent, status: v})}>
+                    <Select value={newEvent.status || "Upcoming"} onValueChange={(v: any) => setNewEvent({ ...newEvent, status: v })}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -828,28 +1202,28 @@ export default function Calendar() {
                     </Select>
                   </div>
                 </div>
-                
+
                 <div className="space-y-2">
                   <Label>Title *</Label>
-                  <Input value={newEvent.title} onChange={e => setNewEvent({...newEvent, title: e.target.value})} placeholder="e.g. Weekly Sync" />
+                  <Input value={newEvent.title} onChange={e => setNewEvent({ ...newEvent, title: e.target.value })} placeholder="e.g. Weekly Sync" />
                 </div>
-                
+
                 <div className="space-y-2">
                   <Label>Description</Label>
-                  <Input value={newEvent.description} onChange={e => setNewEvent({...newEvent, description: e.target.value})} placeholder="Agenda or notes..." />
+                  <Input value={newEvent.description} onChange={e => setNewEvent({ ...newEvent, description: e.target.value })} placeholder="Agenda or notes..." />
                 </div>
-                
+
                 {newEvent.type === 'Meeting' && (
                   <div className="space-y-2">
                     <Label>Meeting Link</Label>
-                    <Input value={newEvent.link} onChange={e => setNewEvent({...newEvent, link: e.target.value})} placeholder="https://meet.google.com/..." />
+                    <Input value={newEvent.link} onChange={e => setNewEvent({ ...newEvent, link: e.target.value })} placeholder="https://meet.google.com/..." />
                   </div>
                 )}
-                
+
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Project (Optional)</Label>
-                    <Select value={newEvent.project_id || "none"} onValueChange={v => setNewEvent({...newEvent, project_id: v === "none" ? undefined : v})}>
+                    <Select value={newEvent.project_id || "none"} onValueChange={v => setNewEvent({ ...newEvent, project_id: v === "none" ? undefined : v })}>
                       <SelectTrigger>
                         <SelectValue placeholder="Select project..." />
                       </SelectTrigger>
@@ -863,7 +1237,7 @@ export default function Calendar() {
                   </div>
                   <div className="space-y-2">
                     <Label>Channel (Optional)</Label>
-                    <Select value={newEvent.channel_id || "none"} onValueChange={v => setNewEvent({...newEvent, channel_id: v === "none" ? undefined : v})}>
+                    <Select value={newEvent.channel_id || "none"} onValueChange={v => setNewEvent({ ...newEvent, channel_id: v === "none" ? undefined : v })}>
                       <SelectTrigger>
                         <SelectValue placeholder="Select channel..." />
                       </SelectTrigger>
@@ -876,30 +1250,30 @@ export default function Calendar() {
                     </Select>
                   </div>
                 </div>
-                
+
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Date</Label>
-                    <Input 
-                      type="date" 
-                      value={newEvent.date ? format(newEvent.date, 'yyyy-MM-dd') : ''} 
+                    <Input
+                      type="date"
+                      value={newEvent.date ? format(newEvent.date, 'yyyy-MM-dd') : ''}
                       onChange={e => {
                         const d = new Date(e.target.value);
                         d.setMinutes(d.getMinutes() + d.getTimezoneOffset());
-                        setNewEvent({...newEvent, date: d});
-                      }} 
+                        setNewEvent({ ...newEvent, date: d });
+                      }}
                     />
                   </div>
                   <div className="space-y-2">
                     <Label>Time</Label>
-                    <Input type="time" value={newEvent.time} onChange={e => setNewEvent({...newEvent, time: e.target.value})} />
+                    <Input type="time" value={newEvent.time} onChange={e => setNewEvent({ ...newEvent, time: e.target.value })} />
                   </div>
                 </div>
-                
+
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>Duration</Label>
-                    <Select value={newEvent.duration} onValueChange={v => setNewEvent({...newEvent, duration: v})}>
+                    <Select value={newEvent.duration} onValueChange={v => setNewEvent({ ...newEvent, duration: v, durationMinutes: durationToMinutes(v) })}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -916,12 +1290,12 @@ export default function Calendar() {
                   {newEvent.type === 'Meeting' && (
                     <div className="space-y-2">
                       <Label>Participants</Label>
-                      <Select 
-                        value={newEvent.participants?.[0] || ""} 
+                      <Select
+                        value={newEvent.participants?.[0] || ""}
                         onValueChange={v => {
                           if (v) {
                             const p = newEvent.participants || [];
-                            if (!p.includes(v)) setNewEvent({...newEvent, participants: [...p, v]});
+                            if (!p.includes(v)) setNewEvent({ ...newEvent, participants: [...p, v] });
                           }
                         }}
                       >
@@ -941,7 +1315,7 @@ export default function Calendar() {
                             return (
                               <Badge key={pId} variant="secondary" className="flex items-center gap-1">
                                 {m?.name || m?.email}
-                                <X className="w-3 h-3 cursor-pointer" onClick={() => setNewEvent({...newEvent, participants: newEvent.participants?.filter(id => id !== pId)})} />
+                                <X className="w-3 h-3 cursor-pointer" onClick={() => setNewEvent({ ...newEvent, participants: newEvent.participants?.filter(id => id !== pId) })} />
                               </Badge>
                             );
                           })}
@@ -950,28 +1324,44 @@ export default function Calendar() {
                     </div>
                   )}
                 </div>
-                
-                <div className="space-y-2">
-                  <Label>Reminder</Label>
-                  <Select value={newEvent.reminder} onValueChange={v => setNewEvent({...newEvent, reminder: v})}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="None">None</SelectItem>
-                      <SelectItem value="5m">5 mins before</SelectItem>
-                      <SelectItem value="15m">15 mins before</SelectItem>
-                      <SelectItem value="30m">30 mins before</SelectItem>
-                      <SelectItem value="1h">1 hour before</SelectItem>
-                    </SelectContent>
-                  </Select>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Reminder</Label>
+                    <Select value={newEvent.reminder || "15m"} onValueChange={(v: any) => setNewEvent({ ...newEvent, reminder: v })}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="5m">5 mins before</SelectItem>
+                        <SelectItem value="15m">15 mins before</SelectItem>
+                        <SelectItem value="30m">30 mins before</SelectItem>
+                        <SelectItem value="1h">1 hour before</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Repeat</Label>
+                    <Select value={newEvent.repeat || "none"} onValueChange={(v: any) => setNewEvent({ ...newEvent, repeat: v })}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="daily">Daily</SelectItem>
+                        <SelectItem value="weekly">Weekly</SelectItem>
+                        <SelectItem value="monthly">Monthly</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-                
+
                 <div className="pt-4 flex justify-end gap-2">
                   {newEvent.id && (
                     <Button variant="destructive" onClick={() => { setEventToDelete(newEvent as CalendarEvent); setIsAddOpen(false); }}>Delete</Button>
                   )}
-                  <Button onClick={handleSaveEvent} className="bg-primary text-white">Save</Button>
+                  <Button onClick={handleSaveEvent} className="bg-primary text-primary-foreground">Save</Button>
                 </div>
               </div>
             </DialogContent>
@@ -1006,10 +1396,9 @@ export default function Calendar() {
 
       {/* Event Lists Section */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 mt-6">
-        {/* Today's Events */}
         <div className="space-y-4">
           <h3 className="font-semibold text-lg flex items-center gap-2">
-            <Clock className="w-5 h-5 text-primary" /> Today's Events
+            <Clock className="w-5 h-5 text-primary" /> Today&apos;s Events
           </h3>
           <div className="space-y-3">
             {events.filter(e => isSameDay(e.date, new Date()) && e.status !== 'Completed' && e.status !== 'Cancelled').length === 0 ? (
@@ -1020,10 +1409,9 @@ export default function Calendar() {
           </div>
         </div>
 
-        {/* Upcoming Events */}
         <div className="space-y-4">
           <h3 className="font-semibold text-lg flex items-center gap-2">
-            <CalendarIcon className="w-5 h-5 text-blue-500" /> Upcoming Events
+            <CalendarIcon className="w-5 h-5 text-primary" /> Upcoming Events
           </h3>
           <div className="space-y-3">
             {events.filter(e => e.date > new Date() && !isSameDay(e.date, new Date()) && e.status !== 'Completed' && e.status !== 'Cancelled').sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, 5).length === 0 ? (
@@ -1034,10 +1422,9 @@ export default function Calendar() {
           </div>
         </div>
 
-        {/* Completed Events */}
         <div className="space-y-4">
           <h3 className="font-semibold text-lg flex items-center gap-2">
-            <CalendarIcon className="w-5 h-5 text-green-500" /> Completed Events
+            <CalendarIcon className="w-5 h-5 text-primary" /> Completed Events
           </h3>
           <div className="space-y-3">
             {events.filter(e => e.status === 'Completed').sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, 5).length === 0 ? (
@@ -1048,7 +1435,6 @@ export default function Calendar() {
           </div>
         </div>
 
-        {/* Past Meetings & Events */}
         <div className="space-y-4">
           <h3 className="font-semibold text-lg flex items-center gap-2">
             <Clock className="w-5 h-5 text-muted-foreground" /> Past Events
@@ -1070,16 +1456,19 @@ export default function Calendar() {
             <>
               <DialogHeader>
                 <div className="flex items-center justify-between mt-4">
-                  <DialogTitle className="text-xl">{selectedEvent.title}</DialogTitle>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                    selectedEvent.status === 'Completed' ? 'bg-green-500/10 text-green-500' :
-                    selectedEvent.status === 'In Progress' ? 'bg-blue-500/10 text-blue-500' :
-                    selectedEvent.status === 'Cancelled' ? 'bg-red-500/10 text-red-500' :
-                    'bg-muted text-muted-foreground'
-                  }`}>
+                  <DialogTitle className="text-xl flex items-center gap-2">
+                    {selectedEvent.title}
+                    {selectedEvent.source === 'reminder' && <Badge variant="secondary" className="text-[10px]">Reminder</Badge>}
+                  </DialogTitle>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${statusBadgeClass(selectedEvent.status)}`}>
                     {selectedEvent.status || 'Upcoming'}
                   </span>
                 </div>
+                {selectedEvent.source === 'event' && selectedEvent.is_recurring && (
+                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                    <Repeat className="w-3 h-3" /> Repeating event — editing edits the whole series.
+                  </p>
+                )}
               </DialogHeader>
               <div className="space-y-4 py-4">
                 <div className="grid grid-cols-2 gap-4">
@@ -1089,12 +1478,26 @@ export default function Calendar() {
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Time</p>
-                    <p className="font-medium">{selectedEvent.time} ({selectedEvent.duration})</p>
+                    <p className="font-medium">{selectedEvent.time}{selectedEvent.duration ? ` (${selectedEvent.duration})` : ''}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Type</p>
                     <p className="font-medium">{selectedEvent.type}</p>
                   </div>
+                  {selectedEvent.source === 'event' && (
+                    <div>
+                      <p className="text-sm text-muted-foreground">Reminder</p>
+                      <p className="font-medium">{selectedEvent.reminder === 'none' || !selectedEvent.reminder ? 'None' : `${selectedEvent.reminder} before`}</p>
+                    </div>
+                  )}
+                  {(projectName(selectedEvent.project_id) || channelName(selectedEvent.channel_id)) && (
+                    <div className="col-span-2">
+                      <p className="text-sm text-muted-foreground">Linked</p>
+                      <p className="font-medium">
+                        {projectName(selectedEvent.project_id)}{projectName(selectedEvent.project_id) && channelName(selectedEvent.channel_id) ? ' • ' : ''}{channelName(selectedEvent.channel_id) ? `#${channelName(selectedEvent.channel_id)}` : ''}
+                      </p>
+                    </div>
+                  )}
                   {selectedEvent.participantDetails && selectedEvent.participantDetails.length > 0 && (
                     <div className="col-span-2">
                       <p className="text-sm text-muted-foreground mb-2">Participants</p>
@@ -1108,9 +1511,9 @@ export default function Calendar() {
                               <span className="text-sm">{p.profiles?.name || p.profiles?.email}</span>
                             </div>
                             <Badge variant="outline" className={`text-[10px] ${
-                              p.status === 'Accepted' ? 'text-green-500 border-green-200' :
-                              p.status === 'Declined' ? 'text-red-500 border-red-200' :
-                              'text-yellow-500 border-yellow-200'
+                              p.status === 'Accepted' ? 'text-primary border-primary/30' :
+                              p.status === 'Declined' ? 'text-destructive border-destructive/30' :
+                              'text-muted-foreground border-border'
                             }`}>
                               {p.status || 'Pending'}
                             </Badge>
@@ -1136,57 +1539,65 @@ export default function Calendar() {
                     </a>
                   </div>
                 )}
-                
-                <div className="border-t border-border/50 pt-4 mt-4">
-                  <h4 className="text-sm font-medium flex items-center gap-2 mb-2"><Sparkles className="w-4 h-4 text-primary" /> AI Assistant</h4>
-                  <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={async () => {
-                      try {
-                        toast.info("Generating meeting summary...");
-                        const { generateAIResponse } = await import('@/lib/ai');
-                        const res = await generateAIResponse(`Generate a meeting summary and action items for the meeting titled "${selectedEvent.title}" which has this description: "${selectedEvent.description}".`, activeWorkspace?.id || '');
-                        await db.calendar.update(selectedEvent.id, { description: (selectedEvent.description ? selectedEvent.description + "\n\n" : "") + "--- AI Summary ---\n" + res });
-                        setSelectedEvent({...selectedEvent, description: (selectedEvent.description ? selectedEvent.description + "\n\n" : "") + "--- AI Summary ---\n" + res});
-                        setEvents(events.map(e => e.id === selectedEvent.id ? {...e, description: (selectedEvent.description ? selectedEvent.description + "\n\n" : "") + "--- AI Summary ---\n" + res} : e));
-                        toast.success("Summary added to description");
-                      } catch(e: any) { toast.error(e.message); }
-                    }}>Generate Summary & Action Items</Button>
-                  </div>
-                </div>
 
-                <div className="border-t border-border/50 pt-4 mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Created by You</span>
-                  <span>{format(new Date(), 'MMM d, yyyy')}</span>
-                </div>
+                {selectedEvent.source === 'event' && (
+                  <div className="border-t border-border/50 pt-4 mt-4">
+                    <h4 className="text-sm font-medium flex items-center gap-2 mb-2"><Sparkles className="w-4 h-4 text-primary" /> AI Assistant</h4>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={async () => {
+                        try {
+                          toast.info("Generating meeting summary...");
+                          const { generateAIResponse } = await import('@/lib/ai');
+                          const res = await generateAIResponse(`Generate a meeting summary and action items for the meeting titled "${selectedEvent.title}" which has this description: "${selectedEvent.description}".`, activeWorkspace?.id || '');
+                          const newDescription = (selectedEvent.description ? selectedEvent.description + "\n\n" : "") + "--- AI Summary ---\n" + res;
+                          const row = await db.calendar.update(selectedEvent.id, { description: newDescription });
+                          if (row) {
+                            const merged = mergeEventRow(row);
+                            setSelectedEvent(merged);
+                          } else {
+                            setSelectedEvent({ ...selectedEvent, description: newDescription });
+                            setEvents(prev => prev.map(e => e.id === selectedEvent.id ? { ...e, description: newDescription } : e));
+                          }
+                          toast.success("Summary added to description");
+                        } catch (e: any) { toast.error(e.message || "Failed to generate summary"); }
+                      }}>Generate Summary &amp; Action Items</Button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2 justify-end border-t border-border/50 pt-4">
-
-                {selectedEvent.type === 'Meeting' && selectedEvent.link && (
-                  <Button onClick={() => handleJoinMeeting(selectedEvent.link)} className="bg-primary text-primary-foreground">
-                    Join Meeting
-                  </Button>
+                {selectedEvent.source === 'reminder' ? (
+                  <>
+                    <Button variant="outline" onClick={() => navigate('/reminders')}>
+                      <ArrowRight className="w-4 h-4 mr-2" /> Open in Reminders
+                    </Button>
+                    {selectedEvent.status !== 'Completed' && (
+                      <Button variant="outline" onClick={() => handleSetStatus(selectedEvent, 'Completed')}>
+                        <Clock className="w-4 h-4 mr-2" /> Complete
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {selectedEvent.type === 'Meeting' && selectedEvent.link && (
+                      <Button onClick={() => handleJoinMeeting(selectedEvent.link)} className="bg-primary text-primary-foreground">
+                        Join Meeting
+                      </Button>
+                    )}
+                    {selectedEvent.status !== 'Completed' && (
+                      <Button variant="outline" onClick={() => handleSetStatus(selectedEvent, 'Completed')}>
+                        <Clock className="w-4 h-4 mr-2" /> Complete
+                      </Button>
+                    )}
+                    <Button variant="outline" onClick={() => {
+                      setIsDetailsOpen(false);
+                      handleEdit(selectedEvent);
+                    }}>
+                      <Edit2 className="w-4 h-4 mr-2" /> Edit
+                    </Button>
+                  </>
                 )}
-                {selectedEvent.status !== 'Completed' && (
-                  <Button variant="outline" onClick={async () => {
-                    try {
-                      await db.calendar.update(selectedEvent.id, { status: 'Completed' });
-                      setEvents(events.map(e => e.id === selectedEvent.id ? { ...e, status: 'Completed' } : e));
-                      setSelectedEvent({ ...selectedEvent, status: 'Completed' });
-                      toast.success("Marked as complete");
-                    } catch (err) {
-                      toast.error("Failed to mark as complete");
-                    }
-                  }}>
-                    <Clock className="w-4 h-4 mr-2" /> Complete
-                  </Button>
-                )}
-                <Button variant="outline" onClick={() => {
-                  setIsDetailsOpen(false);
-                  handleEdit(selectedEvent);
-                }}>
-                  <Edit2 className="w-4 h-4 mr-2" /> Edit
-                </Button>
                 <Button variant="destructive" onClick={() => {
                   setEventToDelete(selectedEvent);
                   setIsDetailsOpen(false);
@@ -1198,13 +1609,83 @@ export default function Calendar() {
           )}
         </DialogContent>
       </Dialog>
-      
+
+      {/* Leave Details Modal — read-only: approved leave is managed on the
+          Leave page, never edited/deleted/duplicated from the calendar. */}
+      <Dialog open={isLeaveDetailsOpen} onOpenChange={setIsLeaveDetailsOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          {selectedLeave && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center justify-between mt-4">
+                  <DialogTitle className="text-xl flex items-center gap-2">
+                    <CalendarOff className="w-5 h-5 text-accent-foreground" />
+                    Out of office
+                    <Badge variant="secondary" className="text-[10px]">Leave</Badge>
+                  </DialogTitle>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-primary/10 text-primary">
+                    Approved
+                  </span>
+                </div>
+              </DialogHeader>
+              <div className="space-y-4 py-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Member</p>
+                    <p className="font-medium">{selectedLeave.user_name || 'Team member'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Leave type</p>
+                    <p className="font-medium">{selectedLeave.type_name || 'Leave'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">From</p>
+                    <p className="font-medium">{formatLeaveDate(selectedLeave.start_date)}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">To</p>
+                    <p className="font-medium">{formatLeaveDate(selectedLeave.end_date)}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Total days</p>
+                    <p className="font-medium">{selectedLeave.days_count} {selectedLeave.days_count === 1 ? 'day' : 'days'}</p>
+                  </div>
+                  {(selectedLeave.half_day_start || selectedLeave.half_day_end) && (
+                    <div>
+                      <p className="text-sm text-muted-foreground">Half days</p>
+                      <p className="font-medium">
+                        {[
+                          selectedLeave.half_day_start ? `First day (${formatLeaveDate(selectedLeave.start_date)})` : null,
+                          selectedLeave.half_day_end ? `Last day (${formatLeaveDate(selectedLeave.end_date)})` : null,
+                        ].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                {selectedLeave.reason && canViewLeaveReason(selectedLeave) && (
+                  <div>
+                    <p className="text-sm text-muted-foreground">Reason</p>
+                    <p className="text-sm mt-1 whitespace-pre-wrap">{selectedLeave.reason}</p>
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground border-t border-border/50 pt-3">
+                  Approved leave is read-only here — it can be managed from the Leave page.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 justify-end border-t border-border/50 pt-4">
+                <Button variant="outline" onClick={() => setIsLeaveDetailsOpen(false)}>Close</Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <AlertDialog open={!!eventToDelete} onOpenChange={(open) => !open && setEventToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Event</AlertDialogTitle>
+            <AlertDialogTitle>{eventToDelete?.source === 'reminder' ? 'Delete Reminder' : 'Delete Event'}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{eventToDelete?.title}"? This action cannot be undone.
+              Are you sure you want to delete &quot;{eventToDelete?.title}&quot;? This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

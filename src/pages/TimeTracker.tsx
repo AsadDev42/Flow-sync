@@ -1,178 +1,563 @@
-import React, { useState, useEffect } from 'react';
-import { Card } from "@/components/ui/card";
+import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Play, Pause, Square, Clock, Activity, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Skeleton } from "@/components/ui/skeleton";
+import { AlertTriangle, Clock, Pencil, Plus, Sunrise, Sunset } from "lucide-react";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { db } from "@/lib/db";
 import { toast } from "sonner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { DailyLog, Project, Task, TimeEntry } from "@/lib/database.types";
+import {
+  localDateKey,
+  dayRange,
+  weekRange,
+  monthRange,
+  filterEntriesByRange,
+  sumEntriesSeconds,
+  formatHM,
+} from "@/lib/time";
+import TimerPanel, { type TimerStartOptions } from "@/components/time/TimerPanel";
+import TimeEntryRow from "@/components/time/TimeEntryRow";
+import ManualEntryDialog, { type ManualEntryData } from "@/components/time/ManualEntryDialog";
+
+function errMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err ?? "Unknown error");
+}
+
+interface LogFormProps {
+  title: string;
+  subtitle: string;
+  icon: React.ReactNode;
+  submitted: boolean;
+  editing: boolean;
+  onEdit: () => void;
+  onCancelEdit: () => void;
+  onSubmit: () => void;
+  submitting: boolean;
+  submitLabel: string;
+  readView: React.ReactNode;
+  children: React.ReactNode;
+}
+
+function LogCard({ title, subtitle, icon, submitted, editing, onEdit, onCancelEdit, onSubmit, submitting, submitLabel, readView, children }: LogFormProps) {
+  const showReadView = submitted && !editing;
+  return (
+    <Card className="p-6 flex flex-col gap-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">{icon}</div>
+          <div>
+            <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+            <p className="text-sm text-muted-foreground">{subtitle}</p>
+          </div>
+        </div>
+        {showReadView && (
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            <Pencil className="w-4 h-4 mr-2" /> Edit
+          </Button>
+        )}
+      </div>
+      {showReadView ? (
+        <div className="space-y-4">{readView}</div>
+      ) : (
+        <>
+          <div className="space-y-4">{children}</div>
+          <div className="flex items-center gap-2 pt-1">
+            <Button onClick={onSubmit} disabled={submitting}>{submitting ? "Saving…" : submitLabel}</Button>
+            {editing && (
+              <Button variant="outline" onClick={onCancelEdit} disabled={submitting}>Cancel</Button>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function ReadField({ label, value }: { label: string; value?: string | null }) {
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="text-sm text-foreground whitespace-pre-wrap mt-1">{value?.trim() ? value : "—"}</p>
+    </div>
+  );
+}
 
 export default function TimeTracker() {
-  const [trackerState, setTrackerState] = useState<'idle' | 'running' | 'paused'>('idle');
-  const [seconds, setSeconds] = useState(0);
-  const [flow, setFlow] = useState<'sod' | 'tracking' | 'eod'>('sod');
+  const { activeWorkspace, userProfile } = useWorkspace();
+  const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [dailyLog, setDailyLog] = useState<DailyLog | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [timerBusy, setTimerBusy] = useState(false);
 
-  const [sodData, setSodData] = useState({ goals: '', priorities: '', blockers: '', projects: '' });
-  const [eodData, setEodData] = useState({ completed: '', pending: '', challenges: '' });
+  const [manualOpen, setManualOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
+
+  const [sodForm, setSodForm] = useState({ goals: "", priorities: "", blockers: "" });
+  const [sodEditing, setSodEditing] = useState(false);
+  const [sodSubmitting, setSodSubmitting] = useState(false);
+  const [eodForm, setEodForm] = useState({ completed: "", pending: "", challenges: "" });
+  const [eodEditing, setEodEditing] = useState(false);
+  const [eodSubmitting, setEodSubmitting] = useState(false);
+
+  const todayKey = localDateKey(new Date());
+  const runningEntry = entries.find((e) => !e.end_time) ?? null;
+
+  const fetchAll = useCallback(async () => {
+    if (!activeWorkspace || !userProfile?.id) return;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [entryData, logData, taskData, projectData] = await Promise.all([
+        db.timeEntries.list(activeWorkspace.id, userProfile.id),
+        db.dailyLogs.get(activeWorkspace.id, userProfile.id, localDateKey(new Date())),
+        db.tasks.listWorkspaceTasks(activeWorkspace.id),
+        db.projects.list(activeWorkspace.id),
+      ]);
+      setEntries((entryData ?? []) as TimeEntry[]);
+      const log = (logData ?? null) as DailyLog | null;
+      setDailyLog(log);
+      if (log) {
+        setSodForm({
+          goals: log.sod_goals ?? "",
+          priorities: log.sod_priorities ?? "",
+          blockers: log.sod_blockers ?? "",
+        });
+        setEodForm({
+          completed: log.eod_completed ?? "",
+          pending: log.eod_pending ?? "",
+          challenges: log.eod_challenges ?? "",
+        });
+      }
+      setTasks((taskData ?? []) as Task[]);
+      setProjects((projectData ?? []) as Project[]);
+    } catch (err) {
+      console.error(err);
+      setLoadError(errMessage(err));
+      toast.error("Failed to load time tracker: " + errMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeWorkspace, userProfile?.id]);
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (trackerState === 'running') {
-      interval = setInterval(() => {
-        setSeconds(s => s + 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [trackerState]);
+    fetchAll();
+  }, [fetchAll]);
 
-  const formatTime = (totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  const refreshEntries = useCallback(async () => {
+    if (!activeWorkspace || !userProfile?.id) return;
+    const data = await db.timeEntries.list(activeWorkspace.id, userProfile.id);
+    setEntries((data ?? []) as TimeEntry[]);
+  }, [activeWorkspace, userProfile?.id]);
+
+  // ── Timer actions ────────────────────────────────────────────────────────
+  const handleStart = async (opts: TimerStartOptions) => {
+    if (!activeWorkspace || !userProfile?.id) return;
+    setTimerBusy(true);
+    try {
+      await db.timeEntries.start(activeWorkspace.id, userProfile.id, opts);
+      await refreshEntries();
+      toast.success("Timer started");
+    } catch (err) {
+      toast.error("Could not start the timer: " + errMessage(err));
+    } finally {
+      setTimerBusy(false);
+    }
   };
 
-  const submitSOD = () => {
-    if (!sodData.goals || !sodData.priorities) {
-      toast.error("Please fill in goals and priorities");
+  const handlePause = async () => {
+    if (!runningEntry) return;
+    setTimerBusy(true);
+    try {
+      const updated = (await db.timeEntries.pause(runningEntry.id)) as TimeEntry;
+      setEntries((prev) => prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e)));
+      toast.success("Timer paused");
+    } catch (err) {
+      toast.error("Could not pause the timer: " + errMessage(err));
+    } finally {
+      setTimerBusy(false);
+    }
+  };
+
+  const handleResume = async () => {
+    if (!runningEntry) return;
+    setTimerBusy(true);
+    try {
+      const updated = (await db.timeEntries.resume(runningEntry.id)) as TimeEntry;
+      setEntries((prev) => prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e)));
+      toast.success("Timer resumed");
+    } catch (err) {
+      toast.error("Could not resume the timer: " + errMessage(err));
+    } finally {
+      setTimerBusy(false);
+    }
+  };
+
+  const handleStop = async () => {
+    if (!runningEntry) return;
+    setTimerBusy(true);
+    try {
+      const updated = (await db.timeEntries.stop(runningEntry.id)) as TimeEntry;
+      setEntries((prev) => prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e)));
+      toast.success("Timer stopped");
+    } catch (err) {
+      toast.error("Could not stop the timer: " + errMessage(err));
+    } finally {
+      setTimerBusy(false);
+    }
+  };
+
+  // ── Manual entries ───────────────────────────────────────────────────────
+  const handleManualSave = async (data: ManualEntryData) => {
+    if (!activeWorkspace || !userProfile?.id) return;
+    try {
+      if (editingEntry) {
+        const updated = (await db.timeEntries.update(editingEntry.id, { ...data })) as TimeEntry | undefined;
+        setEntries((prev) =>
+          prev.map((e) => (e.id === editingEntry.id ? { ...e, ...data, ...(updated ?? {}) } : e))
+        );
+        toast.success("Time entry updated");
+      } else {
+        const created = (await db.timeEntries.create({
+          workspace_id: activeWorkspace.id,
+          user_id: userProfile.id,
+          ...data,
+          entry_type: "manual",
+        })) as TimeEntry | undefined;
+        if (created) {
+          setEntries((prev) => [created, ...prev]);
+        } else {
+          await refreshEntries();
+        }
+        toast.success("Manual entry added");
+      }
+      setManualOpen(false);
+      setEditingEntry(null);
+    } catch (err) {
+      toast.error("Could not save the entry: " + errMessage(err));
+      throw err;
+    }
+  };
+
+  const handleDeleteEntry = async (entry: TimeEntry) => {
+    try {
+      await db.timeEntries.delete(entry.id);
+      setEntries((prev) => prev.filter((e) => e.id !== entry.id));
+      toast.success("Time entry deleted");
+    } catch (err) {
+      toast.error("Could not delete the entry: " + errMessage(err));
+    }
+  };
+
+  // ── Daily logs ───────────────────────────────────────────────────────────
+  const handleSubmitSod = async () => {
+    if (!sodForm.goals.trim() || !sodForm.priorities.trim()) {
+      toast.error("Goals and priorities are required for your start-of-day log.");
       return;
     }
-    toast.success("SOD Report Submitted. Tracker Started.");
-    setFlow('tracking');
-    setTrackerState('running');
+    if (!activeWorkspace || !userProfile?.id) return;
+    setSodSubmitting(true);
+    try {
+      const saved = (await db.dailyLogs.submitSod(activeWorkspace.id, userProfile.id, todayKey, {
+        goals: sodForm.goals.trim(),
+        priorities: sodForm.priorities.trim(),
+        blockers: sodForm.blockers.trim(),
+      })) as DailyLog | undefined;
+      setDailyLog((prev) => ({
+        ...(prev ?? { id: saved?.id ?? "", workspace_id: activeWorkspace.id, user_id: userProfile.id, date: todayKey }),
+        ...(saved ?? {}),
+        sod_goals: sodForm.goals.trim(),
+        sod_priorities: sodForm.priorities.trim(),
+        sod_blockers: sodForm.blockers.trim(),
+        sod_submitted_at: saved?.sod_submitted_at ?? new Date().toISOString(),
+      }));
+      setSodEditing(false);
+      toast.success("Start-of-day log submitted");
+    } catch (err) {
+      toast.error("Could not submit your start-of-day log: " + errMessage(err));
+    } finally {
+      setSodSubmitting(false);
+    }
   };
 
-  const submitEOD = () => {
-    if (!eodData.completed) {
-      toast.error("Please fill in completed tasks");
+  const handleSubmitEod = async () => {
+    if (!eodForm.completed.trim()) {
+      toast.error("Completed work is required for your end-of-day log.");
       return;
     }
-    toast.success("EOD Report Submitted. Tracker Stopped.");
-    setFlow('sod');
-    setTrackerState('idle');
-    setSeconds(0);
-    setSodData({ goals: '', priorities: '', blockers: '', projects: '' });
-    setEodData({ completed: '', pending: '', challenges: '' });
+    if (!activeWorkspace || !userProfile?.id) return;
+    setEodSubmitting(true);
+    try {
+      let stoppedTimer = false;
+      if (runningEntry) {
+        const stopped = (await db.timeEntries.stop(runningEntry.id)) as TimeEntry;
+        setEntries((prev) => prev.map((e) => (e.id === stopped.id ? { ...e, ...stopped } : e)));
+        stoppedTimer = true;
+      }
+      const saved = (await db.dailyLogs.submitEod(activeWorkspace.id, userProfile.id, todayKey, {
+        completed: eodForm.completed.trim(),
+        pending: eodForm.pending.trim(),
+        challenges: eodForm.challenges.trim(),
+      })) as DailyLog | undefined;
+      setDailyLog((prev) => ({
+        ...(prev ?? { id: saved?.id ?? "", workspace_id: activeWorkspace.id, user_id: userProfile.id, date: todayKey }),
+        ...(saved ?? {}),
+        eod_completed: eodForm.completed.trim(),
+        eod_pending: eodForm.pending.trim(),
+        eod_challenges: eodForm.challenges.trim(),
+        eod_submitted_at: saved?.eod_submitted_at ?? new Date().toISOString(),
+      }));
+      setEodEditing(false);
+      toast.success(
+        stoppedTimer
+          ? "End-of-day log submitted — your running timer was stopped."
+          : "End-of-day log submitted"
+      );
+    } catch (err) {
+      toast.error("Could not submit your end-of-day log: " + errMessage(err));
+    } finally {
+      setEodSubmitting(false);
+    }
   };
+
+  // ── Derived stats ────────────────────────────────────────────────────────
+  const nowDate = new Date();
+  const todayRange = dayRange(nowDate);
+  const week = weekRange(nowDate);
+  const month = monthRange(nowDate);
+  const stats = [
+    { label: "Today", seconds: sumEntriesSeconds(filterEntriesByRange(entries, todayRange.from, todayRange.to)) },
+    { label: "This Week", seconds: sumEntriesSeconds(filterEntriesByRange(entries, week.from, week.to)) },
+    { label: "This Month", seconds: sumEntriesSeconds(filterEntriesByRange(entries, month.from, month.to)) },
+  ];
+  const todaysEntries = entries.filter((e) => localDateKey(new Date(e.start_time)) === todayKey);
+
+  if (loadError && !loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full max-w-2xl mx-auto text-center space-y-6">
+        <div className="w-16 h-16 bg-destructive/10 text-destructive rounded-full flex items-center justify-center">
+          <AlertTriangle className="w-8 h-8" />
+        </div>
+        <h2 className="text-2xl font-bold">Couldn&apos;t load your time tracker</h2>
+        <p className="text-muted-foreground">
+          Something went wrong while loading your time entries. Your data hasn&apos;t changed — please try again.
+        </p>
+        <p className="text-sm text-destructive">{loadError}</p>
+        <Button onClick={fetchAll}>Retry</Button>
+      </div>
+    );
+  }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-24">
+    <div className="space-y-6 max-w-6xl mx-auto">
       <div>
-        <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Time Tracking</h1>
-        <p className="text-muted-foreground text-lg">Manage your daily workflow and active sessions.</p>
+        <h1 className="text-3xl font-bold tracking-tight">Time Tracker</h1>
+        <p className="text-muted-foreground mt-1">Track your work, log your day, and see where your time goes.</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="p-4 glass-panel flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center"><Clock className="w-6 h-6" /></div>
-          <div>
-            <p className="text-sm text-muted-foreground">Daily Hours</p>
-            <p className="text-2xl font-bold text-foreground">{formatTime(seconds)}</p>
+      {loading ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {[0, 1, 2].map((i) => (
+              <Card key={i} className="p-6 space-y-3">
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-8 w-28" />
+              </Card>
+            ))}
           </div>
-        </Card>
-        <Card className="p-4 glass-panel flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center"><Activity className="w-6 h-6" /></div>
-          <div>
-            <p className="text-sm text-muted-foreground">Weekly Hours</p>
-            <p className="text-2xl font-bold text-foreground">32:15:00</p>
+          <Card className="p-6 space-y-4">
+            <Skeleton className="h-6 w-40" />
+            <Skeleton className="h-10 w-full" />
+          </Card>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {[0, 1].map((i) => (
+              <Card key={i} className="p-6 space-y-4">
+                <Skeleton className="h-6 w-48" />
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+              </Card>
+            ))}
           </div>
-        </Card>
-        <Card className="p-4 glass-panel flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-green-500/10 text-green-500 flex items-center justify-center"><CheckCircle2 className="w-6 h-6" /></div>
-          <div>
-            <p className="text-sm text-muted-foreground">Monthly Hours</p>
-            <p className="text-2xl font-bold text-foreground">128:40:00</p>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {stats.map((stat) => (
+              <Card key={stat.label} className="p-6">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Clock className="w-4 h-4" />
+                  {stat.label}
+                </div>
+                <p className="text-3xl font-bold tracking-tight text-foreground mt-2 tabular-nums">{formatHM(stat.seconds)}</p>
+              </Card>
+            ))}
           </div>
-        </Card>
-        <Card className="p-4 glass-panel flex flex-col justify-center gap-2">
-          <p className="text-sm text-muted-foreground">Current Status</p>
-          <Select defaultValue="working">
-            <SelectTrigger className="w-full h-8 text-xs">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="working">🟢 Working</SelectItem>
-              <SelectItem value="busy">🔴 Busy</SelectItem>
-              <SelectItem value="meeting">🟠 In Meeting</SelectItem>
-              <SelectItem value="away">🟡 Away</SelectItem>
-              <SelectItem value="offline">⚫ Offline</SelectItem>
-            </SelectContent>
-          </Select>
-        </Card>
-      </div>
 
-      {flow === 'sod' && (
-        <Card className="p-6 glass-panel border-blue-500/30 shadow-lg shadow-blue-500/5">
-          <h2 className="text-xl font-bold text-foreground mb-4">Start of Day (SOD) Report</h2>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>Today's Goals</Label>
-              <Textarea placeholder="What do you plan to achieve today?" value={sodData.goals} onChange={e => setSodData({...sodData, goals: e.target.value})} className="bg-background/50" />
-            </div>
-            <div className="space-y-2">
-              <Label>Priorities</Label>
-              <Input placeholder="Top priorities..." value={sodData.priorities} onChange={e => setSodData({...sodData, priorities: e.target.value})} className="bg-background/50" />
-            </div>
-            <div className="space-y-2">
-              <Label>Blockers</Label>
-              <Input placeholder="Any blockers?" value={sodData.blockers} onChange={e => setSodData({...sodData, blockers: e.target.value})} className="bg-background/50" />
-            </div>
-            <Button className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white" onClick={submitSOD}>Submit & Start Tracker</Button>
-          </div>
-        </Card>
-      )}
+          <TimerPanel
+            entry={runningEntry}
+            tasks={tasks}
+            projects={projects}
+            onStart={handleStart}
+            onPause={handlePause}
+            onResume={handleResume}
+            onStop={handleStop}
+            busy={timerBusy}
+          />
 
-      {flow === 'tracking' && (
-        <Card className="p-8 glass-panel text-center flex flex-col items-center justify-center space-y-6">
-          <div className="w-48 h-48 rounded-full border-8 border-primary/20 flex items-center justify-center relative shadow-[0_0_40px_rgba(59,130,246,0.1)]">
-            {trackerState === 'running' && (
-              <div className="absolute inset-[-8px] rounded-full border-8 border-primary border-t-transparent animate-spin"></div>
-            )}
-            <span className="text-5xl font-mono font-bold text-foreground tracking-wider">{formatTime(seconds)}</span>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <LogCard
+              title="Start of Day"
+              subtitle="Plan your day before you start."
+              icon={<Sunrise className="w-5 h-5" />}
+              submitted={!!dailyLog?.sod_submitted_at}
+              editing={sodEditing}
+              onEdit={() => setSodEditing(true)}
+              onCancelEdit={() => setSodEditing(false)}
+              onSubmit={handleSubmitSod}
+              submitting={sodSubmitting}
+              submitLabel="Submit SOD"
+              readView={
+                <>
+                  <ReadField label="Goals" value={dailyLog?.sod_goals} />
+                  <ReadField label="Priorities" value={dailyLog?.sod_priorities} />
+                  <ReadField label="Blockers" value={dailyLog?.sod_blockers} />
+                </>
+              }
+            >
+              <div className="grid gap-2">
+                <Label htmlFor="sod-goals">Goals *</Label>
+                <Textarea
+                  id="sod-goals"
+                  value={sodForm.goals}
+                  onChange={(e) => setSodForm((f) => ({ ...f, goals: e.target.value }))}
+                  placeholder="What do you want to achieve today?"
+                  className="h-20"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="sod-priorities">Priorities *</Label>
+                <Textarea
+                  id="sod-priorities"
+                  value={sodForm.priorities}
+                  onChange={(e) => setSodForm((f) => ({ ...f, priorities: e.target.value }))}
+                  placeholder="What matters most today?"
+                  className="h-20"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="sod-blockers">Blockers</Label>
+                <Textarea
+                  id="sod-blockers"
+                  value={sodForm.blockers}
+                  onChange={(e) => setSodForm((f) => ({ ...f, blockers: e.target.value }))}
+                  placeholder="Anything in your way? (optional)"
+                  className="h-20"
+                />
+              </div>
+            </LogCard>
+
+            <LogCard
+              title="End of Day"
+              subtitle="Wrap up and note what's left."
+              icon={<Sunset className="w-5 h-5" />}
+              submitted={!!dailyLog?.eod_submitted_at}
+              editing={eodEditing}
+              onEdit={() => setEodEditing(true)}
+              onCancelEdit={() => setEodEditing(false)}
+              onSubmit={handleSubmitEod}
+              submitting={eodSubmitting}
+              submitLabel="Submit EOD"
+              readView={
+                <>
+                  <ReadField label="Completed" value={dailyLog?.eod_completed} />
+                  <ReadField label="Pending" value={dailyLog?.eod_pending} />
+                  <ReadField label="Challenges" value={dailyLog?.eod_challenges} />
+                </>
+              }
+            >
+              <div className="grid gap-2">
+                <Label htmlFor="eod-completed">Completed *</Label>
+                <Textarea
+                  id="eod-completed"
+                  value={eodForm.completed}
+                  onChange={(e) => setEodForm((f) => ({ ...f, completed: e.target.value }))}
+                  placeholder="What did you finish today?"
+                  className="h-20"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="eod-pending">Pending</Label>
+                <Textarea
+                  id="eod-pending"
+                  value={eodForm.pending}
+                  onChange={(e) => setEodForm((f) => ({ ...f, pending: e.target.value }))}
+                  placeholder="What's still open? (optional)"
+                  className="h-20"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="eod-challenges">Challenges</Label>
+                <Textarea
+                  id="eod-challenges"
+                  value={eodForm.challenges}
+                  onChange={(e) => setEodForm((f) => ({ ...f, challenges: e.target.value }))}
+                  placeholder="What made today hard? (optional)"
+                  className="h-20"
+                />
+              </div>
+            </LogCard>
           </div>
-          
-          <div className="flex items-center gap-4">
-            {trackerState === 'running' ? (
-              <Button size="lg" variant="outline" className="w-32 border-orange-500/50 text-orange-500 hover:bg-orange-500/10" onClick={() => setTrackerState('paused')}>
-                <Pause className="w-5 h-5 mr-2" /> Pause
+
+          <Card className="p-6">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 className="text-lg font-semibold text-foreground">Today&apos;s entries</h2>
+                <p className="text-sm text-muted-foreground mt-1">Everything you tracked today, newest first.</p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => { setEditingEntry(null); setManualOpen(true); }}
+              >
+                <Plus className="w-4 h-4 mr-2" /> Add manual entry
               </Button>
+            </div>
+            {todaysEntries.length === 0 ? (
+              <div className="py-12 text-center text-muted-foreground">
+                No time entries yet today. Start the timer above or add a manual entry.
+              </div>
             ) : (
-              <Button size="lg" className="w-32 bg-green-500 hover:bg-green-600 text-white" onClick={() => setTrackerState('running')}>
-                <Play className="w-5 h-5 mr-2" /> Resume
-              </Button>
+              <div className="space-y-2">
+                {todaysEntries.map((entry) => (
+                  <TimeEntryRow
+                    key={entry.id}
+                    entry={entry}
+                    onEdit={() => { setEditingEntry(entry); setManualOpen(true); }}
+                    onDelete={() => handleDeleteEntry(entry)}
+                  />
+                ))}
+              </div>
             )}
-            <Button size="lg" variant="destructive" className="w-32" onClick={() => setFlow('eod')}>
-              <Square className="w-5 h-5 mr-2" /> End Shift
-            </Button>
-          </div>
-        </Card>
+          </Card>
+        </>
       )}
 
-      {flow === 'eod' && (
-        <Card className="p-6 glass-panel border-purple-500/30 shadow-lg shadow-purple-500/5">
-          <h2 className="text-xl font-bold text-foreground mb-4">End of Day (EOD) Report</h2>
-          <div className="space-y-4">
-            <div className="p-4 rounded-lg bg-primary/5 border border-primary/20 mb-4">
-              <p className="text-sm text-muted-foreground">Hours Worked Today</p>
-              <p className="text-2xl font-mono font-bold text-primary">{formatTime(seconds)}</p>
-            </div>
-            <div className="space-y-2">
-              <Label>Completed Tasks</Label>
-              <Textarea placeholder="What did you complete?" value={eodData.completed} onChange={e => setEodData({...eodData, completed: e.target.value})} className="bg-background/50" />
-            </div>
-            <div className="space-y-2">
-              <Label>Pending Tasks</Label>
-              <Input placeholder="What is left for tomorrow?" value={eodData.pending} onChange={e => setEodData({...eodData, pending: e.target.value})} className="bg-background/50" />
-            </div>
-            <div className="space-y-2">
-              <Label>Challenges</Label>
-              <Input placeholder="Any challenges faced?" value={eodData.challenges} onChange={e => setEodData({...eodData, challenges: e.target.value})} className="bg-background/50" />
-            </div>
-            <Button className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white" onClick={submitEOD}>Submit & Stop Tracker</Button>
-          </div>
-        </Card>
-      )}
+      <ManualEntryDialog
+        open={manualOpen}
+        onOpenChange={(open) => {
+          setManualOpen(open);
+          if (!open) setEditingEntry(null);
+        }}
+        entry={editingEntry}
+        tasks={tasks}
+        projects={projects}
+        onSave={handleManualSave}
+      />
     </div>
   );
 }

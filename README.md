@@ -2,6 +2,18 @@
 
 A React + TypeScript template powered by Vite, Tailwind CSS, and shadcn/ui components.
 
+## Documentation
+
+In-repo docs live in [`docs/`](docs/README.md) and are updated alongside
+the features they describe:
+
+- [Docs index](docs/README.md)
+- [Backend — Firebase / Google Cloud](docs/firebase-backend.md)
+- [Payroll Management](docs/payroll.md)
+- [SOPs & Knowledge](docs/sops.md)
+- [AI Assistant](docs/ai-assistant.md)
+- [Integrations](docs/integrations.md)
+
 ## Requirements
 
 - Node.js 18+ (LTS recommended)

@@ -1,731 +1,1133 @@
-import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Plus, MoreHorizontal, Search, Filter, Calendar as CalendarIcon, Trash, Copy, CheckSquare, AlertCircle } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCorners,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Trash,
+} from "lucide-react";
+import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { db } from "@/lib/db";
+import { TaskDetailSheet } from "@/components/TaskDetailSheet";
+import KanbanCard, { type KanbanTask } from "@/components/kanban/KanbanCard";
 
-const TASKS_RLS_SQL = `-- Fix Tasks RLS Policies
-DROP POLICY IF EXISTS "tasks_select_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_insert_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_update_policy" ON public.tasks;
-DROP POLICY IF EXISTS "tasks_delete_policy" ON public.tasks;
-ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "tasks_select_policy" ON public.tasks FOR SELECT USING (auth.uid() IS NOT NULL AND (assignee_id = auth.uid() OR EXISTS (SELECT 1 FROM public.organization_members om JOIN public.workspaces w ON w.organization_id = om.organization_id JOIN public.projects p ON p.workspace_id = w.id WHERE p.id = tasks.project_id AND om.profile_id = auth.uid())));
-CREATE POLICY "tasks_insert_policy" ON public.tasks FOR INSERT WITH CHECK (auth.uid() IS NOT NULL AND EXISTS (SELECT 1 FROM public.organization_members om JOIN public.workspaces w ON w.organization_id = om.organization_id JOIN public.projects p ON p.workspace_id = w.id WHERE p.id = tasks.project_id AND om.profile_id = auth.uid()));
-CREATE POLICY "tasks_update_policy" ON public.tasks FOR UPDATE USING (auth.uid() IS NOT NULL AND EXISTS (SELECT 1 FROM public.organization_members om JOIN public.workspaces w ON w.organization_id = om.organization_id JOIN public.projects p ON p.workspace_id = w.id WHERE p.id = tasks.project_id AND om.profile_id = auth.uid()));
-CREATE POLICY "tasks_delete_policy" ON public.tasks FOR DELETE USING (auth.uid() IS NOT NULL AND EXISTS (SELECT 1 FROM public.organization_members om JOIN public.workspaces w ON w.organization_id = om.organization_id JOIN public.projects p ON p.workspace_id = w.id WHERE p.id = tasks.project_id AND om.profile_id = auth.uid()));`;
+// Backend contract (Phase 4b) — implemented in src/lib/db.ts in parallel.
+// Accessed through casts so this file compiles whether or not the backend
+// worker's additions have landed yet in this checkout.
+const kanbanColumnsApi = () => (db as any).kanbanColumns as {
+  list: (projectId: string) => Promise<any[]>;
+  ensureDefaults: (projectId: string, workspaceId: string) => Promise<any[]>;
+  create: (data: any) => Promise<any>;
+  update: (id: string, data: any) => Promise<any>;
+  delete: (id: string) => Promise<void>;
+};
+const tasksMove = (id: string, data: { column_id: string; status: string; position: number }) =>
+  (db.tasks as any).move(id, data) as Promise<any>;
 
-const DEFAULT_COLUMNS = [
-  { id: 'backlog', title: 'Backlog', dbName: 'Backlog' },
-  { id: 'todo', title: 'To Do', dbName: 'To Do' },
-  { id: 'in_progress', title: 'In Progress', dbName: 'In Progress' },
-  { id: 'review', title: 'Review', dbName: 'Review' },
-  { id: 'completed', title: 'Completed', dbName: 'Completed' },
-];
+type Column = {
+  id: string;
+  name: string;
+  status_key: string;
+  position: number;
+  project_id?: string;
+  workspace_id?: string;
+  [key: string]: any;
+};
+
+type View = "board" | "list" | "calendar" | "timeline";
+
+function normalizeColumn(c: any): Column {
+  return {
+    ...c,
+    name: c.name ?? c.title ?? "Untitled",
+    status_key: c.status_key ?? c.name ?? c.title ?? "",
+    position: c.position ?? 0,
+  };
+}
+
+function resolveColumnId(task: KanbanTask, columns: Column[]): string | null {
+  if (columns.length === 0) return null;
+  if (task.column_id && columns.some((c) => c.id === task.column_id)) return task.column_id;
+  const byStatus = columns.find((c) => c.status_key === task.status);
+  if (byStatus) return byStatus.id;
+  // Invariant: never silently drop — fall back to the first column.
+  return columns[0].id;
+}
+
+function SortableCard({
+  task,
+  assigneeName,
+  assigneeAvatar,
+  isDone,
+  onClick,
+  onDuplicate,
+  onDelete,
+}: {
+  task: KanbanTask;
+  assigneeName?: string;
+  assigneeAvatar?: string;
+  isDone?: boolean;
+  onClick: (t: KanbanTask) => void;
+  onDuplicate: (t: KanbanTask) => void;
+  onDelete: (t: KanbanTask) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
+  return (
+    <div ref={setNodeRef}>
+      <KanbanCard
+        task={task}
+        assigneeName={assigneeName}
+        assigneeAvatar={assigneeAvatar}
+        isDone={isDone}
+        onClick={onClick}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        isDragging={isDragging}
+        dragStyle={{ transform: CSS.Transform.toString(transform), transition }}
+        dragProps={{ ...attributes, ...listeners }}
+      />
+    </div>
+  );
+}
+
+function ColumnBody({ columnId, children }: { columnId: string; children: React.ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `column:${columnId}` });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex-1 space-y-3 overflow-y-auto pr-1 rounded-xl transition-colors ${isOver ? "bg-primary/5" : ""}`}
+    >
+      {children}
+    </div>
+  );
+}
 
 export default function Kanban() {
-  const { activeWorkspace, selectedProjectId } = useWorkspace();
-  const [columns, setColumns] = useState<any[]>([]);
+  const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile } = useWorkspace();
+  const workspaceId = activeWorkspace?.id;
+
+  const [projects, setProjects] = useState<any[]>([]);
+  const [projectId, setProjectId] = useState<string | null>(selectedProjectId);
+  const [columns, setColumns] = useState<Column[]>([]);
+  const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<'board' | 'list' | 'calendar' | 'timeline'>('board');
+  const [view, setView] = useState<View>("board");
 
-  const [rlsError, setRlsError] = useState(false);
-  const [draggedTask, setDraggedTask] = useState<{ taskId: string; sourceColId: string } | null>(null);
-  const [selectedTask, setSelectedTask] = useState<any>(null);
-  const [taskToDelete, setTaskToDelete] = useState<{ id: string, columnId: string, title?: string } | null>(null);
-  const [isAddOpen, setIsAddOpen] = useState(false);
-  const [newTask, setNewTask] = useState({ title: "", priority: "Medium", column: "todo", tags: "", project: "" });
-  const [workspaceProjects, setWorkspaceProjects] = useState<any[]>([]);
-  const [addToColumn, setAddToColumn] = useState<string | null>(null);
-  const [selectedProjectName, setSelectedProjectName] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [filterPriority, setFilterPriority] = useState<string>("all");
+  const [filterAssignee, setFilterAssignee] = useState<string>("all");
+  const [showFilters, setShowFilters] = useState(false);
 
-  const loadKanban = async () => {
-    if (!activeWorkspace?.id) {
-      setColumns(DEFAULT_COLUMNS.map(c => ({ ...c, tasks: [] })));
+  const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
+  const [taskToDelete, setTaskToDelete] = useState<KanbanTask | null>(null);
+  const [activeDragTask, setActiveDragTask] = useState<KanbanTask | null>(null);
+
+  // Create-task dialog
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createColumnId, setCreateColumnId] = useState<string | null>(null);
+  const [newTask, setNewTask] = useState({ title: "", description: "", priority: "Medium", assignee_id: "", due_date: "", tags: "" });
+
+  // Column dialogs
+  const [addColumnOpen, setAddColumnOpen] = useState(false);
+  const [newColumnName, setNewColumnName] = useState("");
+  const [renameColumn, setRenameColumn] = useState<Column | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [columnToDelete, setColumnToDelete] = useState<Column | null>(null);
+
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  // ── Projects ──────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!workspaceId) return;
+    db.projects
+      .list(workspaceId)
+      .then((data: any[]) => {
+        const list = data || [];
+        setProjects(list);
+        setProjectId((prev) => {
+          if (prev && list.some((p) => p.id === prev)) return prev;
+          if (selectedProjectId && list.some((p) => p.id === selectedProjectId)) return selectedProjectId;
+          return list[0]?.id ?? null;
+        });
+      })
+      .catch((e: any) => toast.error(e?.message || "Failed to load projects"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+
+  // ── Board load — keyed on projectId so changing project refetches ─────────
+  const loadBoard = useCallback(async () => {
+    if (!workspaceId || !projectId) {
+      setColumns([]);
+      setTasks([]);
       setLoading(false);
       return;
     }
+    setLoading(true);
     try {
-      // Get all projects in workspace
-      let query = supabase
-        .from('projects')
-        .select('id, name')
-        .eq('workspace_id', activeWorkspace.id);
-
-      if (selectedProjectId) {
-        query = query.eq('id', selectedProjectId);
+      let cols = (await kanbanColumnsApi().list(projectId)) || [];
+      if (!cols || cols.length === 0) {
+        cols = (await kanbanColumnsApi().ensureDefaults(projectId, workspaceId)) || [];
+        if (!cols || cols.length === 0) {
+          cols = (await kanbanColumnsApi().list(projectId)) || [];
+        }
       }
-
-      const { data: projects, error: projErr } = await query;
-
-      if (projErr) throw projErr;
-
-      if (selectedProjectId && projects && projects.length > 0) {
-        setSelectedProjectName(projects[0].name);
-      } else {
-        setSelectedProjectName(null);
-      }
-
-      const projectIds = projects?.map(p => p.id) || [];
-
-      // Get tasks via project_id (no workspace_id on tasks)
-      let tasks: any[] = [];
-      if (projectIds.length > 0) {
-        const { data: taskData, error: tasksErr } = await supabase
-          .from('tasks')
-          .select('*, projects(name)')
-          .in('project_id', projectIds);
-        if (tasksErr) throw tasksErr;
-        tasks = taskData || [];
-      }
-
-      // Try to load kanban_columns from DB
-      const { data: dbCols, error: colsErr } = await supabase
-        .from('kanban_columns')
-        .select('*')
-        .eq('workspace_id', activeWorkspace.id)
-        .order('position');
-
-      let columnDefs = DEFAULT_COLUMNS;
-
-      if (!colsErr && dbCols && dbCols.length > 0) {
-        columnDefs = dbCols.map((c: any) => ({
-          id: c.id,
-          title: c.name,
-          dbName: c.name,
-        }));
-      }
-
-      const formatted = columnDefs.map(col => ({
-        ...col,
-        tasks: tasks
-          .filter(t => t.status === col.dbName || t.status === col.title)
-          .map(t => ({
-            id: t.id,
-            title: t.title,
-            priority: t.priority || 'Medium',
-            tags: (t as any).tags || [],
-            comments: 0,
-            attachments: 0,
-            project_id: t.project_id,
-            project_name: (t.projects as any)?.name || '',
-            due: t.due_date ? new Date(t.due_date).toLocaleDateString() : 'No date',
-            description: t.description || '',
-            status: t.status,
-          })),
-      }));
-
-      setColumns(formatted);
-    } catch (err: any) {
-      console.error("Error fetching kanban:", err);
-      toast.error(err.message || 'Failed to fetch kanban');
-      // Still show empty default columns so board is usable
-      setColumns(DEFAULT_COLUMNS.map(c => ({ ...c, tasks: [] })));
+      const normalized = (cols as any[]).map(normalizeColumn).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      setColumns(normalized);
+      const data = (await db.tasks.list(projectId)) || [];
+      const normalizedTasks = (data as any[]).map((t) => ({
+        ...t,
+        tags: Array.isArray(t.tags) ? t.tags : [],
+        position: t.position ?? 0,
+      })) as KanbanTask[];
+      normalizedTasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      setTasks(normalizedTasks);
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to load board");
+      setColumns([]);
+      setTasks([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [workspaceId, projectId]);
 
   useEffect(() => {
-    loadKanban();
-  }, [activeWorkspace?.id]);
+    loadBoard();
+  }, [loadBoard]);
 
-  useEffect(() => {
-    if (activeWorkspace?.id) {
-      supabase
-        .from('projects')
-        .select('id, name')
-        .eq('workspace_id', activeWorkspace.id)
-        .then(({ data }) => { if (data) setWorkspaceProjects(data); });
-    }
-  }, [activeWorkspace?.id]);
-
-  const handleDragStart = (e: React.DragEvent, taskId: string, sourceColId: string) => {
-    setDraggedTask({ taskId, sourceColId });
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-  };
-
-  const handleDrop = async (e: React.DragEvent, targetColId: string) => {
-    e.preventDefault();
-    if (!draggedTask || draggedTask.sourceColId === targetColId) return;
-
-    const sourceCol = columns.find(c => c.id === draggedTask.sourceColId);
-    const targetCol = columns.find(c => c.id === targetColId);
-    const taskToMove = sourceCol?.tasks.find((t: any) => t.id === draggedTask.taskId);
-    if (!taskToMove || !targetCol) return;
-
-    // Optimistic update
-    setColumns(prev =>
-      prev.map(col => {
-        if (col.id === draggedTask.sourceColId) {
-          return { ...col, tasks: col.tasks.filter((t: any) => t.id !== draggedTask.taskId) };
-        }
-        if (col.id === targetColId) {
-          return { ...col, tasks: [...col.tasks, { ...taskToMove, status: targetCol.dbName || targetCol.title }] };
-        }
-        return col;
-      })
-    );
-    setDraggedTask(null);
-
+  const reloadTasks = useCallback(async () => {
+    if (!projectId) return;
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({ status: targetCol.dbName || targetCol.title })
-        .eq('id', draggedTask.taskId);
-      if (error) throw error;
-    } catch (err) {
-      toast.error("Failed to move task");
-      loadKanban(); // reload on failure
+      const data = (await db.tasks.list(projectId)) || [];
+      const normalizedTasks = (data as any[]).map((t) => ({
+        ...t,
+        tags: Array.isArray(t.tags) ? t.tags : [],
+        position: t.position ?? 0,
+      })) as KanbanTask[];
+      normalizedTasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      setTasks(normalizedTasks);
+      // Also refresh columns in case the sheet renamed/moved via status.
+      try {
+        const cols = (await kanbanColumnsApi().list(projectId)) || [];
+        if (cols.length) setColumns(cols.map(normalizeColumn).sort((a: Column, b: Column) => (a.position ?? 0) - (b.position ?? 0)));
+      } catch { /* columns refresh is best-effort */ }
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to reload tasks");
     }
-  };
+  }, [projectId]);
 
-  const handleAddTask = async () => {
-    if (!newTask.title.trim()) {
-      toast.error("Task title is required");
-      return;
-    }
-    if (!newTask.project) {
-      toast.error("Please select a project. Create a project first if you don't have any.");
-      return;
-    }
-    try {
-      const targetColId = addToColumn || newTask.column || columns[1]?.id || 'todo';
-      const targetCol = columns.find(c => c.id === targetColId) || columns[1] || DEFAULT_COLUMNS[1];
-      const colStatus = targetCol.dbName || targetCol.title;
-
-      const { data: res, error } = await supabase
-        .from('tasks')
-        .insert({
-          title: newTask.title,
-          status: colStatus,
-          priority: newTask.priority,
-          project_id: newTask.project,
-        })
-        .select('*, projects(name)')
-        .single();
-
-      if (error) throw error;
-
-      const newCard = {
-        id: (res as any).id,
-        title: (res as any).title,
-        priority: (res as any).priority || 'Medium',
-        tags: [],
-        comments: 0,
-        attachments: 0,
-        project_id: (res as any).project_id,
-        project_name: (res.projects as any)?.name || '',
-        due: 'No date',
-        description: '',
-        status: res.status,
+  // ── Grouping / filtering ──────────────────────────────────────────────────
+  const assigneeFor = useCallback(
+    (task: KanbanTask) => {
+      const member = teamMembers?.find((m: any) => m.id === task.assignee_id);
+      return {
+        name: member?.name || task.profiles?.name || undefined,
+        avatar: member?.avatarUrl || task.profiles?.avatar_url || undefined,
       };
+    },
+    [teamMembers]
+  );
 
-      setColumns(prev =>
-        prev.map(col =>
-          col.id === targetColId
-            ? { ...col, tasks: [...col.tasks, newCard] }
-            : col
-        )
-      );
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (search.trim() && !t.title.toLowerCase().includes(search.trim().toLowerCase())) return false;
+      if (filterPriority !== "all" && t.priority !== filterPriority) return false;
+      if (filterAssignee !== "all") {
+        if (filterAssignee === "unassigned" ? !!t.assignee_id : t.assignee_id !== filterAssignee) return false;
+      }
+      return true;
+    });
+  }, [tasks, search, filterPriority, filterAssignee]);
 
-      setIsAddOpen(false);
-      setAddToColumn(null);
-      setNewTask({ title: '', priority: 'Medium', column: 'todo', tags: '', project: '' });
+  const tasksByColumn = useMemo(() => {
+    const map = new Map<string, KanbanTask[]>();
+    for (const col of columns) map.set(col.id, []);
+    for (const t of filteredTasks) {
+      const colId = resolveColumnId(t, columns);
+      if (colId && map.has(colId)) map.get(colId)!.push(t);
+    }
+    for (const list of map.values()) list.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    return map;
+  }, [filteredTasks, columns]);
+
+  const allFilteredGrouped = useMemo(() => {
+    // For list/calendar/timeline: use filtered tasks with resolved column name.
+    return filteredTasks.map((t) => {
+      const colId = resolveColumnId(t, columns);
+      const col = columns.find((c) => c.id === colId);
+      return { task: t, column: col, columnId: colId };
+    });
+  }, [filteredTasks, columns]);
+
+  const selectedProject = projects.find((p) => p.id === projectId);
+
+  // ── Drag & drop ───────────────────────────────────────────────────────────
+  const findColumnForTask = (taskId: string, fromTasks: KanbanTask[]) => {
+    const t = fromTasks.find((x) => x.id === taskId);
+    if (!t) return null;
+    return resolveColumnId(t, columns);
+  };
+
+  const findOverColumn = (overId: string): string | null => {
+    if (overId.startsWith("column:")) return overId.slice("column:".length);
+    if (columns.some((c) => c.id === overId)) return overId;
+    const t = tasks.find((x) => x.id === overId);
+    if (t) return resolveColumnId(t, columns);
+    return null;
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const t = tasks.find((x) => x.id === String(event.active.id));
+    setActiveDragTask(t || null);
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const activeId = String(active.id);
+    const overColumnId = findOverColumn(String(over.id));
+    if (!overColumnId) return;
+    setTasks((prev) => {
+      const currentCol = (() => {
+        const t = prev.find((x) => x.id === activeId);
+        return t ? resolveColumnId(t, columns) : null;
+      })();
+      if (!currentCol || currentCol === overColumnId) return prev;
+      const overTaskId = String(over.id);
+      const targetList = prev
+        .filter((x) => resolveColumnId(x, columns) === overColumnId)
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      let insertIndex = targetList.length;
+      if (targetList.some((x) => x.id === overTaskId)) {
+        insertIndex = targetList.findIndex((x) => x.id === overTaskId);
+      }
+      const moving = prev.find((x) => x.id === activeId);
+      if (!moving) return prev;
+      const targetCol = columns.find((c) => c.id === overColumnId)!;
+      const without = prev.filter((x) => x.id !== activeId);
+      // Rebuild ordering: assign the moving task a fractional position between neighbours for local state;
+      // exact renumbering happens on drag end.
+      const updatedMoving: KanbanTask = { ...moving, column_id: overColumnId, status: targetCol.status_key };
+      // Insert into the global list near the target tasks
+      const globalTargetIndices = without
+        .map((x, i) => (resolveColumnId(x, columns) === overColumnId ? i : -1))
+        .filter((i) => i >= 0);
+      let insertAt: number;
+      if (globalTargetIndices.length === 0) insertAt = without.length;
+      else if (insertIndex >= targetList.length) insertAt = globalTargetIndices[globalTargetIndices.length - 1] + 1;
+      else insertAt = globalTargetIndices[insertIndex];
+      const next = [...without];
+      next.splice(insertAt, 0, updatedMoving);
+      return next;
+    });
+  };
+
+  const persistPositions = async (snapshot: KanbanTask[], next: KanbanTask[], affectedColumnIds: string[]) => {
+    const beforeById = new Map(snapshot.map((t) => [t.id, t]));
+    const jobs: Promise<any>[] = [];
+    for (const colId of affectedColumnIds) {
+      const col = columns.find((c) => c.id === colId);
+      if (!col) continue;
+      const colTasks = next
+        .filter((t) => resolveColumnId(t, columns) === colId)
+        .sort((a, b) => {
+          // Preserve the order as it appears in `next` array for this column
+          return next.indexOf(a) - next.indexOf(b);
+        });
+      colTasks.forEach((t, idx) => {
+        const before = beforeById.get(t.id);
+        const changed =
+          !before ||
+          resolveColumnId(before, columns) !== colId ||
+          before.status !== col.status_key ||
+          (before.position ?? 0) !== idx;
+        if (changed) {
+          jobs.push(
+            typeof (db.tasks as any).move === "function"
+              ? tasksMove(t.id, { column_id: colId, status: col.status_key, position: idx })
+              : db.tasks.update(t.id, { column_id: colId, status: col.status_key, position: idx } as any)
+          );
+        }
+      });
+    }
+    await Promise.all(jobs);
+    // Sync local positions to the renumbered values
+    setTasks((prev) => {
+      const copy = [...prev];
+      for (const colId of affectedColumnIds) {
+        const colTasksInOrder = copy.filter((t) => resolveColumnId(t, columns) === colId);
+        // Order by appearance in `next`
+        colTasksInOrder.sort((a, b) => next.indexOf(next.find((n) => n.id === a.id)!) - next.indexOf(next.find((n) => n.id === b.id)!));
+        colTasksInOrder.forEach((t, idx) => {
+          const i = copy.findIndex((x) => x.id === t.id);
+          if (i >= 0) copy[i] = { ...copy[i], position: idx };
+        });
+      }
+      return copy;
+    });
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    setActiveDragTask(null);
+    if (!over) return;
+    const activeId = String(active.id);
+    const snapshot = tasks;
+
+    // Determine source and target columns from snapshot (source) and current state (target after dragOver)
+    const sourceColId = findColumnForTask(activeId, snapshot);
+    const targetColId = findOverColumn(String(over.id)) || findColumnForTask(activeId, tasks);
+    if (!sourceColId || !targetColId) return;
+
+    // Build next state: within-column reorder if same column, otherwise dragOver already moved it.
+    let next = [...tasks];
+    if (sourceColId === targetColId) {
+      const colTaskIds = next
+        .filter((t) => resolveColumnId(t, columns) === sourceColId)
+        .map((t) => t.id);
+      const oldIndex = colTaskIds.indexOf(activeId);
+      const overId = String(over.id);
+      const newIndex = colTaskIds.indexOf(overId);
+      if (oldIndex >= 0 && newIndex >= 0 && oldIndex !== newIndex) {
+        const reorderedIds = arrayMove(colTaskIds, oldIndex, newIndex);
+        const orderMap = new Map(reorderedIds.map((id, i) => [id, i]));
+        next = next
+          .map((t) => (resolveColumnId(t, columns) === sourceColId ? { ...t, position: orderMap.get(t.id) ?? t.position } : t))
+          .sort((a, b) => {
+            const ca = resolveColumnId(a, columns);
+            const cb = resolveColumnId(b, columns);
+            if (ca === sourceColId && cb === sourceColId) return (a.position ?? 0) - (b.position ?? 0);
+            return 0;
+          });
+        setTasks(next);
+      } else {
+        // No positional change
+        return;
+      }
+    } else {
+      // Cross-column: dragOver already updated `tasks`; renumber by array appearance.
+      next = [...tasks];
+      const affected = [sourceColId, targetColId];
+      try {
+        await persistPositions(snapshot, next, affected);
+      } catch (e: any) {
+        setTasks(snapshot);
+        toast.error(e?.message || "Failed to move task");
+      }
+      return;
+    }
+
+    try {
+      await persistPositions(snapshot, next, [sourceColId]);
+    } catch (e: any) {
+      setTasks(snapshot);
+      toast.error(e?.message || "Failed to move task");
+    }
+  };
+
+  // ── Task create / duplicate / delete ─────────────────────────────────────
+  const openCreate = (columnId: string) => {
+    setCreateColumnId(columnId);
+    setNewTask({ title: "", description: "", priority: "Medium", assignee_id: "", due_date: "", tags: "" });
+    setCreateOpen(true);
+  };
+
+  const handleCreateTask = async () => {
+    if (!newTask.title.trim()) return toast.error("Task title is required");
+    if (!projectId || !workspaceId) return toast.error("Select a project first");
+    const col = columns.find((c) => c.id === createColumnId) || columns[0];
+    if (!col) return toast.error("No column available");
+    const position = (tasksByColumn.get(col.id) || []).length;
+    // Note: tasksByColumn is filtered; use unfiltered count for end position
+    const endPosition = tasks.filter((t) => resolveColumnId(t, columns) === col.id).length;
+    void position;
+    const tags = newTask.tags.split(",").map((s) => s.trim()).filter(Boolean);
+    try {
+      const created = await db.tasks.create({
+        title: newTask.title.trim(),
+        description: newTask.description || null,
+        priority: newTask.priority,
+        assignee_id: newTask.assignee_id || null,
+        due_date: newTask.due_date || null,
+        project_id: projectId,
+        workspace_id: workspaceId,
+        column_id: col.id,
+        status: col.status_key,
+        tags,
+        position: endPosition,
+      });
+      const row = Array.isArray(created) ? created[0] : created;
+      if (row) setTasks((prev) => [...prev, { ...row, tags: Array.isArray(row.tags) ? row.tags : tags }]);
+      else await reloadTasks();
+      setCreateOpen(false);
       toast.success("Task created");
     } catch (e: any) {
-      console.error("Kanban add task error:", e);
-      if (e.message?.includes('row-level security') || e.code === '42501' || e.message?.includes('policy')) {
-        setRlsError(true);
-      } else {
-        toast.error(e.message || "Failed to create task");
-      }
+      toast.error(e?.message || "Failed to create task");
+    }
+  };
+
+  const handleDuplicate = async (task: KanbanTask) => {
+    const colId = resolveColumnId(task, columns);
+    const col = columns.find((c) => c.id === colId);
+    if (!col || !projectId) return;
+    const endPosition = tasks.filter((t) => resolveColumnId(t, columns) === col.id).length;
+    try {
+      const created = await db.tasks.create({
+        title: `${task.title} (Copy)`,
+        description: task.description || null,
+        priority: task.priority || "Medium",
+        assignee_id: task.assignee_id || null,
+        due_date: task.due_date || null,
+        project_id: projectId,
+        workspace_id: workspaceId,
+        column_id: col.id,
+        status: col.status_key,
+        tags: Array.isArray(task.tags) ? [...task.tags] : [],
+        position: endPosition,
+      });
+      const row = Array.isArray(created) ? created[0] : created;
+      if (row) setTasks((prev) => [...prev, { ...row, tags: Array.isArray(row.tags) ? row.tags : task.tags || [] }]);
+      toast.success("Task duplicated");
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to duplicate task");
     }
   };
 
   const handleDeleteTask = async () => {
     if (!taskToDelete) return;
-    const { id: taskId, columnId: colId } = taskToDelete;
     try {
-      const { error } = await supabase.from('tasks').delete().eq('id', taskId);
-      if (error) throw error;
-      setColumns(prev =>
-        prev.map(col =>
-          col.id === colId
-            ? { ...col, tasks: col.tasks.filter((t: any) => t.id !== taskId) }
-            : col
-        )
-      );
-      if (selectedTask?.id === taskId) setSelectedTask(null);
+      await db.tasks.delete(taskToDelete.id);
+      setTasks((prev) => prev.filter((t) => t.id !== taskToDelete.id));
+      if (selectedTask?.id === taskToDelete.id) setSelectedTask(null);
       setTaskToDelete(null);
       toast.success("Task deleted");
     } catch (e: any) {
-      toast.error(e.message || "Failed to delete task");
+      toast.error(e?.message || "Failed to delete task");
     }
   };
 
-  const handleDuplicateTask = async (task: any, colId: string) => {
+  // ── Column CRUD ───────────────────────────────────────────────────────────
+  const handleAddColumn = async () => {
+    const name = newColumnName.trim();
+    if (!name) return toast.error("Column name is required");
+    if (!projectId || !workspaceId) return;
     try {
-      const targetCol = columns.find(c => c.id === colId);
-      const { data: res, error } = await supabase
-        .from('tasks')
-        .insert({
-          project_id: task.project_id,
-          status: targetCol?.dbName || targetCol?.title || task.status,
-          title: `${task.title} (Copy)`,
-          priority: task.priority,
-        })
-        .select('*, projects(name)')
-        .single();
-      if (error) throw error;
+      const created = await kanbanColumnsApi().create({
+        name,
+        status_key: name,
+        position: columns.length,
+        project_id: projectId,
+        workspace_id: workspaceId,
+      });
+      const row = Array.isArray(created) ? created[0] : created;
+      if (row) setColumns((prev) => [...prev, normalizeColumn(row)]);
+      else await loadBoard();
+      setNewColumnName("");
+      setAddColumnOpen(false);
+      toast.success("Column added");
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to add column");
+    }
+  };
 
-      setColumns(prev =>
-        prev.map(col =>
-          col.id === colId
-            ? {
-                ...col,
-                tasks: [...col.tasks, {
-                  id: res.id,
-                  title: res.title,
-                  priority: res.priority || 'Medium',
-                  tags: [],
-                  comments: 0,
-                  attachments: 0,
-                  project_id: res.project_id,
-                  project_name: (res.projects as any)?.name || '',
-                  due: 'No date',
-                  description: '',
-                  status: res.status,
-                }],
-              }
-            : col
+  const handleRenameColumn = async () => {
+    if (!renameColumn) return;
+    const name = renameValue.trim();
+    if (!name) return toast.error("Column name is required");
+    const col = renameColumn;
+    try {
+      await kanbanColumnsApi().update(col.id, { name, status_key: name });
+      const colTasks = tasks.filter((t) => resolveColumnId(t, columns) === col.id);
+      await Promise.all(colTasks.map((t) => db.tasks.update(t.id, { status: name } as any)));
+      setColumns((prev) => prev.map((c) => (c.id === col.id ? { ...c, name, status_key: name } : c)));
+      setTasks((prev) => prev.map((t) => (resolveColumnId(t, columns) === col.id ? { ...t, status: name } : t)));
+      setRenameColumn(null);
+      toast.success("Column renamed");
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to rename column");
+    }
+  };
+
+  const handleDeleteColumn = async () => {
+    if (!columnToDelete) return;
+    if (columns.length <= 1) {
+      toast.error("Cannot delete the last column");
+      setColumnToDelete(null);
+      return;
+    }
+    const col = columnToDelete;
+    const remaining = columns.filter((c) => c.id !== col.id).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const target = remaining[0];
+    const snapshotCols = columns;
+    const snapshotTasks = tasks;
+    try {
+      const moving = tasks.filter((t) => resolveColumnId(t, columns) === col.id);
+      const targetCount = tasks.filter((t) => resolveColumnId(t, columns) === target.id).length;
+      for (let i = 0; i < moving.length; i++) {
+        const t = moving[i];
+        const payload = { column_id: target.id, status: target.status_key, position: targetCount + i };
+        if (typeof (db.tasks as any).move === "function") await tasksMove(t.id, payload);
+        else await db.tasks.update(t.id, payload as any);
+      }
+      await kanbanColumnsApi().delete(col.id);
+      setTasks((prev) =>
+        prev.map((t) =>
+          resolveColumnId(t, snapshotCols) === col.id
+            ? { ...t, column_id: target.id, status: target.status_key, position: targetCount + moving.findIndex((m) => m.id === t.id) }
+            : t
         )
       );
-      toast.success("Task duplicated");
+      setColumns(remaining);
+      setColumnToDelete(null);
+      toast.success("Column deleted — tasks moved to " + target.name);
     } catch (e: any) {
-      toast.error(e.message || "Failed to duplicate task");
+      setColumns(snapshotCols);
+      setTasks(snapshotTasks);
+      toast.error(e?.message || "Failed to delete column");
     }
   };
 
-  const handleUpdateTaskField = async (taskId: string, colId: string, field: string, value: string) => {
-    setSelectedTask((prev: any) => prev ? { ...prev, [field]: value } : prev);
-    setColumns(prev =>
-      prev.map(col =>
-        col.id === colId
-          ? { ...col, tasks: col.tasks.map((t: any) => t.id === taskId ? { ...t, [field]: value } : t) }
-          : col
-      )
-    );
-    try {
-      const dbField = field === 'due' ? 'due_date' : field;
-      const { error } = await supabase.from('tasks').update({ [dbField]: value } as any).eq('id', taskId);
-      if (error) throw error;
-    } catch (err) {
-      toast.error("Failed to update task");
-    }
+  // ── Detail sheet handlers ─────────────────────────────────────────────────
+  const sheetMembers = useMemo(
+    () =>
+      (teamMembers || []).map((m: any) => ({
+        profile_id: m.id,
+        profiles: { name: m.name, email: m.email, avatar_url: m.avatarUrl },
+      })),
+    [teamMembers]
+  );
+
+  const handleSheetClose = () => {
+    setSelectedTask(null);
+    // The sheet writes status/fields directly; reload once so board, list,
+    // calendar and timeline all reflect moves made inside the sheet.
+    reloadTasks();
   };
 
+  // ── Calendar helpers ──────────────────────────────────────────────────────
+  const calendarCells = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: (Date | null)[] = [];
+    for (let i = 0; i < firstDay; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(year, month, d));
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }, [calendarMonth]);
 
+  const tasksOnDate = (date: Date) => {
+    const key = date.toISOString().slice(0, 10);
+    return filteredTasks.filter((t) => t.due_date && String(t.due_date).slice(0, 10) === key);
+  };
+
+  // ── Timeline groups ───────────────────────────────────────────────────────
+  const timelineGroups = useMemo(() => {
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const day = now.getDay();
+    const endOfThisWeek = new Date(now);
+    endOfThisWeek.setDate(now.getDate() + (7 - day));
+    const endOfNextWeek = new Date(endOfThisWeek);
+    endOfNextWeek.setDate(endOfThisWeek.getDate() + 7);
+    const groups: { label: string; items: typeof allFilteredGrouped }[] = [
+      { label: "Overdue", items: [] },
+      { label: "This week", items: [] },
+      { label: "Next week", items: [] },
+      { label: "Later", items: [] },
+      { label: "No date", items: [] },
+    ];
+    for (const item of allFilteredGrouped) {
+      if (!item.task.due_date) groups[4].items.push(item);
+      else {
+        const due = new Date(item.task.due_date);
+        due.setHours(0, 0, 0, 0);
+        if (due < now) groups[0].items.push(item);
+        else if (due < endOfThisWeek) groups[1].items.push(item);
+        else if (due < endOfNextWeek) groups[2].items.push(item);
+        else groups[3].items.push(item);
+      }
+    }
+    return groups;
+  }, [allFilteredGrouped]);
+
+  const viewButton = (v: View, label: string) => (
+    <button
+      key={v}
+      onClick={() => setView(v)}
+      className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === v ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+    >
+      {label}
+    </button>
+  );
 
   return (
-    <div className="h-[calc(100vh-6rem)] flex flex-col space-y-6">
-      {rlsError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 flex items-start gap-3 shrink-0">
-          <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="text-sm font-semibold text-red-500 mb-1">Database Permission Error — Tasks RLS Policy Missing</p>
-            <p className="text-sm text-muted-foreground mb-3">Your Supabase database is missing the required Row Level Security policies for the tasks table. Click the button below to open Supabase SQL Editor with the fix pre-loaded.</p>
-            <Button
-              size="sm"
-              className="bg-red-500 hover:bg-red-600 text-white"
-              onClick={() => window.open(`https://supabase.com/dashboard/project/rfprkxtkvlvxxybqibui/sql/new?content=${encodeURIComponent(TASKS_RLS_SQL)}`, '_blank')}
-            >
-              Open Supabase SQL Editor & Fix ↗
-            </Button>
-          </div>
-          <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground shrink-0" onClick={() => setRlsError(false)}>✕</Button>
-        </div>
-      )}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="h-[calc(100vh-6rem)] flex flex-col space-y-4">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">
-            {selectedProjectName ? `${selectedProjectName} Tasks` : 'Task Board'}
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            {selectedProject ? `${selectedProject.name} Tasks` : "Task Board"}
           </h1>
-          <p className="text-muted-foreground text-lg">
-            {selectedProjectName ? `Manage tasks for ${selectedProjectName}.` : 'Manage tasks across your workflow.'}
-          </p>
+          <p className="text-muted-foreground">Manage tasks across your workflow.</p>
         </div>
-        <div className="flex items-center bg-background/50 border border-border/50 rounded-lg p-1">
-          <button onClick={() => setView('board')} className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === 'board' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Board</button>
-          <button onClick={() => setView('list')} className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === 'list' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>List</button>
-          <button onClick={() => setView('calendar')} className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === 'calendar' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Calendar</button>
-          <button onClick={() => setView('timeline')} className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === 'timeline' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Timeline</button>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="relative w-64 hidden sm:block">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input placeholder="Search tasks..." className="pl-9" />
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={projectId || ""}
+            onChange={(e) => {
+              const id = e.target.value || null;
+              setProjectId(id);
+              setSelectedProjectId(id);
+            }}
+            className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            aria-label="Select project"
+          >
+            {projects.length === 0 && <option value="">No projects</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          <div className="flex items-center bg-background/50 border border-border/50 rounded-lg p-1">
+            {viewButton("board", "Board")}
+            {viewButton("list", "List")}
+            {viewButton("calendar", "Calendar")}
+            {viewButton("timeline", "Timeline")}
           </div>
-          <Button variant="outline">
-            <Filter className="w-4 h-4 mr-2" /> Filter
-          </Button>
-          <Dialog open={isAddOpen} onOpenChange={(open) => { setIsAddOpen(open); if (!open) setAddToColumn(null); }}>
-            <DialogTrigger asChild>
-              <Button className="bg-primary hover:bg-primary/90 text-white">
-                <Plus className="w-4 h-4 mr-2" /> Add Task
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="glass text-foreground">
-              <DialogHeader>
-                <DialogTitle className="text-foreground">Create New Task</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4">
-                <div className="space-y-2">
-                  <Label>Task Title <span className="text-red-500">*</span></Label>
-                  <Input value={newTask.title} onChange={e => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Design new landing page" />
-                </div>
-                <div className="space-y-2">
-                  <Label>Project <span className="text-red-500">*</span></Label>
-                  <select
-                    value={newTask.project}
-                    onChange={e => setNewTask({ ...newTask, project: e.target.value })}
-                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <option value="">Select a project...</option>
-                    {workspaceProjects.map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                  {workspaceProjects.length === 0 && (
-                    <p className="text-xs text-amber-500">No projects found. <Link to="/projects" className="underline">Create a project first.</Link></p>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Column</Label>
-                    <select
-                      className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      value={addToColumn || newTask.column}
-                      onChange={e => setNewTask({ ...newTask, column: e.target.value })}
-                    >
-                      {columns.map(c => <option key={c.id} value={c.id} className="bg-background">{c.title}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Priority</Label>
-                    <select
-                      className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      value={newTask.priority}
-                      onChange={e => setNewTask({ ...newTask, priority: e.target.value })}
-                    >
-                      <option value="Low">Low</option>
-                      <option value="Medium">Medium</option>
-                      <option value="High">High</option>
-                      <option value="Urgent">Urgent</option>
-                    </select>
-                  </div>
-                </div>
-                <Button onClick={handleAddTask} className="w-full mt-4 bg-primary hover:bg-primary/90 text-white">Create Task</Button>
-              </div>
-            </DialogContent>
-          </Dialog>
         </div>
       </div>
 
-      {view === 'board' && (
-      <div className="flex-1 overflow-x-auto pb-4 custom-scrollbar">
-        <div className="flex gap-6 min-w-max h-full">
-          {loading ? (
-            <div className="flex-1 flex items-center justify-center text-muted-foreground">Loading board...</div>
-          ) : (
-            columns.map((column) => (
-              <div
-                key={column.id}
-                className="w-80 flex flex-col h-full bg-muted dark:bg-muted/20 rounded-[24px] p-5"
-                onDragOver={handleDragOver}
-                onDrop={(e) => handleDrop(e, column.id)}
-              >
-                <div className="flex items-center justify-between mb-5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-semibold text-foreground text-sm uppercase tracking-wider">{column.title}</h3>
-                    <Badge variant="secondary" className="bg-background text-muted-foreground border border-border">
-                      {column.tasks.length}
-                    </Badge>
-                  </div>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground">
-                    <MoreHorizontal className="w-4 h-4" />
-                  </Button>
-                </div>
+      {/* Search + filters */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-64">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input placeholder="Search tasks..." className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <Button variant={showFilters || filterPriority !== "all" || filterAssignee !== "all" ? "default" : "outline"} onClick={() => setShowFilters((s) => !s)}>
+          <Filter className="w-4 h-4 mr-2" /> Filter
+        </Button>
+        {showFilters && (
+          <>
+            <select
+              value={filterPriority}
+              onChange={(e) => setFilterPriority(e.target.value)}
+              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              aria-label="Filter by priority"
+            >
+              <option value="all">All priorities</option>
+              <option value="Low">Low</option>
+              <option value="Medium">Medium</option>
+              <option value="High">High</option>
+              <option value="Urgent">Urgent</option>
+            </select>
+            <select
+              value={filterAssignee}
+              onChange={(e) => setFilterAssignee(e.target.value)}
+              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              aria-label="Filter by assignee"
+            >
+              <option value="all">All assignees</option>
+              <option value="unassigned">Unassigned</option>
+              {(teamMembers || []).map((m: any) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+            {(filterPriority !== "all" || filterAssignee !== "all") && (
+              <Button variant="ghost" size="sm" onClick={() => { setFilterPriority("all"); setFilterAssignee("all"); }}>Clear filters</Button>
+            )}
+          </>
+        )}
+        <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId}>
+          <Plus className="w-4 h-4 mr-2" /> Add Column
+        </Button>
+      </div>
 
-                <div className="flex-1 space-y-4 overflow-y-auto custom-scrollbar pr-1">
-                  {column.tasks.map((task: any) => (
-                    <div
-                      key={task.id}
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, task.id, column.id)}
-                      onClick={() => setSelectedTask({ ...task, columnId: column.id, columnTitle: column.title })}
-                      className="p-4 rounded-[20px] bg-card border border-border shadow-[0_8px_24px_rgba(15,23,42,0.06)] dark:shadow-none hover:border-primary/50 transition-colors cursor-grab active:cursor-grabbing"
-                    >
-                      <div className="flex items-start justify-between mb-3">
-                        <Badge variant="outline" className={`text-xs font-medium border-0 px-2 py-0.5 ${
-                          task.priority === 'High' || task.priority === 'Urgent' ? 'text-red-600 bg-red-100 dark:text-red-400 dark:bg-red-400/10' :
-                          task.priority === 'Medium' ? 'text-orange-600 bg-orange-100 dark:text-orange-400 dark:bg-orange-400/10' :
-                          'text-green-600 bg-green-100 dark:text-green-400 dark:bg-green-400/10'
-                        }`}>
-                          {task.priority}
-                        </Badge>
+      {/* BOARD */}
+      {view === "board" && (
+        <div className="flex-1 overflow-x-auto pb-4">
+          {loading ? (
+            <div className="flex items-center justify-center h-40 text-muted-foreground">Loading board...</div>
+          ) : !projectId ? (
+            <div className="flex items-center justify-center h-40 text-muted-foreground">Create or select a project to see its board.</div>
+          ) : (
+            <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
+              <div className="flex gap-5 min-w-max h-full items-start">
+                {columns.map((column) => {
+                  const colTasks = tasksByColumn.get(column.id) || [];
+                  const isDoneCol = /done|complete/i.test(column.status_key);
+                  return (
+                    <div key={column.id} className="w-80 flex flex-col max-h-full bg-muted/60 rounded-3xl p-4">
+                      <div className="flex items-center justify-between mb-4 px-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <h3 className="font-semibold text-foreground text-sm uppercase tracking-wider truncate">{column.name}</h3>
+                          <Badge variant="secondary" className="bg-background text-muted-foreground border border-border">{colTasks.length}</Badge>
+                        </div>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-6 w-6 -mr-2 -mt-2 text-muted-foreground hover:text-foreground" onClick={e => e.stopPropagation()}>
+                            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground">
                               <MoreHorizontal className="w-4 h-4" />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="glass">
-                            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); setSelectedTask({ ...task, columnId: column.id, columnTitle: column.title }); }}>Open Task</DropdownMenuItem>
-                            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleDuplicateTask(task, column.id); }}>Duplicate</DropdownMenuItem>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => openCreate(column.id)}>
+                              <Plus className="w-4 h-4 mr-2" /> Add card
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { setRenameColumn(column); setRenameValue(column.name); }}>
+                              <Pencil className="w-4 h-4 mr-2" /> Rename column
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem className="text-red-500" onClick={(e) => { e.stopPropagation(); setTaskToDelete({ id: task.id, columnId: column.id, title: task.title }); }}>Delete</DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-destructive"
+                              disabled={columns.length <= 1}
+                              onClick={() => setColumnToDelete(column)}
+                            >
+                              <Trash className="w-4 h-4 mr-2" /> Delete column
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
-                      <h4 className="text-sm font-semibold text-foreground mb-1 leading-snug">{task.title}</h4>
-                      {task.project_name && (
-                        <p className="text-xs text-muted-foreground mb-3">{task.project_name}</p>
-                      )}
-
-                      <div className="flex flex-wrap gap-1.5 mb-4">
-                        {task.tags.map((tag: string) => (
-                          <Badge key={tag} variant="secondary" className="bg-muted text-muted-foreground text-[10px] px-2 py-0.5 border-0 font-medium">
-                            {tag}
-                          </Badge>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center justify-between pt-3 border-t border-border/50">
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground font-medium">
-                          {task.due && task.due !== 'No date' && (
-                            <div className="flex items-center gap-1">
-                              <CalendarIcon className="w-3.5 h-3.5" />
-                              <span>{task.due}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      <SortableContext items={colTasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+                        <ColumnBody columnId={column.id}>
+                          {colTasks.map((task) => {
+                            const a = assigneeFor(task);
+                            return (
+                              <SortableCard
+                                key={task.id}
+                                task={task}
+                                assigneeName={a.name}
+                                assigneeAvatar={a.avatar}
+                                isDone={isDoneCol}
+                                onClick={(t) => setSelectedTask(t)}
+                                onDuplicate={handleDuplicate}
+                                onDelete={(t) => setTaskToDelete(t)}
+                              />
+                            );
+                          })}
+                          <Button
+                            variant="ghost"
+                            onClick={() => openCreate(column.id)}
+                            className="w-full text-muted-foreground hover:text-foreground border border-dashed border-border/60 h-11 rounded-2xl"
+                          >
+                            <Plus className="w-4 h-4 mr-2" /> Add Card
+                          </Button>
+                        </ColumnBody>
+                      </SortableContext>
                     </div>
-                  ))}
-
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setAddToColumn(column.id);
-                      setNewTask({ title: '', priority: 'Medium', column: column.id, tags: '', project: workspaceProjects[0]?.id || '' });
-                      setIsAddOpen(true);
-                    }}
-                    className="w-full text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5 border border-dashed border-border/50 h-12 rounded-[20px]"
-                  >
-                    <Plus className="w-4 h-4 mr-2" /> Add Card
-                  </Button>
-                </div>
+                  );
+                })}
               </div>
-            ))
+              <DragOverlay>
+                {activeDragTask ? (
+                  <KanbanCard
+                    task={activeDragTask}
+                    assigneeName={assigneeFor(activeDragTask).name}
+                    assigneeAvatar={assigneeFor(activeDragTask).avatar}
+                  />
+                ) : null}
+              </DragOverlay>
+            </DndContext>
           )}
         </div>
-      </div>
       )}
 
-      {view === 'list' && (
-        <div className="flex-1 bg-card border border-border/50 rounded-xl overflow-hidden flex flex-col">
+      {/* LIST */}
+      {view === "list" && (
+        <div className="flex-1 bg-card border border-border/50 rounded-2xl overflow-hidden flex flex-col">
           <div className="p-4 border-b border-border/50 flex items-center justify-between bg-muted/20">
-            <h3 className="font-semibold">All Tasks</h3>
-            <div className="text-sm text-muted-foreground">{columns.flatMap(c => c.tasks).length} tasks</div>
+            <h3 className="font-semibold text-foreground">All Tasks</h3>
+            <span className="text-sm text-muted-foreground">{allFilteredGrouped.length} tasks</span>
           </div>
           <div className="flex-1 overflow-y-auto">
-            {columns.flatMap(c => c.tasks).length === 0 ? (
+            {allFilteredGrouped.length === 0 ? (
               <div className="p-12 text-center text-muted-foreground">No tasks found.</div>
             ) : (
-              <div className="divide-y divide-border/50">
-                {columns.flatMap(c => c.tasks).map(task => (
-                  <div key={task.id} onClick={() => setSelectedTask(task)} className="p-4 flex items-center justify-between hover:bg-muted/30 cursor-pointer transition-colors group">
-                    <div className="flex items-center gap-4">
-                      <div className={`w-3 h-3 rounded-full ${task.priority === 'Urgent' ? 'bg-red-500' : task.priority === 'High' ? 'bg-orange-500' : task.priority === 'Medium' ? 'bg-blue-500' : 'bg-slate-400'}`} />
-                      <div>
-                        <div className="font-medium text-foreground group-hover:text-primary transition-colors">{task.title}</div>
-                        <div className="text-xs text-muted-foreground mt-0.5">{task.project_name || 'No Project'}</div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-6">
-                      <Badge variant="outline">{task.column_name}</Badge>
-                      {task.due_date && <div className="text-sm text-muted-foreground flex items-center gap-1"><CalendarIcon className="w-3 h-3" /> {new Date(task.due_date).toLocaleDateString()}</div>}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <table className="w-full text-sm">
+                <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Title</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Priority</th>
+                    <th className="px-4 py-3 font-medium">Assignee</th>
+                    <th className="px-4 py-3 font-medium">Due date</th>
+                    <th className="px-4 py-3 font-medium">Tags</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {allFilteredGrouped.map(({ task, column }) => {
+                    const a = assigneeFor(task);
+                    return (
+                      <tr key={task.id} onClick={() => setSelectedTask(task)} className="hover:bg-muted/30 cursor-pointer">
+                        <td className="px-4 py-3 font-medium text-foreground">{task.title}</td>
+                        <td className="px-4 py-3"><Badge variant="outline">{column?.name || task.status}</Badge></td>
+                        <td className="px-4 py-3 text-muted-foreground">{task.priority}</td>
+                        <td className="px-4 py-3 text-muted-foreground">{a.name || "Unassigned"}</td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {task.due_date ? new Date(task.due_date).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {(task.tags || []).map((tag) => (
+                              <Badge key={tag} variant="secondary" className="text-[10px]">{tag}</Badge>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             )}
           </div>
         </div>
       )}
 
-      {view === 'calendar' && (
-        <div className="flex-1 bg-card border border-border/50 rounded-xl p-8 flex flex-col items-center justify-center text-center">
-          <CalendarIcon className="w-12 h-12 text-muted-foreground mb-4 opacity-20" />
-          <h3 className="text-lg font-semibold mb-2">Calendar View</h3>
-          <p className="text-muted-foreground max-w-md">See your tasks organized by due date on a monthly calendar.</p>
-          <Button variant="outline" className="mt-6" onClick={() => window.location.href='/calendar'}>Open Main Calendar</Button>
-        </div>
-      )}
-
-      {view === 'timeline' && (
-        <div className="flex-1 bg-card border border-border/50 rounded-xl p-8 flex flex-col items-center justify-center text-center">
-          <AlertCircle className="w-12 h-12 text-muted-foreground mb-4 opacity-20" />
-          <h3 className="text-lg font-semibold mb-2">Timeline View</h3>
-          <p className="text-muted-foreground max-w-md">Gantt chart and timeline views are coming in a future update.</p>
-        </div>
-      )}
-      <Sheet open={!!selectedTask} onOpenChange={(open) => !open && setSelectedTask(null)}>
-        <SheetContent className="w-full sm:max-w-4xl border-l border-border bg-background p-0 overflow-y-auto">
-          {selectedTask && (
-            <div className="flex flex-col h-full md:flex-row">
-              <div className="flex-1 flex flex-col border-r border-border/50">
-                <div className="p-6 border-b border-border/50">
-                  <div className="flex items-center justify-between mb-4">
-                    <Badge variant="outline" className="bg-background/50 border-border/50 text-muted-foreground">
-                      {selectedTask.project_name || 'No Project'}
-                    </Badge>
-                    <div className="flex items-center gap-2">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
-                            <MoreHorizontal className="w-4 h-4 text-muted-foreground" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="glass">
-                          <DropdownMenuItem onClick={() => handleDuplicateTask(selectedTask, selectedTask.columnId)}><Copy className="w-4 h-4 mr-2" /> Duplicate</DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-red-500" onClick={() => setTaskToDelete({ id: selectedTask.id, columnId: selectedTask.columnId, title: selectedTask.title })}><Trash className="w-4 h-4 mr-2" /> Delete</DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
-                  
-                  <input 
-                    type="text" 
-                    value={selectedTask.title} 
-                    onChange={(e) => handleUpdateTaskField(selectedTask.id, selectedTask.columnId, 'title', e.target.value)}
-                    className="w-full bg-transparent text-2xl font-bold text-foreground border-none outline-none focus:ring-0 p-0 mb-4"
-                  />
-
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div className="space-y-1">
-                      <span className="text-muted-foreground text-xs font-medium">Status</span>
-                      <select 
-                        className="w-full bg-background border border-input rounded-md h-8 px-2 text-foreground focus:outline-none focus:border-primary transition-colors"
-                        value={selectedTask.columnId}
-                        onChange={(e) => {
-                          const targetColId = e.target.value;
-                          if (targetColId !== selectedTask.columnId) {
-                            const targetCol = columns.find(c => c.id === targetColId);
-                            setColumns(prev => 
-                              prev.map(col => {
-                                if (col.id === selectedTask.columnId) return { ...col, tasks: col.tasks.filter((t: any) => t.id !== selectedTask.id) };
-                                if (col.id === targetColId) return { ...col, tasks: [...col.tasks, { ...selectedTask, status: targetCol?.dbName || targetCol?.title }] };
-                                return col;
-                              })
-                            );
-                            setSelectedTask({ ...selectedTask, columnId: targetColId, columnTitle: targetCol?.title });
-                            supabase.from('tasks').update({ status: targetCol?.dbName || targetCol?.title }).eq('id', selectedTask.id).then(({ error }) => {
-                              if (error) { toast.error("Failed to move task"); loadKanban(); }
-                            });
-                          }
-                        }}
-                      >
-                        {columns.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-muted-foreground text-xs font-medium">Priority</span>
-                      <select 
-                        value={selectedTask.priority} 
-                        onChange={(e) => handleUpdateTaskField(selectedTask.id, selectedTask.columnId, 'priority', e.target.value)}
-                        className="w-full bg-background border border-input rounded-md h-8 px-2 text-foreground focus:outline-none focus:border-primary transition-colors"
-                      >
-                        <option value="Low">Low</option>
-                        <option value="Medium">Medium</option>
-                        <option value="High">High</option>
-                        <option value="Urgent">Urgent</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-muted-foreground text-xs font-medium">Due Date</span>
-                      <input 
-                        type="date" 
-                        value={selectedTask.due_date ? new Date(selectedTask.due_date).toISOString().split('T')[0] : ''} 
-                        onChange={(e) => handleUpdateTaskField(selectedTask.id, selectedTask.columnId, 'due_date', e.target.value)}
-                        className="flex h-8 w-full rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-colors"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-muted-foreground text-xs font-medium">Project</span>
-                      <div className="h-8 flex items-center text-xs text-muted-foreground px-2 bg-muted border border-border rounded-md truncate">
-                        {selectedTask.project_name || 'No project'}
+      {/* CALENDAR */}
+      {view === "calendar" && (
+        <div className="flex-1 bg-card border border-border/50 rounded-2xl p-5 overflow-y-auto">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-foreground">
+              {calendarMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+            </h3>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="icon" onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))}>
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => { const d = new Date(); setCalendarMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }}>Today</Button>
+              <Button variant="outline" size="icon" onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))}>
+                <ChevronRight className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-7 gap-px bg-border/50 rounded-xl overflow-hidden border border-border/50">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+              <div key={d} className="bg-muted/40 px-2 py-2 text-xs font-semibold text-muted-foreground text-center">{d}</div>
+            ))}
+            {calendarCells.map((date, i) => {
+              const dayTasks = date ? tasksOnDate(date) : [];
+              const isToday = date && date.toDateString() === new Date().toDateString();
+              return (
+                <div key={i} className={`bg-background min-h-[96px] p-1.5 ${!date ? "bg-muted/20" : ""}`}>
+                  {date && (
+                    <>
+                      <div className={`text-xs font-medium mb-1 ${isToday ? "text-primary" : "text-muted-foreground"}`}>{date.getDate()}</div>
+                      <div className="space-y-1">
+                        {dayTasks.slice(0, 3).map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => setSelectedTask(t)}
+                            className="w-full text-left text-[11px] leading-tight px-1.5 py-1 rounded-md bg-primary/10 text-foreground hover:bg-primary/20 truncate"
+                          >
+                            {t.title}
+                          </button>
+                        ))}
+                        {dayTasks.length > 3 && <div className="text-[10px] text-muted-foreground px-1">+{dayTasks.length - 3} more</div>}
                       </div>
-                    </div>
-                  </div>
+                    </>
+                  )}
                 </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground mt-3 flex items-center gap-1">
+            <CalendarIcon className="w-3.5 h-3.5" /> Tasks are placed on their due date. Click a task to open it.
+          </p>
+        </div>
+      )}
 
-                <div className="p-6 space-y-8 flex-1">
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-medium text-foreground flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 text-muted-foreground" /> Description
-                    </h3>
-                    <Textarea 
-                      value={selectedTask.description || ''} 
-                      onChange={(e) => handleUpdateTaskField(selectedTask.id, selectedTask.columnId, 'description', e.target.value)}
-                      placeholder="Add a more detailed description..."
-                      className="min-h-[100px] resize-none focus:border-primary"
-                    />
-                  </div>
-                  
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-medium text-foreground flex items-center gap-2">
-                      <CheckSquare className="w-4 h-4 text-muted-foreground" /> Full Details
-                    </h3>
-                    <div className="p-4 rounded-xl bg-card border border-border text-center">
-                      <p className="text-sm text-muted-foreground mb-4">View subtasks, comments and full activity in the Tasks view.</p>
-                      <Button variant="outline" size="sm" onClick={() => window.location.href = '/tasks'}>
-                        Open Tasks View
-                      </Button>
-                    </div>
-                  </div>
+      {/* TIMELINE */}
+      {view === "timeline" && (
+        <div className="flex-1 overflow-y-auto space-y-4 pb-4">
+          {timelineGroups.map((group) => (
+            <div key={group.label} className="bg-card border border-border/50 rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 bg-muted/20 border-b border-border/50 flex items-center justify-between">
+                <h3 className={`font-semibold text-sm ${group.label === "Overdue" ? "text-destructive" : "text-foreground"}`}>{group.label}</h3>
+                <Badge variant="secondary">{group.items.length}</Badge>
+              </div>
+              {group.items.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">No tasks.</p>
+              ) : (
+                <div className="divide-y divide-border/50">
+                  {group.items.map(({ task, column }) => (
+                    <button key={task.id} onClick={() => setSelectedTask(task)} className="w-full text-left px-4 py-3 hover:bg-muted/30 flex items-center justify-between gap-4">
+                      <span className="min-w-0">
+                        <span className="block font-medium text-foreground truncate">{task.title}</span>
+                        <span className="block text-xs text-muted-foreground">{column?.name || task.status} · {task.priority}</span>
+                      </span>
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {task.due_date ? new Date(task.due_date).toLocaleDateString() : "No date"}
+                      </span>
+                    </button>
+                  ))}
                 </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Create task dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Create Task</DialogTitle></DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div className="space-y-2">
+              <Label>Title *</Label>
+              <Input value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="Task title" />
+            </div>
+            <div className="space-y-2">
+              <Label>Description</Label>
+              <Textarea value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} placeholder="Optional description" />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Priority</Label>
+                <select value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  <option value="Low">Low</option>
+                  <option value="Medium">Medium</option>
+                  <option value="High">High</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label>Assignee</Label>
+                <select value={newTask.assignee_id} onChange={(e) => setNewTask({ ...newTask, assignee_id: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  <option value="">Unassigned</option>
+                  {(teamMembers || []).map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label>Due date</Label>
+                <Input type="date" value={newTask.due_date} onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value })} />
+              </div>
+              <div className="space-y-2">
+                <Label>Tags (comma separated)</Label>
+                <Input value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="design, urgent" />
               </div>
             </div>
-          )}
-        </SheetContent>
-      </Sheet>
-      
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button onClick={handleCreateTask}>Create Task</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add column dialog */}
+      <Dialog open={addColumnOpen} onOpenChange={setAddColumnOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Add Column</DialogTitle></DialogHeader>
+          <div className="space-y-2 pt-2">
+            <Label>Column name</Label>
+            <Input value={newColumnName} onChange={(e) => setNewColumnName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleAddColumn()} placeholder="e.g. Blocked" />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAddColumnOpen(false)}>Cancel</Button>
+            <Button onClick={handleAddColumn}>Add Column</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename column dialog */}
+      <Dialog open={!!renameColumn} onOpenChange={(open) => !open && setRenameColumn(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Rename Column</DialogTitle></DialogHeader>
+          <div className="space-y-2 pt-2">
+            <Label>Column name</Label>
+            <Input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleRenameColumn()} />
+            <p className="text-xs text-muted-foreground">All tasks in this column will have their status updated to the new name.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameColumn(null)}>Cancel</Button>
+            <Button onClick={handleRenameColumn}>Rename</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete column confirm */}
+      <AlertDialog open={!!columnToDelete} onOpenChange={(open) => !open && setColumnToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete column “{columnToDelete?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tasks in this column will be moved to the first remaining column. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDeleteColumn} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">Delete column</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete task confirm */}
       <AlertDialog open={!!taskToDelete} onOpenChange={(open) => !open && setTaskToDelete(null)}>
-        <AlertDialogContent className="glass text-foreground">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Task</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete "{taskToDelete?.title || 'this task'}"? This action cannot be undone.
-            </AlertDialogDescription>
+            <AlertDialogDescription>Are you sure you want to delete “{taskToDelete?.title}”? This action cannot be undone.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -733,6 +1135,23 @@ export default function Kanban() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Shared detail sheet */}
+      {selectedTask && (
+        <TaskDetailSheet
+          task={selectedTask}
+          onClose={handleSheetClose}
+          onUpdate={(updated: any) => {
+            setSelectedTask(updated);
+            setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)));
+          }}
+          onDelete={(task: any) => setTaskToDelete(task)}
+          onDuplicate={(task: any) => handleDuplicate(task)}
+          workspaceMembers={sheetMembers}
+          activeWorkspace={activeWorkspace}
+          userProfile={userProfile}
+        />
+      )}
     </div>
   );
 }
