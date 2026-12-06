@@ -18,6 +18,22 @@ def open_conversion(page, row):
 
 
 
+def check_file_attachment_entry(page, chat):
+    page.get_by_role("button", name="Files", exact=True).click()
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="Attach to message", exact=True).click()
+    source = {"name": f"{chat}-draft-fixture.txt", "mimeType": "text/plain", "buffer": b"Demo only"}
+    chooser.value.set_files(source)
+    expect(page.get_by_text(source["name"], exact=False)).to_be_visible()
+    row = '[id^="channel-message-"]' if chat == "channel" else '[id^="dm-"]'
+    expect(page.locator(row).filter(has_text=source["name"])).to_have_count(0)
+    page.get_by_role("button", name="Send channel message" if chat == "channel" else "Send direct message", exact=True).click()
+    expect(page.locator(row).filter(has_text=source["name"])).to_be_visible()
+    page.get_by_role("button", name="Files", exact=True).click()
+    expect(page.get_by_role("link", name=source["name"], exact=False)).to_be_visible()
+    page.get_by_role("button", name="Chat", exact=True).click()
+
+
 def check_workspace_task_entry(page, base):
     return_url = page.url
     page.get_by_role("button", name="Tasks", exact=True).click()
@@ -91,6 +107,7 @@ def exercise(browser, base, width):
     expect(public_row).to_be_visible()
     assert parse_qs(page.url.split("?", 1)[1]).get("msg"), page.url
     check_workspace_task_entry(page, base)
+    check_file_attachment_entry(page, "channel")
 
     page.goto(base + "messages")
     page.get_by_role("button", name="New direct message", exact=True).click()
@@ -142,6 +159,7 @@ def exercise(browser, base, width):
     expect(private_row).to_be_visible()
     assert parse_qs(page.url.split("?", 1)[1]).get("msg"), page.url
     check_workspace_task_entry(page, base)
+    check_file_attachment_entry(page, "dm")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
     print(f"{width}px: public and DM hand-offs, reload, source navigation, one scoped assignment alert and private link isolation PASS", flush=True)

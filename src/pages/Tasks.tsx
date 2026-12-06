@@ -1,3 +1,7 @@
+import { WorkRequestForm } from "@/components/tasks/WorkRequestForm";
+import { taskAccess } from "@/lib/taskAccess";
+import { isProjectVisible as canOpenProject } from "@/lib/projectAccess";
+import { backendMode } from "@/lib/backend";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { addTaskTemplateNotes, taskTemplates } from "@/lib/taskTemplates";
@@ -71,7 +75,7 @@ function formatDueDate(dueDate: any): string {
 
 export default function Tasks() {
   const reduceMotion = useReducedMotion();
-  const { activeWorkspace, userProfile, userRole, teamMembers } = useWorkspace();
+  const { activeWorkspace, userProfile, userRole, rolePermissions, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const scope = params.get("scope") || "all";
   const [preferredLayout, setPreferredLayout] = useState(readTaskLayout);
@@ -354,6 +358,10 @@ export default function Tasks() {
     profiles: { name: m.name, email: m.email },
   }));
 
+  const requestAccess = taskAccess(userRole, rolePermissions[userRole]);
+  const assignedProjects = tasks.filter(task => task.assignee_id === userProfile?.id).map(task => task.project_id);
+  const requestProjects = projects.filter(project => !project.is_archived &&
+    !!project.id && canOpenProject(project, userProfile.id, requestAccess.viewAll, assignedProjects));
   const shownTaskCount = Math.min(filteredTasks.length, visibleTaskLimit);
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
@@ -504,6 +512,10 @@ export default function Tasks() {
           <Button variant="outline" className="rounded-full" aria-expanded={showFilters} aria-controls="task-filters" onClick={() => setShowFilters(!showFilters)}>
             <SlidersHorizontal className="h-4 w-4 sm:mr-2" /><span className="sr-only sm:not-sr-only">Filters</span>{advancedCount > 0 ? ` (${advancedCount})` : ""}
           </Button>
+          {backendMode === "local" && loadedWorkspaceId === activeWorkspaceId && activeWorkspaceId &&
+            requestAccess.create && requestProjects.length > 0 &&
+            <WorkRequestForm key={activeWorkspaceId} workspaceId={activeWorkspaceId}
+              projects={requestProjects} preferredProject={projectFilter} onCreated={loadTasks} />}
           <Button variant="ghost" size="sm" className="shrink-0 rounded-full px-2 sm:px-3" asChild><Link aria-label="Task board" to={projectFilter === "All" ? "/kanban" : `/kanban?project=${encodeURIComponent(projectFilter)}`}><span className="hidden sm:inline">Task </span>Board <ArrowRight aria-hidden className="ml-1 h-4 w-4" /></Link></Button>
 
         </div>

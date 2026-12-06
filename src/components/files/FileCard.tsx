@@ -92,10 +92,9 @@ export default function FileCard({ file, allFolders, onPreview, onDownload, onRe
   const displayUrl = useDisplayUrl(file.storagePath ?? file.url);
 
   return (
-    <Card className="group overflow-hidden hover:border-primary/40 transition-all cursor-pointer flex flex-col">
+    <Card className="group overflow-hidden hover:border-primary/40 transition-all flex flex-col">
       <div
         className={`relative h-28 flex items-center justify-center ${bg} overflow-hidden`}
-        onClick={canPreview ? onPreview : undefined}
       >
         {isImage && displayUrl ? (
           <img src={displayUrl} alt={file.name} className="w-full h-full object-cover" />
@@ -103,9 +102,16 @@ export default function FileCard({ file, allFolders, onPreview, onDownload, onRe
           <Icon className={`w-10 h-10 ${color}`} />
         )}
         {canPreview && (
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-            <Eye className="w-6 h-6 text-white" />
-          </div>
+          <button
+            type="button"
+            aria-label={`Preview ${file.name}`}
+            onClick={onPreview}
+            className="absolute inset-0 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span aria-hidden="true" className="self-end ml-auto m-2 rounded-full bg-black/70 p-1.5 text-white [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity">
+              <Eye className="w-4 h-4 text-white" />
+            </span>
+          </button>
         )}
       </div>
       <div className="p-2.5 flex items-start justify-between gap-1">

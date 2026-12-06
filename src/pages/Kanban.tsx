@@ -1,3 +1,4 @@
+import { localDateKey, taskDateLocal } from "@/lib/taskStatus";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -43,6 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -174,6 +176,7 @@ export default function Kanban() {
   const [columns, setColumns] = useState<Column[]>([]);
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [loading, setLoading] = useState(true);
+  const [creatingTask, setCreatingTask] = useState(false);
   const [view, setView] = useState<View>("board");
 
   const [search, setSearch] = useState("");
@@ -506,6 +509,7 @@ export default function Kanban() {
   };
 
   const handleCreateTask = async () => {
+    if (creatingTask) return;
     if (!newTask.title.trim()) return toast.error("Task title is required");
     if (!projectId || !workspaceId) return toast.error("Select a project first");
     const col = columns.find((c) => c.id === createColumnId) || columns[0];
@@ -515,6 +519,7 @@ export default function Kanban() {
     const endPosition = tasks.filter((t) => resolveColumnId(t, columns) === col.id).length;
     void position;
     const tags = newTask.tags.split(",").map((s) => s.trim()).filter(Boolean);
+    setCreatingTask(true);
     try {
       const created = await db.tasks.create({
         title: newTask.title.trim(),
@@ -536,6 +541,8 @@ export default function Kanban() {
       toast.success("Task created");
     } catch (e: any) {
       toast.error(e?.message || "Failed to create task");
+    } finally {
+      setCreatingTask(false);
     }
   };
 
@@ -609,11 +616,9 @@ export default function Kanban() {
     if (!name) return toast.error("Column name is required");
     const col = renameColumn;
     try {
-      await kanbanColumnsApi().update(col.id, { name, status_key: name });
-      const colTasks = tasks.filter((t) => resolveColumnId(t, columns) === col.id);
-      await Promise.all(colTasks.map((t) => db.tasks.update(t.id, { status: name } as any)));
-      setColumns((prev) => prev.map((c) => (c.id === col.id ? { ...c, name, status_key: name } : c)));
-      setTasks((prev) => prev.map((t) => (resolveColumnId(t, columns) === col.id ? { ...t, status: name } : t)));
+      // A display name is independent from the status used by the Review queue.
+      await kanbanColumnsApi().update(col.id, { name });
+      setColumns((prev) => prev.map((c) => (c.id === col.id ? { ...c, name } : c)));
       setRenameColumn(null);
       toast.success("Column renamed");
     } catch (e: any) {
@@ -691,8 +696,8 @@ export default function Kanban() {
   }, [calendarMonth]);
 
   const tasksOnDate = (date: Date) => {
-    const key = date.toISOString().slice(0, 10);
-    return filteredTasks.filter((t) => t.due_date && String(t.due_date).slice(0, 10) === key);
+    const key = localDateKey(date);
+    return filteredTasks.filter((t) => t.due_date && localDateKey(taskDateLocal(t.due_date)) === key);
   };
 
   // ── Timeline groups ───────────────────────────────────────────────────────
@@ -714,7 +719,7 @@ export default function Kanban() {
     for (const item of allFilteredGrouped) {
       if (!item.task.due_date) groups[4].items.push(item);
       else {
-        const due = new Date(item.task.due_date);
+        const due = taskDateLocal(item.task.due_date);
         due.setHours(0, 0, 0, 0);
         if (due < now) groups[0].items.push(item);
         else if (due < endOfThisWeek) groups[1].items.push(item);
@@ -728,6 +733,7 @@ export default function Kanban() {
   const viewButton = (v: View, label: string) => (
     <button
       key={v}
+      aria-pressed={view === v}
       onClick={() => setView(v)}
       className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === v ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
     >
@@ -812,6 +818,9 @@ export default function Kanban() {
             )}
           </>
         )}
+        {view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || !columns[0]}>
+          <Plus aria-hidden className="w-4 h-4 mr-2" /> New task
+        </Button>}
         <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId}>
           <Plus className="w-4 h-4 mr-2" /> Add Column
         </Button>
@@ -932,12 +941,14 @@ export default function Kanban() {
                     const a = assigneeFor(task);
                     return (
                       <tr key={task.id} onClick={() => setSelectedTask(task)} className="hover:bg-muted/30 cursor-pointer">
-                        <td className="px-4 py-3 font-medium text-foreground">{task.title}</td>
+                        <td className="px-4 py-3 font-medium text-foreground">
+                          <button type="button" className="rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-primary" onClick={(event) => { event.stopPropagation(); setSelectedTask(task); }}>{task.title}</button>
+                        </td>
                         <td className="px-4 py-3"><Badge variant="outline">{column?.name || task.status}</Badge></td>
                         <td className="px-4 py-3 text-muted-foreground">{task.priority}</td>
                         <td className="px-4 py-3 text-muted-foreground">{a.name || "Unassigned"}</td>
                         <td className="px-4 py-3 text-muted-foreground">
-                          {task.due_date ? new Date(task.due_date).toLocaleDateString() : "—"}
+                          {task.due_date ? taskDateLocal(task.due_date).toLocaleDateString() : "—"}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-1">
@@ -981,7 +992,7 @@ export default function Kanban() {
               const dayTasks = date ? tasksOnDate(date) : [];
               const isToday = date && date.toDateString() === new Date().toDateString();
               return (
-                <div key={i} className={`bg-background min-h-[96px] p-1.5 ${!date ? "bg-muted/20" : ""}`}>
+                <div key={i} data-board-day={date ? localDateKey(date) : undefined} className={`bg-background min-w-0 min-h-[96px] p-1.5 ${!date ? "bg-muted/20" : ""}`}>
                   {date && (
                     <>
                       <div className={`text-xs font-medium mb-1 ${isToday ? "text-primary" : "text-muted-foreground"}`}>{date.getDate()}</div>
@@ -995,7 +1006,14 @@ export default function Kanban() {
                             {t.title}
                           </button>
                         ))}
-                        {dayTasks.length > 3 && <div className="text-[10px] text-muted-foreground px-1">+{dayTasks.length - 3} more</div>}
+                        {dayTasks.length > 3 && <details>
+                          <summary className="cursor-pointer text-[10px] text-muted-foreground px-1">+{dayTasks.length - 3} more</summary>
+                          <ul className="mt-1 space-y-1">
+                            {dayTasks.slice(3).map((t) => <li key={t.id}>
+                              <button type="button" onClick={() => setSelectedTask(t)} className="w-full text-left text-[11px] leading-tight px-1.5 py-1 rounded-md bg-primary/10 text-foreground hover:bg-primary/20 truncate">{t.title}</button>
+                            </li>)}
+                          </ul>
+                        </details>}
                       </div>
                     </>
                   )}
@@ -1029,7 +1047,7 @@ export default function Kanban() {
                         <span className="block text-xs text-muted-foreground">{column?.name || task.status} · {task.priority}</span>
                       </span>
                       <span className="text-xs text-muted-foreground shrink-0">
-                        {task.due_date ? new Date(task.due_date).toLocaleDateString() : "No date"}
+                        {task.due_date ? taskDateLocal(task.due_date).toLocaleDateString() : "No date"}
                       </span>
                     </button>
                   ))}
@@ -1041,22 +1059,22 @@ export default function Kanban() {
       )}
 
       {/* Create task dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog open={createOpen} onOpenChange={(open) => { if (!creatingTask) setCreateOpen(open); }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Create Task</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Create Task</DialogTitle><DialogDescription>Add a task to this project board.</DialogDescription></DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-2">
-              <Label>Title *</Label>
-              <Input value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="Task title" />
+              <Label htmlFor="board-task-title">Title *</Label>
+              <Input id="board-task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="Task title" />
             </div>
             <div className="space-y-2">
-              <Label>Description</Label>
-              <Textarea value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} placeholder="Optional description" />
+              <Label htmlFor="board-task-description">Description</Label>
+              <Textarea id="board-task-description" value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} placeholder="Optional description" />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Priority</Label>
-                <select value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                <Label htmlFor="board-task-priority">Priority</Label>
+                <select id="board-task-priority" value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
                   <option value="Low">Low</option>
                   <option value="Medium">Medium</option>
                   <option value="High">High</option>
@@ -1064,25 +1082,25 @@ export default function Kanban() {
                 </select>
               </div>
               <div className="space-y-2">
-                <Label>Assignee</Label>
-                <select value={newTask.assignee_id} onChange={(e) => setNewTask({ ...newTask, assignee_id: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                <Label htmlFor="board-task-assignee_id">Assignee</Label>
+                <select id="board-task-assignee_id" value={newTask.assignee_id} onChange={(e) => setNewTask({ ...newTask, assignee_id: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
                   <option value="">Unassigned</option>
                   {(teamMembers || []).map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
                 </select>
               </div>
               <div className="space-y-2">
-                <Label>Due date</Label>
-                <Input type="date" value={newTask.due_date} onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value })} />
+                <Label htmlFor="board-task-due_date">Due date</Label>
+                <Input id="board-task-due_date" type="date" value={newTask.due_date} onChange={(e) => setNewTask({ ...newTask, due_date: e.target.value })} />
               </div>
               <div className="space-y-2">
-                <Label>Tags (comma separated)</Label>
-                <Input value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="design, urgent" />
+                <Label htmlFor="board-task-tags">Tags (comma separated)</Label>
+                <Input id="board-task-tags" value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="design, urgent" />
               </div>
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateTask}>Create Task</Button>
+            <Button onClick={handleCreateTask} disabled={creatingTask}>{creatingTask ? "Creating…" : "Create Task"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

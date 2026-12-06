@@ -1,3 +1,7 @@
+import { newReplyCount, newestReply } from "@/components/chat/followedThreads";
+import { useFollowedThreads } from "@/components/chat/useFollowedThreads";
+import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
+import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
 import { ChannelThreadDrawer } from "@/components/chat/ChannelThreadDrawer";
 import { indexThreads } from "@/components/chat/channelThread";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
@@ -118,7 +122,11 @@ export default function Channels() {
       const map = new Map(prev.map((x: any) => [x.id, x]));
       for (const raw of incoming) {
         const f = raw && raw.content !== undefined && raw.user_id !== undefined && !raw.avatar ? formatMsg(raw) : raw;
-        if (f && f.id) map.set(f.id, { ...map.get(f.id), ...f });
+        if (f && f.id) {
+          const existing = map.get(f.id);
+          // Message realtime/edit payloads lack embedded reactions.
+          map.set(f.id, { ...existing, ...f, reactions: raw.message_reactions ?? raw.reactions ?? existing?.reactions ?? [] });
+        }
       }
       return Array.from(map.values()).sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
     });
@@ -335,10 +343,25 @@ export default function Channels() {
 
   const myPref = activeChat?.channel_members?.find((m: any) => m.user_id === currentUser?.id)?.notification_pref;
   const currentNotif = activeChat ? (channelNotifications[activeChat.id] || myPref || 'mentions') : 'mentions';
+  const reactionUser = currentUser?.id === userProfile?.id ? currentUser?.id : undefined;
+  const follows = useFollowedThreads(activeWorkspace?.id, activeChat?.id, reactionUser);
   const activeMessages = messages;
   const threadIndex = useMemo(() => indexThreads(activeMessages), [activeMessages]);
   const activeThread = thread && thread.workspaceId === activeWorkspace?.id && thread.channelId === activeChat?.id && showChannel
     ? threadIndex.byId.get(thread.rootId) : null;
+  const followedHere = Object.entries(follows.rows).map(([rootId, mark]) => {
+    const root = threadIndex.byId.get(rootId);
+    const replies = threadIndex.repliesByRoot.get(rootId) ?? [];
+    return { rootId, root, unread: newReplyCount(replies, mark, reactionUser), newest: newestReply(replies).time };
+  }).sort((a, b) => b.unread - a.unread || b.newest - a.newest);
+  const followedUnread = followedHere.reduce((count, entry) => count + entry.unread, 0);
+  const openRootId = activeThread?.id;
+  const openNewest = newestReply(openRootId ? threadIndex.repliesByRoot.get(openRootId) ?? [] : []);
+  const saveFollow = follows.save;
+  useEffect(() => {
+    if (openRootId) saveFollow(openRootId, { time: openNewest.time, id: openNewest.id });
+  }, [openRootId, openNewest.time, openNewest.id, saveFollow]);
+
   useEffect(() => {
     threadRequest.current += 1;
     setThread(null);
@@ -355,7 +378,7 @@ export default function Channels() {
   const shownMessages = messageQuery ? messageMatches.slice(-messageLimit) : activeMessages.slice(transcriptStart, transcriptEnd);
 
   const [newMessage, setNewMessage] = useState("");
-  const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'reports'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'following' | 'tasks' | 'files' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
       db.tasks.listWorkspaceTasks(activeWorkspace.id).then((t: any) => setWorkspaceTasks(t || [])).catch(console.error);
@@ -595,33 +618,50 @@ export default function Channels() {
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image' = 'file') => {
     const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+    const channelId = activeChat?.id;
+    const workspaceId = activeWorkspace?.id;
+    e.target.value = "";
+    if (!files.length || !channelId || !workspaceId) return;
+    if (files.length > 1 || attachments.length > 0) {
+      toast.info("One attachment per message. Send or remove your current attachment first.");
+      return;
+    }
 
     try {
       toast.info(`Uploading ${files.length} file(s)...`);
       const newAttachments = [];
       for (const file of files) {
-        const filePath = messageAttachmentPath(activeWorkspace!.id, activeChat?.id ?? 'channel', uniqueFileName(file.name));
+        const filePath = messageAttachmentPath(workspaceId, channelId, uniqueFileName(file.name));
         const { path, url } = await uploadFile(filePath, file, { upsert: false });
         newAttachments.push({ name: file.name, type: type, url, path });
       }
+      if (activeChannelId.current !== channelId || currentWorkspaceId.current !== workspaceId) return;
       setAttachments(prev => [...prev, ...newAttachments]);
-      toast.success("Files uploaded");
+      setActiveTab("chat");
+      toast.success("Files attached. Send your message to share them.");
     } catch (error: any) {
       console.error('Channel file upload error:', error);
       toast.error("Upload failed: " + (error.message || "Unknown error"));
     }
   };
 
-  const handleAddReaction = async (msgId: string, emoji: string) => {
-    if (!currentUser) return;
-    try {
-      await db.messages.addReaction(msgId, emoji);
-      if (activeChat) loadMessages(activeChat.id);
-    } catch (error: any) {
-      console.error("Failed to add reaction:", error);
-    }
-  };
+  const reactionActions = useMessageReactionActions({
+    workspaceId: activeWorkspace?.id,
+    channelId: activeChat?.id,
+    userId: reactionUser,
+  }, (id, emoji, userId, row) => {
+    setMessages((previous) => previous.map((message) => message.id === id ? {
+      ...message,
+      reactions: [...(message.reactions ?? []).filter((item: { emoji: string; user_id: string }) => item.emoji !== emoji || item.user_id !== userId),
+        ...(row ? [row] : [])],
+    } : message));
+  });
+  const reactionProps = (message: { id: string; reactions?: { emoji: string; user_id: string }[] }) => ({
+    reactions: message.reactions ?? [],
+    userId: reactionUser,
+    pending: reactionActions.pending(message.id),
+    onChange: (emoji: string, enabled: boolean) => reactionActions.change(message.id, emoji, enabled),
+  });
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
   const openChannel = (channel: any) => {
@@ -678,6 +718,7 @@ export default function Channels() {
 
   return (
     <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
+      <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside aria-label="Channel list" className={`${showChannel && activeChat ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col bg-sidebar border-border/50 xl:w-64 xl:flex-none xl:border-r`}>
           <div className="border-b border-border/50 p-4">
@@ -842,6 +883,9 @@ export default function Channels() {
               </div>}
               <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
                 <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
+                {follows.enabled && <button onClick={() => setActiveTab("following")} aria-pressed={activeTab === "following"} className={`h-full shrink-0 whitespace-nowrap text-sm font-semibold ${activeTab === "following" ? "border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"}`}>
+                  Following{followedUnread > 0 && <span className="ml-1 rounded-full bg-primary/10 px-1.5 text-xs text-primary">{followedUnread} new</span>}
+                </button>}
                 <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
                 <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
                 <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
@@ -921,39 +965,12 @@ export default function Channels() {
                             {threadIndex.repliesByRoot.get(msg.id)?.length === 1 ? "1 reply" : `${threadIndex.repliesByRoot.get(msg.id)?.length} replies`}
                           </Button>
                         )}
-                        {msg.reactions && msg.reactions.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-1 px-1">
-                            {Object.entries(
-                              msg.reactions.reduce((acc: any, curr: any) => {
-                                acc[curr.emoji] = (acc[curr.emoji] || 0) + 1;
-                                return acc;
-                              }, {})
-                            ).map(([emoji, count]: any) => (
-                              <button 
-                                key={emoji}
-                                onClick={() => handleAddReaction(msg.id, emoji)}
-                                className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 border border-border/50 hover:bg-primary/10 hover:border-primary/30 transition-colors text-xs"
-                              >
-                                <span>{emoji}</span>
-                                <span className="text-muted-foreground">{count}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        <MessageReactionChips {...reactionProps(msg)} />
                       </div>
                       
                       {/* Hover Actions */}
                       <div className="absolute right-0 top-0 opacity-100 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Smile className="h-4 w-4" /></Button>
-                          </PopoverTrigger>
-                          <PopoverContent side="top" align="end" className="w-auto p-2 flex gap-1 rounded-xl">
-                            {emojis.map(e => (
-                              <button key={e} onClick={() => handleAddReaction(msg.id, e)} className="w-8 h-8 flex items-center justify-center hover:bg-muted rounded-lg text-lg transition-colors">{e}</button>
-                            ))}
-                          </PopoverContent>
-                        </Popover>
+                        <MessageReactionPicker {...reactionProps(msg)} />
                         <Button aria-label="Reply in channel" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
                         <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
@@ -1010,7 +1027,7 @@ export default function Channels() {
                       {attachments.map((att, i) => (
                         <div key={i} className="flex items-center gap-1 bg-muted rounded-lg px-2 py-1 text-xs">
                           <span>📎 {att.name}</span>
-                          <button onClick={() => setAttachments(attachments.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive ml-1"><X className="w-3 h-3" /></button>
+                          <button type="button" aria-label={`Remove attachment ${att.name}`} onClick={() => setAttachments(current => current.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive ml-1"><X className="w-3 h-3" /></button>
                         </div>
                       ))}
                     </div>
@@ -1065,7 +1082,6 @@ export default function Channels() {
                       <div className="flex items-center gap-0.5">
                         {recordingState === 'idle' && (
                           <>
-                            <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(e) => handleFileUpload(e, 'file')} />
                             <input type="file" multiple accept="image/*" ref={imageInputRef} className="hidden" onChange={(e) => handleFileUpload(e, 'image')} />
                             
                             <DropdownMenu>
@@ -1121,6 +1137,22 @@ export default function Channels() {
               </>
             )}
 
+            {activeTab === "following" && (
+              <section aria-label="Followed threads" className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-background p-4 sm:p-6">
+                <h3 className="text-lg font-semibold">Followed threads</h3>
+                <p className="text-sm text-muted-foreground">Follow threads in this channel to find new replies here. Follows stay in this browser; they don’t send push alerts.</p>
+                {followedHere.length ? <ul className="space-y-2">{followedHere.map(({ rootId, root, unread }) => (
+                  <li key={rootId} className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2">
+                    {root ? <Button variant="ghost" className="h-auto min-h-10 min-w-0 flex-1 justify-start gap-2 rounded-lg text-left" onClick={() => void openThread(rootId)}>
+                      <span className="min-w-0 flex-1 truncate">{root.content || "Attachment thread"}</span>
+                      {unread > 0 && <Badge variant="secondary" className="shrink-0">{unread} new</Badge>}
+                    </Button> : <p className="mr-auto px-2 text-sm text-muted-foreground">Thread unavailable</p>}
+                    <Button variant="ghost" size="sm" aria-label={`Unfollow ${root?.content || "thread"}`} onClick={() => follows.save(rootId, null, true)}>Unfollow</Button>
+                  </li>
+                ))}</ul> : <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">No followed threads. In Chat, open a message’s actions and choose Reply in thread, then Follow thread.</p>}
+              </section>
+            )}
+
             {activeTab === 'tasks' && (
               <div className="flex-1 p-6 overflow-y-auto bg-background">
                 <div className="flex items-center justify-between mb-6">
@@ -1147,12 +1179,12 @@ export default function Channels() {
               <div className="flex-1 p-6 overflow-y-auto bg-background">
                 <div className="flex items-center justify-between mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Upload File</Button>
+                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
                 </div>
                 {(() => {
                   const files = messages.flatMap((m: any) => (m.attachments || []).map((a: any) => ({ ...a, from: m.user, time: m.time })));
                   return files.length === 0 ? (
-                    <div className="p-12 text-center text-muted-foreground border border-dashed border-border/50 rounded-2xl">No files shared in this channel yet. Use the + button in the chat to attach files.</div>
+                    <div className="p-12 text-center text-muted-foreground border border-dashed border-border/50 rounded-2xl">No files shared in this channel yet.</div>
                   ) : (
                     <div className="space-y-2">
                       {files.map((f: any, i: number) => (
@@ -1240,6 +1272,16 @@ export default function Channels() {
           replies={threadIndex.repliesByRoot.get(activeThread.id) ?? []}
           onClose={() => { threadRequest.current += 1; setThread(null); }}
           onSend={sendThreadReply}
+          follow={follows.enabled ? {
+            selected: Object.prototype.hasOwnProperty.call(follows.rows, activeThread.id),
+            toggle: () => follows.save(activeThread.id, Object.prototype.hasOwnProperty.call(follows.rows, activeThread.id) ? null : openNewest, true),
+          } : undefined}
+          renderReactions={(message) => (
+            <div className="flex flex-wrap items-center gap-1">
+              <MessageReactionPicker {...reactionProps(message)} />
+              <MessageReactionChips {...reactionProps(message)} />
+            </div>
+          )}
           renderContent={(message) => (
             <div className="min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]">
               {message.content && <p className="whitespace-pre-wrap">{renderMessageContent(message.content)}</p>}

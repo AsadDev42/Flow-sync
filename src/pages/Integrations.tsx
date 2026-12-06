@@ -101,7 +101,8 @@ export default function Integrations() {
         </div>
         {providers.length === 0 ? (
           <Card role="status" className="p-6 text-center text-sm text-muted-foreground">
-            No integrations found. Try a different search or category.
+            <p>No integrations match this search or category.</p>
+            <Button variant="ghost" size="sm" className="mt-2" onClick={() => { setSearch(""); setCategory("All"); }}>Clear filters</Button>
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

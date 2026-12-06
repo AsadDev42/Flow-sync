@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -118,10 +119,13 @@ function WorkspaceAssistant() {
   const [inputValue, setInputValue] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [chatActionsId, setChatActionsId] = useState<string | null>(null);
 
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [messageLoadAttempt, setMessageLoadAttempt] = useState(0);
   const [sending, setSending] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<AIConversation | null>(null);
@@ -168,6 +172,7 @@ function WorkspaceAssistant() {
 
   // ── Load messages for the selected conversation ──────────────────────────
   useEffect(() => {
+    setMessagesError(null);
     if (!activeId) {
       setMessages([]);
       setLoadingMessages(false);
@@ -193,14 +198,10 @@ function WorkspaceAssistant() {
           })),
         );
       })
-      .catch((err: any) => {
+      .catch(() => {
         if (cancelled) return;
         setMessages([]);
-        toast({
-          title: "Couldn't load messages",
-          description: err?.message ?? "Failed to load this conversation.",
-          variant: "destructive",
-        });
+        setMessagesError("Couldn’t load this chat. Retry to recover its messages.");
       })
       .finally(() => {
         if (!cancelled) setLoadingMessages(false);
@@ -210,7 +211,7 @@ function WorkspaceAssistant() {
     };
     // mode is stable for the session; only the conversation drives reloads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId]);
+  }, [activeId, messageLoadAttempt]);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
@@ -218,7 +219,7 @@ function WorkspaceAssistant() {
 
   // ── Conversations: create / rename / delete ──────────────────────────────
   const handleNewChat = async () => {
-    if (!userId || !workspaceId || loadingConversations || sending || sendLock.current || creatingChat.current) return;
+    if (!userId || !workspaceId || loadingConversations || conversationsError || sending || sendLock.current || creatingChat.current) return;
     setHistoryOpen(false);
     // Don't stack empty "New Chat" rows — if the selected one is still
     // empty, just focus the composer.
@@ -298,7 +299,7 @@ function WorkspaceAssistant() {
   // ── Sending ──────────────────────────────────────────────────────────────
   const handleSend = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || sendLock.current || creatingChat.current || loadingConversations || loadingMessages || !userId || !workspaceId) return;
+    if (!text || sendLock.current || creatingChat.current || loadingConversations || loadingMessages || conversationsError || messagesError || !userId || !workspaceId) return;
 
     sendLock.current = true;
     setSending(true);
@@ -469,8 +470,8 @@ function WorkspaceAssistant() {
       ? "Answers are computed from workspace data in demo mode — no AI model is connected yet."
       : "Answers come from the connected model, grounded in workspace data. AI can make mistakes in model mode — verify important information.";
 
-  const canCompose = Boolean(workspaceId && userId) && !loadingConversations && !loadingMessages && !sending;
-  const showEmptyState = !loadingConversations && !loadingMessages && messages.length === 0 && !sending;
+  const canCompose = Boolean(workspaceId && userId) && !loadingConversations && !loadingMessages && !conversationsError && !messagesError && !sending;
+  const showEmptyState = canCompose && messages.length === 0;
   const openChat = (id: string) => {
     if (sendLock.current) return;
     if (id !== activeId) {
@@ -486,7 +487,7 @@ function WorkspaceAssistant() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border/60 p-4">
         <div className="pr-6 text-sm font-semibold text-foreground">Conversations</div>
-        <Button onClick={handleNewChat} disabled={loadingConversations || sending || !userId} className="h-11 w-full justify-start gap-2 rounded-full">
+        <Button onClick={handleNewChat} disabled={loadingConversations || Boolean(conversationsError) || sending || !userId} className="h-11 w-full justify-start gap-2 rounded-full">
           <Plus className="h-4 w-4" aria-hidden /> New chat
         </Button>
         <div className="relative">
@@ -514,27 +515,29 @@ function WorkspaceAssistant() {
           {!loadingConversations && !conversationsError && filteredConversations.map((chat) => {
             const title = chat.title ?? "New Chat";
             const current = activeId === chat.id;
-            return <div key={chat.id} className={`group flex min-w-0 items-center gap-0.5 rounded-xl border p-0.5 transition-colors ${current ? "border-primary/15 bg-primary/10" : "border-transparent hover:bg-muted/70"}`}>
-              <button type="button" aria-current={current ? "true" : undefined} disabled={sending} onClick={() => openChat(chat.id)}
-                className={`flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${current ? "font-medium text-primary" : "text-foreground"}`}>
-                <MessageSquare className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="truncate">{title}</span>
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`} disabled={sending} className="h-9 w-9 shrink-0 rounded-lg">
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent sideOffset={4} align="end" className="w-40">
-                  <DropdownMenuItem onSelect={() => { setHistoryOpen(false); setRenameTarget(chat); setRenameValue(chat.title ?? ""); }}>
-                    <Edit2 className="mr-2 h-4 w-4" /> Rename
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { setHistoryOpen(false); setDeleteTarget(chat); }} className="text-destructive focus:text-destructive">
-                    <Trash2 className="mr-2 h-4 w-4" /> Delete
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+            const showActions = chatActionsId === chat.id;
+            return <div key={chat.id} className={`group min-w-0 rounded-xl border p-0.5 transition-colors ${current ? "border-primary/15 bg-primary/10" : "border-transparent hover:bg-muted/70"}`}>
+              <div className="flex min-w-0 items-center gap-0.5">
+                <button type="button" aria-current={current ? "true" : undefined} disabled={sending} onClick={() => { setChatActionsId(null); openChat(chat.id); }}
+                  className={`flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${current ? "font-medium text-primary" : "text-foreground"}`}>
+                  <MessageSquare className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="truncate">{title}</span>
+                </button>
+                <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`} aria-expanded={showActions} disabled={sending} className="h-9 w-9 shrink-0 rounded-lg"
+                  onClick={() => setChatActionsId(showActions ? null : chat.id)}>
+                  <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+                </Button>
+              </div>
+              {showActions && <div role="group" aria-label={`Chat actions for ${title}`} className="flex flex-wrap gap-1 border-t border-border/60 px-1.5 py-1">
+                <Button size="sm" variant="ghost" disabled={sending}
+                  onClick={() => { setChatActionsId(null); setHistoryOpen(false); setRenameTarget(chat); setRenameValue(chat.title ?? ""); }}>
+                  <Edit2 aria-hidden="true" className="mr-1 h-4 w-4" /> Rename
+                </Button>
+                <Button size="sm" variant="ghost" disabled={sending} className="text-destructive hover:text-destructive"
+                  onClick={() => { setChatActionsId(null); setHistoryOpen(false); setDeleteTarget(chat); }}>
+                  <Trash2 aria-hidden="true" className="mr-1 h-4 w-4" /> Delete
+                </Button>
+              </div>}
             </div>;
           })}
         </nav>
@@ -564,10 +567,10 @@ function WorkspaceAssistant() {
           </Sheet>
           <span className="hidden h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary sm:grid"><Sparkles aria-hidden className="h-4 w-4" /></span>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold text-foreground sm:text-base">Flow-sync AI Assistant</h1>
+            <h1 className="truncate text-sm font-semibold text-foreground sm:text-base">FlowSync AI Assistant</h1>
             <p className="truncate text-xs text-muted-foreground">{activeConversation?.title && activeConversation.title !== "New Chat" ? activeConversation.title : statusLine}</p>
           </div>
-          <Button variant="outline" onClick={handleNewChat} disabled={loadingConversations || sending || !userId} aria-label="Start a new chat" className="h-10 shrink-0 gap-1.5 rounded-full px-2.5 lg:hidden">
+          <Button variant="outline" onClick={handleNewChat} disabled={loadingConversations || Boolean(conversationsError) || sending || !userId} aria-label="Start a new chat" className="h-10 shrink-0 gap-1.5 rounded-full px-2.5 lg:hidden">
             <Plus className="h-4 w-4" aria-hidden /><span className="hidden min-[380px]:inline">New</span>
           </Button>
         </header>
@@ -579,6 +582,14 @@ function WorkspaceAssistant() {
                 <Skeleton className="h-10 w-2/3 rounded-2xl" />
                 <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
                 <Skeleton className="h-10 w-3/5 rounded-2xl" />
+              </div>
+            ) : messagesError || conversationsError ? (
+              <div role="alert" className="space-y-3 rounded-xl border border-border bg-card p-4">
+                <p className="text-sm text-foreground">{messagesError ?? "Couldn’t load your chats. Retry to continue."}</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => {
+                  if (messagesError) setMessageLoadAttempt(attempt => attempt + 1);
+                  else void loadConversations();
+                }}>Retry loading chat</Button>
               </div>
             ) : (
               <>
@@ -615,7 +626,7 @@ function WorkspaceAssistant() {
           <form onSubmit={(event) => { event.preventDefault(); void handleSend(inputValue); }} className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-border bg-background p-1.5 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15">
             <Textarea
               ref={inputRef} rows={1} value={inputValue} onChange={(event) => setInputValue(event.target.value)}
-              aria-label="Message Flow-sync AI Assistant" placeholder="Ask about your workspace…"
+              aria-label="Message FlowSync AI Assistant" placeholder="Ask about your workspace…"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -637,6 +648,7 @@ function WorkspaceAssistant() {
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle>Rename chat</DialogTitle>
+            <DialogDescription>This changes the name shown in your chat history.</DialogDescription>
           </DialogHeader>
           <Input
             value={renameValue}

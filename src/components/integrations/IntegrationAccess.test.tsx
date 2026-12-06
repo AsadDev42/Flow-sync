@@ -39,7 +39,7 @@ describe("Integration catalogue security", () => {
     expect(screen.getByRole("heading", { name: "GitHub" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Slack" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search integrations" }), { target: { value: "not-a-provider" } });
-    expect(screen.getByRole("status")).toHaveTextContent("No integrations found");
+    expect(screen.getByRole("status")).toHaveTextContent("No integrations match this search or category");
 
     expect(container.querySelectorAll("input")).toHaveLength(1);
     expect(container.querySelector("input[type=password], form, [role=dialog]")).toBeNull();

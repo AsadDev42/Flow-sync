@@ -666,10 +666,10 @@ function WorkspaceFiles() {
                 {searchQuery ? `No results for "${searchQuery}"` : "This folder is empty"}
               </h3>
               <p className="text-sm text-muted-foreground mb-6 max-w-xs">
-                {searchQuery ? "Try a different search term." : "Upload files or create folders to organize your workspace."}
+                {searchQuery ? "Try a different search term." : "Add a file here or create a folder for related files."}
               </p>
               {!searchQuery && (
-                <div className="flex gap-3">
+                <div className="flex flex-wrap justify-center gap-2">
                   <Button variant="outline" onClick={() => setIsCreateFolderOpen(true)}>
                     <Folder className="w-4 h-4 mr-2" /> Create Folder
                   </Button>
@@ -708,10 +708,11 @@ function WorkspaceFiles() {
         <DialogContent>
           <DialogHeader><DialogTitle>Create Folder</DialogTitle></DialogHeader>
           <div className="py-4">
-            <Label>Folder Name</Label>
+            <Label htmlFor="new-folder-name">Folder Name</Label>
             <Input
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
+              id="new-folder-name"
               placeholder="e.g. Project Assets"
               className="mt-2"
               autoFocus
@@ -818,20 +819,20 @@ function FolderCard({ folder, items, viewMode, allFolders, onOpen, onRename, onD
   if (viewMode === "list") {
     return (
       <div className="flex items-center justify-between px-4 py-3 rounded-lg hover:bg-muted/30 transition-colors group border border-transparent hover:border-border">
-        <div className="flex items-center gap-3 cursor-pointer flex-1 min-w-0" onDoubleClick={onOpen} onClick={onOpen}>
+        <button type="button" aria-label={`Open folder ${folder.name}`} className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
           <Folder className="w-5 h-5 text-primary fill-current opacity-80 shrink-0" />
           <span className="font-medium text-foreground text-sm truncate">{folder.name}</span>
-          <div className="flex items-center gap-1.5 ml-2 shrink-0">
+          <span className="flex items-center gap-1.5 ml-2 shrink-0">
             {folder.ownerAvatar ? (
               <img src={folder.ownerAvatar} alt={folder.owner} className="w-4 h-4 rounded-full object-cover" title={`Created by ${folder.owner}`} />
             ) : (
-              <div className="w-4 h-4 rounded-full bg-primary/10 flex items-center justify-center" title={`Created by ${folder.owner}`}>
+              <span className="w-4 h-4 rounded-full bg-primary/10 flex items-center justify-center" title={`Created by ${folder.owner}`}>
                 <span className="text-[9px] font-medium text-primary">{folder.owner.charAt(0).toUpperCase()}</span>
-              </div>
+              </span>
             )}
             <span className="text-xs text-muted-foreground">{childCount} items</span>
-          </div>
-        </div>
+          </span>
+        </button>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-xs text-muted-foreground">{folder.date}</span>
           <FolderActions folder={folder} allFolders={allFolders} onRename={onRename} onDelete={onDelete} onMove={onMove} />
@@ -841,25 +842,25 @@ function FolderCard({ folder, items, viewMode, allFolders, onOpen, onRename, onD
   }
 
   return (
-    <Card className="p-3 hover:border-primary/40 transition-all cursor-pointer group flex items-center justify-between gap-3" onDoubleClick={onOpen}>
-      <div className="flex items-center gap-3 flex-1 min-w-0" onClick={onOpen}>
-        <div className="w-9 h-9 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center group-hover:scale-110 transition-transform">
+    <Card className="p-3 hover:border-primary/40 transition-all group flex items-center justify-between gap-3">
+      <button type="button" aria-label={`Open folder ${folder.name}`} className="flex items-center gap-3 flex-1 min-w-0 rounded text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
+        <span className="w-9 h-9 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center group-hover:scale-110 transition-transform">
           <Folder className="w-5 h-5 text-primary fill-current opacity-80" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="font-medium text-foreground text-sm truncate">{folder.name}</p>
-          <div className="flex items-center gap-1.5 mt-0.5">
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-medium text-foreground text-sm truncate">{folder.name}</span>
+          <span className="flex items-center gap-1.5 mt-0.5">
             {folder.ownerAvatar ? (
               <img src={folder.ownerAvatar} alt={folder.owner} className="w-3.5 h-3.5 rounded-full object-cover shrink-0" title={`Created by ${folder.owner}`} />
             ) : (
-              <div className="w-3.5 h-3.5 rounded-full bg-primary/10 flex items-center justify-center shrink-0" title={`Created by ${folder.owner}`}>
+              <span className="w-3.5 h-3.5 rounded-full bg-primary/10 flex items-center justify-center shrink-0" title={`Created by ${folder.owner}`}>
                 <span className="text-[8px] font-medium text-primary">{folder.owner.charAt(0).toUpperCase()}</span>
-              </div>
+              </span>
             )}
-            <p className="text-[10px] text-muted-foreground truncate">{childCount} items</p>
-          </div>
-        </div>
-      </div>
+            <span className="text-[10px] text-muted-foreground truncate">{childCount} items</span>
+          </span>
+        </span>
+      </button>
       <FolderActions folder={folder} allFolders={allFolders} onRename={onRename} onDelete={onDelete} onMove={onMove} />
     </Card>
   );

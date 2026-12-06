@@ -1,3 +1,5 @@
+import { TaskDependencies } from "@/components/TaskDependencies";
+import { backendMode } from "@/lib/backend";
 import { TaskMessageSource } from "@/components/TaskMessageSource";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -56,6 +58,10 @@ export function TaskDetailSheet({
   const [mobilePane, setMobilePane] = useState<"details" | "activity">("details");
   const [changingStage, setChangingStage] = useState(false);
   const stageBusy = useRef(false);
+  const [dependencyBlock, setDependencyBlock] = useState<{ id: string; blocked: boolean } | null>(null);
+  const reportBlocked = useCallback((id: string, blocked: boolean) => {
+    setDependencyBlock({ id, blocked });
+  }, []);
 
   // Optimistic local copy of the task being edited. Text fields update this
   // immediately and persist through a ~500ms debounce (B25); picker fields
@@ -211,7 +217,18 @@ export function TaskDetailSheet({
 
   const stage = taskStage(localTask.status);
   const guide = stage ? STAGE_GUIDE[stage] : null;
+  const hasDependencyBlock = backendMode === "local" && dependencyBlock?.id === task.id && dependencyBlock.blocked;
+  const movesForward = (status: string) => {
+    const current = taskStage(localTask.status);
+    const target = taskStage(status);
+    return target != null && TASK_STAGES.indexOf(target) > (current ? TASK_STAGES.indexOf(current) : -1);
+  };
+
   const moveStage = async (next: string) => {
+    if (hasDependencyBlock && movesForward(next)) {
+      toast.error("Finish open dependencies before moving this task forward.");
+      return;
+    }
     if (stageBusy.current || next === localTask.status) return;
     stageBusy.current = true;
     setChangingStage(true);
@@ -462,7 +479,7 @@ export function TaskDetailSheet({
                 </ol>
                 {guide && <p className="mt-2 text-xs text-muted-foreground">{guide.hint}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {guide && <Button size="sm" className="min-h-10 rounded-full" disabled={changingStage} onClick={() => void moveStage(guide.next)}>
+                  {guide && <Button size="sm" className="min-h-10 rounded-full" disabled={changingStage || (hasDependencyBlock && movesForward(guide.next))} onClick={() => void moveStage(guide.next)}>
                     {changingStage ? "Saving…" : guide.action}<ArrowRight aria-hidden className="ml-1 h-4 w-4" />
                   </Button>}
                   {stage === "In Review" && <Button variant="outline" size="sm" className="min-h-10 rounded-full" disabled={changingStage} onClick={() => void moveStage("In Progress")}>Send back</Button>}
@@ -534,6 +551,11 @@ export function TaskDetailSheet({
             </div>
 
             <div className={`${mobilePane === "activity" ? "hidden md:block" : ""} p-4 sm:p-6 space-y-6 flex-1 md:overflow-y-auto`}>
+              {backendMode === "local" && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
+                <TaskDependencies key={JSON.stringify([workspaceId, task.project_id, task.id])}
+                  workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
+                  reportBlocked={reportBlocked} />
+              )}
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-foreground flex items-center justify-between">
                   <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 text-muted-foreground" /> Description</span>

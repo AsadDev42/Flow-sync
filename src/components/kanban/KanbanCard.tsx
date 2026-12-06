@@ -1,3 +1,4 @@
+import { isOverdueTask, taskDateLocal } from "@/lib/taskStatus";
 import { motion } from "framer-motion";
 import { Calendar, Copy, MoreHorizontal, Trash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -60,10 +61,7 @@ function priorityClasses(priority: string) {
 
 function isOverdue(task: KanbanTask, isDone?: boolean) {
   if (!task.due_date || isDone) return false;
-  const due = new Date(task.due_date);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return due < today;
+  return isOverdueTask(task);
 }
 
 export default function KanbanCard({
@@ -159,7 +157,7 @@ export default function KanbanCard({
           {task.due_date ? (
             <>
               <Calendar className="w-3.5 h-3.5" />
-              <span>{new Date(task.due_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{overdue ? " · Overdue" : ""}</span>
+              <span>{taskDateLocal(task.due_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{overdue ? " · Overdue" : ""}</span>
             </>
           ) : (
             <span />

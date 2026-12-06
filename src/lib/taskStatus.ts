@@ -34,3 +34,9 @@ export function matchesTaskDueFilter(task: TaskDates, filter: TaskDueFilter, now
   if (filter === "today") return due.toDateString() === now.toDateString();
   return due.getTime() >= new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
 }
+
+
+export function localDateKey(date: Date): string {
+  if (Number.isNaN(date.getTime())) return "";
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}

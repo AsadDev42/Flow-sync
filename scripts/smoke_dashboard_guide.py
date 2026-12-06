@@ -28,11 +28,11 @@ def exercise(browser, base, width, role):
         page.get_by_role("button", name="Workspace guide", exact=True).click()
         role_choice = page.get_by_label("Preview a demo role")
         role_choice.select_option(role)
-        if role_choice.is_visible():
+        if width >= 1024:
             role_choice.locator("xpath=ancestor::*[@role='dialog']").get_by_role("button", name="Close", exact=True).click()
-        drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
-        if drawer.is_visible():
-            drawer.get_by_role("button", name="Close", exact=True).click()
+        else:
+            # The mobile app closes the parent Sheet when preview changes.
+            expect(page.get_by_role("dialog", name="Workspace navigation", exact=True)).to_be_hidden()
     expect(region).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert region.evaluate("(region) => region.getBoundingClientRect().left >= 0 && region.getBoundingClientRect().right <= innerWidth")

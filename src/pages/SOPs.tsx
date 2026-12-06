@@ -187,7 +187,7 @@ function SopWorkspace() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-foreground">SOPs &amp; Knowledge</h1>
-          <p className="text-muted-foreground mt-1">Company policies, guidelines, and standard operating procedures.</p>
+          <p className="text-muted-foreground mt-1">Find the latest instructions for how your team works.</p>
         </div>
         {canEdit && (
           <Button onClick={openCreate}>
@@ -200,14 +200,15 @@ function SopWorkspace() {
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
-            placeholder="Search knowledge base..."
+            aria-label="Search SOPs"
+            placeholder="Search titles and contents"
             className="pl-9"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger aria-label="Sort SOPs" className="w-full sm:w-48">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -218,8 +219,17 @@ function SopWorkspace() {
         </Select>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-        <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-4 md:gap-8">
+        <div className="md:hidden">
+          <Select value={activeCategory} onValueChange={setActiveCategory}>
+            <SelectTrigger aria-label="Filter SOPs by category"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="All Documents">All documents ({documents.length})</SelectItem>
+              {categories.map(cat => <SelectItem key={cat.name} value={cat.name}>{cat.name} ({cat.count})</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="hidden space-y-4 md:block">
           <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">Categories</h3>
           <div className="space-y-1">
             <Button
@@ -227,6 +237,7 @@ function SopWorkspace() {
               className={`w-full justify-between font-medium ${
                 activeCategory === "All Documents" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"
               }`}
+              aria-pressed={activeCategory === "All Documents"}
               onClick={() => setActiveCategory("All Documents")}
             >
               <span className="flex items-center gap-2">
@@ -241,6 +252,7 @@ function SopWorkspace() {
                 className={`w-full justify-between font-normal ${
                   activeCategory === cat.name ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"
                 }`}
+                aria-pressed={activeCategory === cat.name}
                 onClick={() => setActiveCategory(cat.name)}
               >
                 <span className="flex items-center gap-2">
@@ -267,15 +279,12 @@ function SopWorkspace() {
             <div className="text-center py-12 text-muted-foreground border border-dashed border-border rounded-xl space-y-3">
               <BookOpen className="w-8 h-8 mx-auto text-muted-foreground" />
               <p>No SOPs in this workspace yet.</p>
-              {canEdit && (
-                <Button onClick={openCreate}>
-                  <Plus className="w-4 h-4 mr-2" /> Create the first document
-                </Button>
-              )}
+              {canEdit && <p className="text-sm">Start with a checklist or a process the team repeats.</p>}
             </div>
           ) : visible.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground border border-dashed border-border rounded-xl">
-              No documents match your search or category filter.
+              <p>No documents match these filters.</p>
+              <Button className="mt-3" size="sm" variant="outline" onClick={() => { setSearch(""); setActiveCategory("All Documents"); }}>Clear filters</Button>
             </div>
           ) : (
             visible.map((doc) => (

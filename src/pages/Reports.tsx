@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { canViewTeamReports } from "@/lib/reports";
 import type { DailyLog, TimeEntry } from "@/lib/database.types";
 import {
   FULL_DAY_SECONDS,
@@ -115,12 +116,21 @@ export default function Reports() {
   const workspace = useWorkspace();
   const [params] = useSearchParams();
   const openToday = params.get('view') === 'today-log';
-  const reportKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, openToday]);
+  const reportKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole, openToday]);
   return <ReportsWorkspace key={reportKey} openToday={openToday} {...workspace} />;
 }
 
-function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday }: ReturnType<typeof useWorkspace> & { openToday: boolean }) {
+function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers, openToday }: ReturnType<typeof useWorkspace> & { openToday: boolean }) {
   const navigate = useNavigate();
+  const myId = userProfile?.id;
+  const showTeamReports = canViewTeamReports(userRole);
+  const attendanceMembers = showTeamReports ? teamMembers : myId ? [{
+    id: myId,
+    name: userProfile.name || "You",
+    email: userProfile.email,
+    role: userRole,
+    avatarUrl: userProfile.avatarUrl,
+  }] : [];
   const [activeTab, setActiveTab] = useState<TabId>(openToday ? 'attendance' : 'my-time');
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [logs, setLogs] = useState<DailyLog[]>([]);
@@ -153,7 +163,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
   const now = new Date();
 
   useEffect(() => {
-    if (!activeWorkspace) {
+    if (!activeWorkspace || !myId) {
       setLoading(false);
       return;
     }
@@ -162,9 +172,12 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
     setError(null);
     (async () => {
       try {
+        // Personal views request only the actor's data. Server-side access
+        // control remains responsible for authorizing any backend query.
+        const userScope = showTeamReports ? undefined : myId;
         const [entryRows, logRows] = await Promise.all([
-          db.timeEntries.list(activeWorkspace.id),
-          db.dailyLogs.list(activeWorkspace.id),
+          db.timeEntries.list(activeWorkspace.id, userScope),
+          db.dailyLogs.list(activeWorkspace.id, userScope),
         ]);
         if (cancelled) return;
         setEntries((entryRows ?? []) as TimeEntry[]);
@@ -177,7 +190,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
       }
     })();
     return () => { cancelled = true; };
-  }, [activeWorkspace, reloadKey]);
+  }, [activeWorkspace, myId, reloadKey, showTeamReports]);
 
   const range = useMemo((): { from: Date; to: Date } => {
     const today = new Date();
@@ -195,7 +208,6 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
     return weekRange(today);
   }, [preset, customFrom, customTo]);
 
-  const myId = userProfile?.id;
   const myEntries = useMemo(
     () => entries.filter((e) => (myId ? e.user_id === myId : false)),
     [entries, myId],
@@ -226,6 +238,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
           <button
             key={value}
             onClick={() => changePreset(value)}
+            aria-pressed={preset === value}
             className={`px-3 py-1.5 text-sm rounded-md transition-colors ${preset === value ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
             {label}
@@ -236,6 +249,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
         <div className="flex items-center gap-2">
           <Input
             type="date"
+            aria-label="Report start date"
             value={customFrom}
             max={customTo}
             onChange={(e) => { setCustomFrom(e.target.value); setReportGenerated(false); }}
@@ -244,6 +258,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
           <span className="text-sm text-muted-foreground">to</span>
           <Input
             type="date"
+            aria-label="Report end date"
             value={customTo}
             min={customFrom}
             onChange={(e) => { setCustomTo(e.target.value); setReportGenerated(false); }}
@@ -259,7 +274,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">Reports</h1>
-          <p className="text-muted-foreground text-lg">Time tracked, attendance, and team summaries from real workspace data.</p>
+          <p className="text-muted-foreground text-lg">{showTeamReports ? "Time tracked, attendance, and team summaries." : "See your own time and attendance."}</p>
         </div>
         <Button onClick={() => navigate('/time-tracker')}>
           <Timer className="w-4 h-4 mr-2" /> Open Time Tracker
@@ -267,9 +282,9 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
       </div>
 
       <div className="flex flex-wrap items-center bg-card border border-border rounded-lg p-1 self-start">
-        <button onClick={() => setActiveTab('my-time')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
-        <button onClick={() => setActiveTab('attendance')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
-        <button onClick={() => setActiveTab('team-reports')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>
+        <button onClick={() => setActiveTab('my-time')} aria-pressed={activeTab === 'my-time'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
+        <button onClick={() => setActiveTab('attendance')} aria-pressed={activeTab === 'attendance'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
+        {showTeamReports && <button onClick={() => setActiveTab('team-reports')} aria-pressed={activeTab === 'team-reports'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>}
       </div>
 
       {!activeWorkspace ? (
@@ -306,7 +321,8 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
           {activeTab === 'attendance' && (
             <AttendanceTab
               workspaceId={activeWorkspace.id}
-              teamMembers={teamMembers}
+              teamMembers={attendanceMembers}
+              showMemberPicker={showTeamReports}
               entries={entries}
               logs={logs}
               myId={myId}
@@ -319,7 +335,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday
               now={now}
             />
           )}
-          {activeTab === 'team-reports' && (
+          {showTeamReports && activeTab === 'team-reports' && (
             <TeamReportsTab
               rangeControl={rangeControl}
               range={range}
@@ -523,6 +539,7 @@ function MyTimeTab({
 function AttendanceTab({
   workspaceId,
   teamMembers,
+  showMemberPicker,
   entries,
   logs,
   myId,
@@ -536,6 +553,7 @@ function AttendanceTab({
 }: {
   workspaceId: string;
   teamMembers: Array<{ id: string; name: string; email: string; role: string; avatarUrl?: string; status?: string }>;
+  showMemberPicker: boolean;
   entries: TimeEntry[];
   logs: DailyLog[];
   myId?: string;
@@ -664,7 +682,7 @@ function AttendanceTab({
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row gap-6">
-        <div className="w-full lg:w-64 bg-card border border-border rounded-xl p-4 flex flex-col shrink-0">
+        {showMemberPicker && <div className="w-full lg:w-64 bg-card border border-border rounded-xl p-4 flex flex-col shrink-0">
           <h3 className="font-semibold mb-4 text-foreground">Team Members</h3>
           <Input className="mb-3" aria-label="Find a team member" placeholder="Find a member"
             value={memberSearch} onChange={(e) => { setMemberSearch(e.target.value); setMemberLimit(30); }} />
@@ -691,7 +709,7 @@ function AttendanceTab({
               </Button>
             )}
           </div>
-        </div>
+        </div>}
 
         <div className="flex-1 space-y-6 min-w-0">
           <Card className="p-6">

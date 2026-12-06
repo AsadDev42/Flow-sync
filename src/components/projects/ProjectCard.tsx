@@ -1,3 +1,4 @@
+import { isOverdueTask, taskDateLocal } from "@/lib/taskStatus";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   Archive,
@@ -79,7 +80,7 @@ function initials(name?: string | null) {
 
 function formatDueDate(dueDate?: string) {
   if (!dueDate) return "No due date";
-  const date = new Date(dueDate);
+  const date = taskDateLocal(dueDate);
   if (Number.isNaN(date.getTime())) return "No due date";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
@@ -107,7 +108,7 @@ export default function ProjectCard({
     !archived &&
     status !== "Completed" &&
     !!project.due_date &&
-    new Date(project.due_date).getTime() < Date.now();
+    isOverdueTask({ due_date: project.due_date });
 
   return (
     <motion.div
