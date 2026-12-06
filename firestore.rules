@@ -515,6 +515,36 @@ service cloud.firestore {
       allow delete: if existingAdminScoped();
     }
 
+    // ---- Billing (Phase 4k) --------------------------------------------------
+    // billing_plans is the product-global plan catalogue: it carries no
+    // org/workspace field, so scope helpers cannot apply. Any signed-in
+    // user may read it (the landing page shows it) and — deliberately, for
+    // this demo posture — writes are also gated only on sign-in here; the
+    // app layer restricts catalogue edits to workspace Owner/Admin. A
+    // production deployment MUST move catalogue writes behind a
+    // platform-operator claim instead of isSignedIn().
+    match /billing_plans/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // Subscriptions and invoices are per-workspace money records:
+    // Owner/Admin scoped, like payroll.
+    match /subscriptions/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      allow update: if existingAdminScoped() && incomingAdminScoped();
+      allow delete: if existingAdminScoped();
+    }
+
+    match /billing_invoices/{docId} {
+      allow read: if existingAdminScoped();
+      allow create: if incomingAdminScoped();
+      // Invoices are immutable records — no updates, ever.
+      allow update: if false;
+      allow delete: if existingAdminScoped();
+    }
+
     // ---- Deny by default -----------------------------------------------------
 
     match /{document=**} {

@@ -1,3 +1,5 @@
+import type { BillingInvoice, BillingPlan, Subscription as BillingSubscription } from './billing';
+
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export interface Database {
@@ -45,6 +47,9 @@ export interface Database {
       advances: { Row: Advance; Insert: Partial<Advance>; Update: Partial<Advance>; Relationships: [] };
       integrations: { Row: IntegrationRecord; Insert: Partial<IntegrationRecord>; Update: Partial<IntegrationRecord>; Relationships: [] };
       api_keys: { Row: ApiKeyRecord; Insert: Partial<ApiKeyRecord>; Update: Partial<ApiKeyRecord>; Relationships: [] };
+      billing_plans: { Row: BillingPlan; Insert: Partial<BillingPlan>; Update: Partial<BillingPlan>; Relationships: [] };
+      subscriptions: { Row: BillingSubscription; Insert: Partial<BillingSubscription>; Update: Partial<BillingSubscription>; Relationships: [] };
+      billing_invoices: { Row: BillingInvoice; Insert: Partial<BillingInvoice>; Update: Partial<BillingInvoice>; Relationships: [] };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -725,3 +730,11 @@ export interface ApiKeyRecord {
   last_used_at?: string | null;
   revoked_at?: string | null;
 }
+
+// ── Billing (Phase 4k) ──────────────────────────────────────────────────────
+// The billing row types (BillingPlan, Subscription, BillingInvoice) are
+// defined in src/lib/billing.ts — the pure billing module that also owns
+// the canonical plan catalogue and pricing math — and re-exported here so
+// the Tables registry above and components share exactly one shape.
+export type { BillingInvoice, BillingPlan };
+export type { Subscription as BillingSubscription } from './billing';

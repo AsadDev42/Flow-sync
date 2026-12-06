@@ -7,7 +7,10 @@
  *    demo mode they are `requires_live_backend` and cannot be connected.
  *  - API-key integrations that can be checked from the browser (GitHub,
  *    Resend) are `connectable` and support a real verification call.
- *  - Stripe belongs to the Billing phase and is `coming_soon` here.
+ *  - Stripe is the payment provider for Billing. It activates with the live
+ *    backend (Firebase) and Stripe keys — until then, plan changes are
+ *    recorded in demo mode on the Billing page and no payment is taken.
+ *    It stays `coming_soon` here.
  *
  * No GoHighLevel: that integration was removed entirely in Phase 2 and is
  * not coming back.
@@ -128,7 +131,7 @@ export const INTEGRATION_CATALOGUE: IntegrationDef[] = [
     availability: 'coming_soon',
     verifyKind: 'none',
     fields: [],
-    unavailableNote: 'Arrives with the Billing phase — Stripe is configured there, not here.',
+    unavailableNote: 'Stripe is the payment provider for Billing. It activates with the live backend (Firebase) and Stripe keys — until then, plan changes are recorded in demo mode on the Billing page and no payment is taken.',
   },
 ];
 

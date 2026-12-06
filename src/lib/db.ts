@@ -7,6 +7,7 @@ import { catalogueById, effectiveStatus, generateSecret, hashSecret, runVerifica
 import { entryElapsedSeconds, localDateKey } from './time';
 import { DEFAULT_LEAVE_TYPES, computeBalances, computeLeaveDays, findBlockingOverlap, validateLeaveDates } from './leave';
 import { buildRunCsv, componentValue, computePayrollItem, monthPeriod, overtimeHoursForPeriod, summariseItems, trackedHoursInPeriod, unpaidLeaveDaysInPeriod, workingDaysInPeriod } from './payroll';
+import { buildDefaultPlans, computeInvoiceAmount, periodEndFor, planPriceForCycle, type BillingCycle, type BillingInvoice, type BillingPlan, type Subscription } from './billing';
 
 // ── Shared helpers (Phase 4a) ───────────────────────────────────────────────
 
@@ -300,6 +301,23 @@ async function applyVerificationResult(
   const { data: resultRows, error } = await client.from('integrations').update(patch).eq('id', row.id).select();
   if (error) throw error;
   return (resultRows?.[0] ?? { ...row, ...patch }) as IntegrationRecord;
+}
+
+/** Phase 4k: current member count for a workspace (0 when none). */
+async function billingMemberCount(workspaceId: string): Promise<number> {
+  const { data, error } = await client.from('workspace_members').select('id').eq('workspace_id', workspaceId);
+  if (error) throw error;
+  return (data ?? []).length;
+}
+
+/** Phase 4k: the workspace's organization_id when its row carries one, else null. */
+async function billingOrganizationId(workspaceId: string): Promise<string | null> {
+  try {
+    const { data } = await client.from('workspaces').select('organization_id').eq('id', workspaceId).maybeSingle();
+    return (data as any)?.organization_id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export const db = {
@@ -2077,6 +2095,197 @@ export const db = {
           outstanding: (Number(updated.amount) || 0) - (Number(updated.recovered_amount) || 0),
         } as Advance;
       }
+    }
+  },
+
+  // ── Billing (Phase 4k) ────────────────────────────────────────────────────
+  // The canonical plan catalogue + pricing math live in src/lib/billing.ts.
+  // Plans are product-global (no workspace field); subscriptions and
+  // invoices are per-workspace and Owner/Admin-scoped in firestore.rules.
+  // Everything runs in demo mode until the live Stripe backend exists:
+  // plan changes are recorded and invoiced as 'demo_not_charged' — no
+  // payment is ever taken here.
+  billing: {
+    plans: {
+      /**
+       * Active plans sorted by sort_order. Seeds the canonical catalogue
+       * (DEFAULT_PLANS via buildDefaultPlans) when billing_plans is empty —
+       * idempotent, and safe to call from the public landing page.
+       */
+      list: async (): Promise<BillingPlan[]> => {
+        const { data, error } = await client.from('billing_plans').select('*').order('sort_order', { ascending: true });
+        if (error) throw error;
+        let plans = (data ?? []) as BillingPlan[];
+        if (plans.length === 0) {
+          const seeded = buildDefaultPlans(new Date().toISOString());
+          const { error: seedError } = await client.from('billing_plans').insert(seeded).select();
+          if (seedError) throw seedError;
+          const { data: after, error: afterError } = await client.from('billing_plans').select('*').order('sort_order', { ascending: true });
+          if (afterError) throw afterError;
+          plans = (after ?? []) as BillingPlan[];
+        }
+        return plans
+          .filter((p) => p.active)
+          .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+      },
+
+      update: async (id: string, patch: Partial<BillingPlan>): Promise<BillingPlan> => {
+        const allowed: Array<keyof BillingPlan> = [
+          'name', 'description', 'price_monthly', 'price_annual', 'currency',
+          'limits', 'features', 'highlighted', 'sort_order', 'active',
+        ];
+        const clean: Record<string, any> = { updated_at: new Date().toISOString() };
+        for (const key of allowed) {
+          if (patch[key] !== undefined) clean[key] = patch[key];
+        }
+        const { data: result, error } = await client.from('billing_plans').update(clean).eq('id', id).select();
+        if (error) throw error;
+        if (!result || result.length === 0) throw new Error('Billing plan not found');
+        return result[0] as BillingPlan;
+      }
+    },
+
+    subscription: {
+      /** Latest subscription row for the workspace, or null. */
+      get: async (workspaceId: string): Promise<Subscription | null> => {
+        const { data, error } = await client.from('subscriptions')
+          .select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+        if (error) throw error;
+        const rows = (data ?? []) as Subscription[];
+        return rows[0] ?? null;
+      },
+
+      /**
+       * Returns the workspace's subscription, creating the default when none
+       * exists: Growth plan, monthly cycle, demo provider, active, seats =
+       * current member count (min 1). NO invoice is generated here — nothing
+       * was ever charged; invoices come only from explicit plan changes.
+       */
+      ensure: async (workspaceId: string): Promise<Subscription> => {
+        const existing = await db.billing.subscription.get(workspaceId);
+        if (existing) return existing;
+        await db.billing.plans.list(); // catalogue must exist for plan ids to resolve
+        const now = new Date().toISOString();
+        const seats = Math.max(1, await billingMemberCount(workspaceId));
+        const row: Record<string, any> = {
+          workspace_id: workspaceId,
+          organization_id: await billingOrganizationId(workspaceId),
+          plan_id: 'plan_growth',
+          status: 'active',
+          billing_cycle: 'monthly',
+          seats,
+          provider: 'demo',
+          current_period_start: now,
+          current_period_end: periodEndFor(now, 'monthly'),
+          updated_at: now,
+        };
+        const { data: result, error } = await client.from('subscriptions').insert([row]).select().single();
+        if (error) throw error;
+        return (result ?? row) as Subscription;
+      }
+    },
+
+    /**
+     * Switches the workspace to a plan + cycle: updates the subscription
+     * (fresh period, seats = current member count) and records a demo
+     * invoice for the new period. Throws when the target plan does not
+     * exist / is inactive, or when the workspace is already on that exact
+     * plan and cycle.
+     */
+    changePlan: async (
+      workspaceId: string,
+      planId: string,
+      cycle: BillingCycle,
+    ): Promise<{ subscription: Subscription; invoice: BillingInvoice }> => {
+      const plans = await db.billing.plans.list();
+      const target = plans.find((p) => p.id === planId);
+      if (!target) throw new Error(`Billing plan not found or inactive: ${planId}`);
+      const current = await db.billing.subscription.ensure(workspaceId);
+      if (current.plan_id === planId && current.billing_cycle === cycle) {
+        throw new Error('Workspace is already on this plan and cycle');
+      }
+      const fromPlan = plans.find((p) => p.id === current.plan_id) ?? null;
+
+      const now = new Date().toISOString();
+      const seats = Math.max(1, await billingMemberCount(workspaceId));
+      const periodStart = now;
+      const periodEnd = periodEndFor(now, cycle);
+      const patch: Record<string, any> = {
+        plan_id: planId,
+        billing_cycle: cycle,
+        seats,
+        status: 'active',
+        current_period_start: periodStart,
+        current_period_end: periodEnd,
+        updated_at: now,
+      };
+      const { data: updatedRows, error: updateError } = await client.from('subscriptions')
+        .update(patch).eq('id', current.id).select();
+      if (updateError) throw updateError;
+      const subscription = (updatedRows?.[0] ?? { ...current, ...patch }) as Subscription;
+
+      const existingInvoices = await db.billing.invoices.list(workspaceId);
+      const number = `INV-${String(existingInvoices.length + 1).padStart(4, '0')}`;
+      const unitPrice = planPriceForCycle(target, cycle);
+      const amount = computeInvoiceAmount(target, cycle, seats);
+      const invoiceRow: Record<string, any> = {
+        workspace_id: workspaceId,
+        number,
+        subscription_id: subscription.id,
+        plan_id: target.id,
+        plan_name: target.name,
+        description: `${fromPlan?.name ?? current.plan_id} → ${target.name} (${cycle})`,
+        seats,
+        billing_cycle: cycle,
+        unit_price: unitPrice,
+        amount,
+        currency: 'USD',
+        status: 'demo_not_charged',
+        provider: 'demo',
+        issued_at: now,
+        period_start: periodStart,
+        period_end: periodEnd,
+      };
+      const { data: invoiceResult, error: invoiceError } = await client.from('billing_invoices')
+        .insert([invoiceRow]).select().single();
+      if (invoiceError) throw invoiceError;
+      const invoice = (invoiceResult ?? invoiceRow) as BillingInvoice;
+
+      await db.activity.log(workspaceId, 'billing.plan_changed', 'subscription', subscription.id, {
+        from_plan: current.plan_id, to_plan: planId, cycle, amount,
+      });
+      return { subscription, invoice };
+    },
+
+    invoices: {
+      /** The workspace's invoices, newest first. */
+      list: async (workspaceId: string): Promise<BillingInvoice[]> => {
+        const { data, error } = await client.from('billing_invoices')
+          .select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
+        if (error) throw error;
+        return (data ?? []) as BillingInvoice[];
+      }
+    },
+
+    /**
+     * Current usage for limit checks: member count, project count, and
+     * total stored bytes — the sum of `size_bytes` over the workspace's
+     * files rows (the field the Phase 4d files repo writes; missing or
+     * non-numeric values count as 0).
+     */
+    usage: async (workspaceId: string): Promise<{ members: number; projects: number; storage_bytes: number }> => {
+      const members = await billingMemberCount(workspaceId);
+      const { data: projectRows, error: projectError } = await client.from('projects')
+        .select('id').eq('workspace_id', workspaceId);
+      if (projectError) throw projectError;
+      const { data: fileRows, error: fileError } = await client.from('files')
+        .select('size_bytes').eq('workspace_id', workspaceId);
+      if (fileError) throw fileError;
+      const storageBytes = (fileRows ?? []).reduce(
+        (sum: number, f: any) => sum + (typeof f?.size_bytes === 'number' && Number.isFinite(f.size_bytes) ? f.size_bytes : 0),
+        0,
+      );
+      return { members, projects: (projectRows ?? []).length, storage_bytes: storageBytes };
     }
   },
 

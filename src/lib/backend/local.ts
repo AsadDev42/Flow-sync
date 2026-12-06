@@ -31,6 +31,7 @@ const EMPTY_TABLES = [
   'ai_messages', 'time_entries', 'leave_types', 'leave_balances', 'clients',
   'leave_requests', 'pay_profiles', 'salary_components', 'payroll_runs',
   'payroll_items', 'payslips', 'advances', 'daily_logs',
+  'billing_plans', 'subscriptions', 'billing_invoices',
 ];
 
 type Row = Record<string, any>;

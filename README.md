@@ -13,6 +13,8 @@ the features they describe:
 - [SOPs & Knowledge](docs/sops.md)
 - [AI Assistant](docs/ai-assistant.md)
 - [Integrations](docs/integrations.md)
+- [Billing](docs/billing.md)
+- [Landing Page](docs/landing.md)
 
 ## Requirements
 

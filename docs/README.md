@@ -12,6 +12,8 @@ project planning folder outside this repo.
 | [sops.md](sops.md) | SOPs & Knowledge (Phase 4h): data model, authoring convention and reading view, versioning, repository API, sharing, security, known limits. |
 | [ai-assistant.md](ai-assistant.md) | AI Assistant (Phase 4i): the two engine modes (Cloud Function model vs data-grounded demo responder), what the responder can answer, the payroll permission boundary, actions, data model, known limits. |
 | [integrations.md](integrations.md) | Integrations (Phase 4j): the 7-provider catalogue, the honest status model (configured vs verified), real connection checks, outgoing webhooks + REST API keys (hash-only secrets), the Resend email state, known limits. |
+| [billing.md](billing.md) | Billing (Phase 4k): the canonical plan catalogue (one price list), subscription + invoice data model, repository API, invoice generation/numbering, usage computation, the demo payment honesty model (no charge ever occurs), the Stripe relationship, security, known limits. |
+| [landing.md](landing.md) | Landing Page (Phase 4k): the public page at `/`, routing and app entry points, content rules (only real features, no fabricated stats/testimonials, pricing always from `db.billing.plans` records), design-system notes, known limits. |
 
 New module docs are added here as their phases land — one MD file per
 module, named after the module (e.g. `payroll.md`), and linked from the

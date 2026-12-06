@@ -47,7 +47,7 @@ export default function Onboarding() {
     const checkSessionAndWorkspace = async () => {
       const { data: { session } } = await db.auth.getSession();
       if (!session) {
-        navigate("/");
+        navigate("/dashboard");
         return;
       }
       

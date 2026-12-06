@@ -87,7 +87,7 @@ describe("Phase 4j — integrations repo (local backend)", () => {
   it("connect rejects OAuth and coming-soon providers, and missing required fields", async () => {
     const WS = uniq("ws_int");
     await expect(db.integrations.connect(WS, "slack", {})).rejects.toThrow(/cannot be connected in demo mode/i);
-    await expect(db.integrations.connect(WS, "stripe", {})).rejects.toThrow(/Billing phase/);
+    await expect(db.integrations.connect(WS, "stripe", {})).rejects.toThrow(/live backend/);
     await expect(db.integrations.connect(WS, "nope", {})).rejects.toThrow(/Unknown integration/);
     await expect(db.integrations.connect(WS, "github", {})).rejects.toThrow(/access_token/);
     await expect(db.integrations.connect(WS, "github", { access_token: "  " })).rejects.toThrow(/access_token/);
