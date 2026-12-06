@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -33,6 +35,7 @@ import {
   Search,
   Plus,
   MessageSquare,
+  PanelLeft,
   MoreHorizontal,
   Edit2,
   Trash2,
@@ -98,6 +101,11 @@ function actionSummary(action: AssistantAction): { label: string; value: string 
 }
 
 export default function AIAssistant() {
+  const { activeWorkspace } = useWorkspace();
+  return <WorkspaceAssistant key={activeWorkspace?.id ?? "no-workspace"} />;
+}
+
+function WorkspaceAssistant() {
   const { toast } = useToast();
   const { activeWorkspace } = useWorkspace();
   const reduceMotion = useReducedMotion();
@@ -109,6 +117,7 @@ export default function AIAssistant() {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [conversationsError, setConversationsError] = useState<string | null>(null);
@@ -122,7 +131,10 @@ export default function AIAssistant() {
   const [pendingAction, setPendingAction] = useState<AssistantAction | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const sendLock = useRef(false);
+  const creatingChat = useRef(false);
+  const newlyCreatedChat = useRef<string | null>(null);
 
   const workspaceId = activeWorkspace?.id;
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
@@ -158,6 +170,12 @@ export default function AIAssistant() {
   useEffect(() => {
     if (!activeId) {
       setMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    if (newlyCreatedChat.current === activeId) {
+      newlyCreatedChat.current = null;
+      setLoadingMessages(false);
       return;
     }
     let cancelled = false;
@@ -200,7 +218,8 @@ export default function AIAssistant() {
 
   // ── Conversations: create / rename / delete ──────────────────────────────
   const handleNewChat = async () => {
-    if (!userId || !workspaceId) return;
+    if (!userId || !workspaceId || loadingConversations || sending || sendLock.current || creatingChat.current) return;
+    setHistoryOpen(false);
     // Don't stack empty "New Chat" rows — if the selected one is still
     // empty, just focus the composer.
     const activeIsEmptyNew =
@@ -211,12 +230,14 @@ export default function AIAssistant() {
       inputRef.current?.focus();
       return;
     }
+    creatingChat.current = true;
     try {
       const created = await db.ai.createConversation({
         workspace_id: workspaceId,
         user_id: userId,
         title: "New Chat",
       });
+      newlyCreatedChat.current = created.id;
       setConversations((prev) => [created, ...prev]);
       setActiveId(created.id);
       setMessages([]);
@@ -227,6 +248,8 @@ export default function AIAssistant() {
         description: err?.message ?? "Failed to create a new conversation.",
         variant: "destructive",
       });
+    } finally {
+      creatingChat.current = false;
     }
   };
 
@@ -275,10 +298,11 @@ export default function AIAssistant() {
   // ── Sending ──────────────────────────────────────────────────────────────
   const handleSend = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || sending || !userId || !workspaceId) return;
+    if (!text || sendLock.current || creatingChat.current || loadingConversations || loadingMessages || !userId || !workspaceId) return;
 
+    sendLock.current = true;
+    setSending(true);
     let conversationId = activeId;
-    let conversation = activeConversation;
 
     // No conversation yet (e.g. first ever visit) — create a real row first.
     if (!conversationId) {
@@ -288,16 +312,18 @@ export default function AIAssistant() {
           user_id: userId,
           title: "New Chat",
         });
+        newlyCreatedChat.current = created.id;
         setConversations((prev) => [created, ...prev]);
         setActiveId(created.id);
         conversationId = created.id;
-        conversation = created;
       } catch (err: any) {
         toast({
           title: "Couldn't start a chat",
           description: err?.message ?? "Failed to create a conversation.",
           variant: "destructive",
         });
+        sendLock.current = false;
+        setSending(false);
         return;
       }
     }
@@ -362,9 +388,9 @@ export default function AIAssistant() {
         },
       ]);
     } finally {
+      sendLock.current = false;
       setSending(false);
     }
-    void conversation;
   };
 
   // ── Action execution (only after explicit confirmation) ─────────────────
@@ -443,191 +469,140 @@ export default function AIAssistant() {
       ? "Answers are computed from workspace data in demo mode — no AI model is connected yet."
       : "Answers come from the connected model, grounded in workspace data. AI can make mistakes in model mode — verify important information.";
 
-  const showEmptyState = activeId !== null && !loadingMessages && messages.length === 0 && !sending;
+  const canCompose = Boolean(workspaceId && userId) && !loadingConversations && !loadingMessages && !sending;
+  const showEmptyState = !loadingConversations && !loadingMessages && messages.length === 0 && !sending;
+  const openChat = (id: string) => {
+    if (sendLock.current) return;
+    if (id !== activeId) {
+      setMessages([]);
+      setLoadingMessages(true);
+      setInputValue("");
+      setActiveId(id);
+    }
+    setHistoryOpen(false);
+  };
 
-  return (
-    <div className="h-[calc(100vh-4rem)] md:h-[calc(100vh-6rem)] -m-4 md:-m-8 flex flex-col md:flex-row bg-background overflow-hidden border-t border-border/40">
-      {/* Sidebar — conversation list */}
-      <div className="w-full md:w-64 lg:w-72 border-r border-border/40 bg-background/50 flex flex-col h-full shrink-0">
-        <div className="p-4 space-y-4">
-          <Button
-            onClick={handleNewChat}
-            className="w-full justify-start gap-2 shadow-sm bg-primary/5 hover:bg-primary/10 text-primary border border-primary/20"
-          >
-            <Plus className="w-4 h-4" /> New Chat
-          </Button>
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Search chats..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 bg-background border-border/40 focus-visible:ring-1 focus-visible:ring-primary/50 shadow-sm"
-            />
-          </div>
-        </div>
-
-        <ScrollArea className="flex-1 px-3">
-          <div className="space-y-1 pb-4">
-            {loadingConversations ? (
-              <div className="space-y-2 px-1 py-1" aria-label="Loading conversations">
-                {[0, 1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-9 w-full rounded-lg" />
-                ))}
-              </div>
-            ) : conversationsError ? (
-              <div className="px-3 py-6 text-center space-y-3">
-                <p className="text-sm text-destructive">{conversationsError}</p>
-                <Button variant="outline" size="sm" onClick={loadConversations}>
-                  Try again
-                </Button>
-              </div>
-            ) : conversations.length === 0 ? (
-              <div className="px-3 py-8 text-center">
-                <MessageSquare className="w-6 h-6 mx-auto text-muted-foreground mb-2" />
-                <p className="text-sm text-muted-foreground">No conversations yet</p>
-                <p className="text-xs text-muted-foreground mt-1">Start a new chat to ask about your workspace.</p>
-              </div>
-            ) : filteredConversations.length === 0 ? (
-              <p className="px-3 py-6 text-sm text-muted-foreground text-center">
-                No chats match “{searchQuery}”.
-              </p>
-            ) : (
-              filteredConversations.map((chat) => (
-                <div
-                  key={chat.id}
-                  className={`group flex items-center justify-between px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${
-                    activeId === chat.id
-                      ? "bg-primary/10 text-primary font-medium shadow-sm border border-primary/10"
-                      : "hover:bg-primary/5 text-foreground/80 hover:text-foreground border border-transparent"
-                  }`}
-                  onClick={() => setActiveId(chat.id)}
-                >
-                  <div className="flex items-center gap-3 overflow-hidden">
-                    <MessageSquare
-                      className={`w-4 h-4 shrink-0 ${activeId === chat.id ? "text-primary" : "text-muted-foreground group-hover:text-primary/70"}`}
-                    />
-                    <span className="text-sm truncate">{chat.title ?? "New Chat"}</span>
-                  </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="w-6 h-6 opacity-0 group-hover:opacity-100 shrink-0 p-0 hover:bg-background/80"
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-40">
-                      <DropdownMenuItem
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRenameTarget(chat);
-                          setRenameValue(chat.title ?? "");
-                        }}
-                      >
-                        <Edit2 className="w-4 h-4 mr-2" /> Rename
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className="text-destructive focus:text-destructive focus:bg-destructive/10"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteTarget(chat);
-                        }}
-                      >
-                        <Trash2 className="w-4 h-4 mr-2" /> Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              ))
-            )}
-          </div>
-        </ScrollArea>
-
-        <div className="p-4 border-t border-border/40">
-          <AssistantStatusBanner mode={mode} />
+  const historyPanel = (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 space-y-3 border-b border-border/60 p-4">
+        <div className="pr-6 text-sm font-semibold text-foreground">Conversations</div>
+        <Button onClick={handleNewChat} disabled={loadingConversations || sending || !userId} className="h-11 w-full justify-start gap-2 rounded-full">
+          <Plus className="h-4 w-4" aria-hidden /> New chat
+        </Button>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input aria-label="Search chats" placeholder="Search chats…" value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="h-10 rounded-xl border-border/70 pl-9" />
         </div>
       </div>
 
-      {/* Main chat area */}
-      <div className="flex-1 flex flex-col relative bg-background min-h-0">
-        <div className="h-16 border-b border-border bg-background flex items-center px-6 gap-4 relative z-10 shrink-0 shadow-sm">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary border border-primary/20 shadow-sm">
-            <Bot className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-base text-foreground">Flow-sync AI Assistant</h2>
-            <p className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-              {statusLine}
+      <ScrollArea className="min-h-0 flex-1">
+        <nav aria-label="Conversation history" className="space-y-1 p-2.5">
+          {loadingConversations && <div className="space-y-2 p-1" role="status" aria-label="Loading conversations">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-9 w-full rounded-xl" />)}
+          </div>}
+          {!loadingConversations && conversationsError && <div className="space-y-3 p-3">
+            <p className="text-sm text-destructive">{conversationsError}</p>
+            <Button variant="outline" size="sm" onClick={loadConversations}>Try again</Button>
+          </div>}
+          {!loadingConversations && !conversationsError && filteredConversations.length === 0 && (
+            <p className="px-3 py-4 text-sm leading-relaxed text-muted-foreground">
+              {searchQuery.trim() ? "No matching conversations." : "No conversations yet. Your chats will appear here."}
             </p>
-          </div>
-        </div>
+          )}
+          {!loadingConversations && !conversationsError && filteredConversations.map((chat) => {
+            const title = chat.title ?? "New Chat";
+            const current = activeId === chat.id;
+            return <div key={chat.id} className={`group flex min-w-0 items-center gap-0.5 rounded-xl border p-0.5 transition-colors ${current ? "border-primary/15 bg-primary/10" : "border-transparent hover:bg-muted/70"}`}>
+              <button type="button" aria-current={current ? "true" : undefined} disabled={sending} onClick={() => openChat(chat.id)}
+                className={`flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${current ? "font-medium text-primary" : "text-foreground"}`}>
+                <MessageSquare className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="truncate">{title}</span>
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`} disabled={sending} className="h-9 w-9 shrink-0 rounded-lg">
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent sideOffset={4} align="end" className="w-40">
+                  <DropdownMenuItem onSelect={() => { setHistoryOpen(false); setRenameTarget(chat); setRenameValue(chat.title ?? ""); }}>
+                    <Edit2 className="mr-2 h-4 w-4" /> Rename
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { setHistoryOpen(false); setDeleteTarget(chat); }} className="text-destructive focus:text-destructive">
+                    <Trash2 className="mr-2 h-4 w-4" /> Delete
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>;
+          })}
+        </nav>
+      </ScrollArea>
+      <div className="shrink-0 border-t border-border/60 p-3"><AssistantStatusBanner mode={mode} /></div>
+    </div>
+  );
 
-        <ScrollArea className="flex-1 p-6 relative z-10">
-          <div className="max-w-3xl mx-auto space-y-6 pb-4">
-            {activeId === null && !loadingConversations ? (
-              <div className="text-center py-16 space-y-3">
-                <Bot className="w-10 h-10 mx-auto text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">
-                  No conversation selected. Start a new chat to ask about your workspace.
-                </p>
-                <Button onClick={handleNewChat} className="gap-2">
-                  <Plus className="w-4 h-4" /> New Chat
-                </Button>
-              </div>
-            ) : loadingMessages ? (
-              <div className="space-y-4" aria-label="Loading messages">
+  return (
+    <div className="flex h-full min-h-[360px] min-w-0 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+      <aside aria-label="Chat history" className="hidden w-60 shrink-0 border-r border-border/60 bg-muted/25 lg:block xl:w-64">
+        {historyPanel}
+      </aside>
+      <section aria-label="AI chat" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border/60 bg-card px-3 py-2.5 sm:gap-3 sm:px-5">
+          <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Open chat history" className="h-11 w-11 shrink-0 rounded-full lg:hidden">
+                <PanelLeft className="h-5 w-5" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-[min(88vw,340px)] overflow-hidden p-0">
+              <SheetTitle className="sr-only">Chat history</SheetTitle>
+              <SheetDescription className="sr-only">Find, manage, or start conversations with the assistant.</SheetDescription>
+              {historyPanel}
+            </SheetContent>
+          </Sheet>
+          <span className="hidden h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary sm:grid"><Sparkles aria-hidden className="h-4 w-4" /></span>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-semibold text-foreground sm:text-base">Flow-sync AI Assistant</h1>
+            <p className="truncate text-xs text-muted-foreground">{activeConversation?.title && activeConversation.title !== "New Chat" ? activeConversation.title : statusLine}</p>
+          </div>
+          <Button variant="outline" onClick={handleNewChat} disabled={loadingConversations || sending || !userId} aria-label="Start a new chat" className="h-10 shrink-0 gap-1.5 rounded-full px-2.5 lg:hidden">
+            <Plus className="h-4 w-4" aria-hidden /><span className="hidden min-[380px]:inline">New</span>
+          </Button>
+        </header>
+
+        <ScrollArea className="min-h-0 flex-1 bg-background/60">
+          <div className="mx-auto max-w-3xl space-y-4 px-3 py-4 sm:space-y-6 sm:px-6 sm:py-6">
+            {loadingMessages || (loadingConversations && !activeId) ? (
+              <div className="space-y-4" role="status" aria-label="Loading messages">
                 <Skeleton className="h-10 w-2/3 rounded-2xl" />
-                <Skeleton className="h-10 w-1/2 rounded-2xl ml-auto" />
+                <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
                 <Skeleton className="h-10 w-3/5 rounded-2xl" />
               </div>
             ) : (
               <>
-                {messages.map((msg, i) => (
-                  <AiMessageBubble
-                    key={msg.id ?? `local-${i}`}
-                    role={msg.role}
-                    content={msg.content}
-                    source={msg.role === "assistant" ? msg.source : undefined}
-                  />
-                ))}
+                <div role="log" aria-live="polite" aria-relevant="additions text" aria-label="Chat messages" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+                  {messages.map((msg, i) => (
+                    <AiMessageBubble key={msg.id ?? `local-${i}`} role={msg.role} content={msg.content} source={msg.role === "assistant" ? msg.source : undefined} />
+                  ))}
+                </div>
 
                 {sending && (
-                  <motion.div
-                    initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
-                    className="flex gap-3"
-                    aria-label="Assistant is typing"
-                  >
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border bg-primary/10 text-primary border-primary/20">
-                      <Bot className="w-4 h-4" />
-                    </div>
-                    <div className="flex items-center gap-1.5 py-3">
-                      {[0, 1, 2].map((dot) => (
-                        <motion.span
-                          key={dot}
-                          className="w-2 h-2 rounded-full bg-muted-foreground"
-                          animate={reduceMotion ? { opacity: [0.4, 1, 0.4] } : { y: [0, -4, 0], opacity: [0.4, 1, 0.4] }}
-                          transition={{ duration: 0.9, repeat: Infinity, delay: dot * 0.15, ease: "easeInOut" }}
-                        />
-                      ))}
-                    </div>
+                  <motion.div initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.16 }}
+                    role="status" className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card px-3 py-2 text-xs text-muted-foreground">
+                    <Sparkles aria-hidden className="h-3.5 w-3.5 text-primary" /> Preparing an answer…
                   </motion.div>
                 )}
 
                 {showEmptyState && (
-                  <div className="space-y-6 pt-4">
-                    <div className="text-center space-y-2">
-                      <h3 className="text-lg font-semibold text-foreground">Hi! How can I help you today?</h3>
-                      <p className="text-sm text-muted-foreground">
-                        Ask about tasks, leave, time tracking and meetings — or try one of these:
-                      </p>
+                  <div className="space-y-4 py-2 sm:space-y-6 sm:py-6">
+                    <div className="rounded-2xl border border-primary/15 bg-primary/[0.06] p-4 sm:p-6">
+                      <span className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-primary/10 text-primary"><Bot aria-hidden className="h-5 w-5" /></span>
+                      <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Ask about your work</h2>
+                      <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">Find overdue tasks, check upcoming meetings, or see who’s on leave.</p>
                     </div>
-                    <AiSuggestionChips suggestions={SUGGESTIONS} onSelect={(q) => handleSend(q)} disabled={sending} />
+                    <AiSuggestionChips suggestions={SUGGESTIONS} onSelect={handleSend} disabled={!canCompose} />
                   </div>
                 )}
                 <div ref={scrollRef} />
@@ -636,36 +611,26 @@ export default function AIAssistant() {
           </div>
         </ScrollArea>
 
-        <div className="p-6 bg-background relative z-10 shrink-0 border-t border-border">
-          <div className="max-w-3xl mx-auto relative shadow-sm rounded-2xl bg-background border border-border/50 focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/50 transition-all">
-            <Input
-              ref={inputRef}
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend(inputValue);
+        <footer className="shrink-0 border-t border-border/60 bg-card px-3 pb-2.5 pt-2.5 sm:px-5 sm:pb-3">
+          <form onSubmit={(event) => { event.preventDefault(); void handleSend(inputValue); }} className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-border bg-background p-1.5 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15">
+            <Textarea
+              ref={inputRef} rows={1} value={inputValue} onChange={(event) => setInputValue(event.target.value)}
+              aria-label="Message Flow-sync AI Assistant" placeholder="Ask about your workspace…"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void handleSend(inputValue);
                 }
               }}
-              placeholder="Message Flow-sync AI Assistant..."
-              className="h-16 pl-6 pr-16 rounded-2xl bg-transparent border-none focus-visible:ring-0 shadow-none text-base"
+              className="min-h-11 max-h-28 min-w-0 flex-1 resize-none border-0 bg-transparent px-2.5 py-2.5 text-base shadow-none focus-visible:ring-0"
             />
-            <Button
-              onClick={() => handleSend(inputValue)}
-              aria-label="Send to AI Assistant"
-              size="icon"
-              className="absolute right-3 top-3 w-10 h-10 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm transition-all"
-              disabled={!inputValue.trim() || sending}
-            >
-              <Send className="w-5 h-5" />
+            <Button type="submit" aria-label="Send to AI Assistant" size="icon" className="h-11 w-11 shrink-0 rounded-xl" disabled={!inputValue.trim() || !canCompose}>
+              <Send className="h-4 w-4" aria-hidden />
             </Button>
-          </div>
-          <p className="text-center text-xs text-muted-foreground mt-4 flex items-center justify-center gap-1.5 font-medium">
-            <Sparkles className="w-3.5 h-3.5 text-primary/70" /> {footerNote}
-          </p>
-        </div>
-      </div>
+          </form>
+          <p className="mx-auto mt-2 max-w-3xl text-xs leading-snug text-muted-foreground">{footerNote}</p>
+        </footer>
+      </section>
 
       {/* Rename — proper Dialog (no window.prompt) */}
       <Dialog open={renameTarget !== null} onOpenChange={(open) => !open && setRenameTarget(null)}>

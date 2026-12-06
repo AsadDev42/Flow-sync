@@ -38,8 +38,16 @@ function initials(name?: string | null): string {
 
 export default function SopReader() {
   const { sopId } = useParams();
+  const { activeWorkspace, userProfile, userRole } = useWorkspace();
+  const workspaceId = activeWorkspace?.id;
+  return <ScopedSopReader key={JSON.stringify([workspaceId, userProfile?.id, userRole, sopId])}
+    workspaceId={workspaceId} sopId={sopId} userRole={userRole} />;
+}
+
+function ScopedSopReader({ workspaceId, sopId, userRole }: {
+  workspaceId?: string; sopId?: string; userRole: string;
+}) {
   const navigate = useNavigate();
-  const { userRole } = useWorkspace();
   const canEdit = canEditSops(userRole);
 
   const [doc, setDoc] = useState<SopDocument | null>(null);
@@ -51,13 +59,18 @@ export default function SopReader() {
   const [deleting, setDeleting] = useState(false);
 
   const fetchDoc = useCallback(async () => {
-    if (!sopId) return;
+    if (!sopId || !workspaceId) {
+      setDoc(null);
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     setNotFound(false);
     try {
-      const data = await db.sops.getById(sopId);
-      if (!data) {
+      const data = await db.sops.getById(sopId, workspaceId);
+      if (!data || data.workspace_id !== workspaceId) {
         setDoc(null);
         setNotFound(true);
       } else {
@@ -70,7 +83,7 @@ export default function SopReader() {
     } finally {
       setLoading(false);
     }
-  }, [sopId]);
+  }, [sopId, workspaceId]);
 
   useEffect(() => {
     fetchDoc();
@@ -78,12 +91,16 @@ export default function SopReader() {
 
   const handleShare = async () => {
     if (!doc) return;
-    await copyToClipboard(appUrl(`/sops/${doc.id}`));
-    toast.success("Document link copied");
+    try {
+      await copyToClipboard(appUrl(`/sops/${encodeURIComponent(doc.id)}`));
+      toast.success("Workspace link copied", { description: "Opening this link still requires access to the document’s workspace." });
+    } catch {
+      toast.error("Couldn’t copy the workspace link.");
+    }
   };
 
   const handleSave = async (values: SopEditorValues) => {
-    if (!doc) throw new Error("No document loaded");
+    if (!canEdit || !doc || doc.workspace_id !== workspaceId) throw new Error("This document isn’t editable in the current workspace");
     try {
       await db.sops.update(doc.id, {
         title: values.title,
@@ -100,7 +117,7 @@ export default function SopReader() {
   };
 
   const handleDelete = async () => {
-    if (!doc) return;
+    if (!canEdit || !doc || doc.workspace_id !== workspaceId) return;
     setDeleting(true);
     try {
       await db.sops.delete(doc.id);
@@ -152,7 +169,7 @@ export default function SopReader() {
           <FileQuestion className="w-8 h-8" />
         </div>
         <h2 className="text-2xl font-bold">SOP not found</h2>
-        <p className="text-muted-foreground">This SOP no longer exists or was deleted.</p>
+        <p className="text-muted-foreground">This SOP is not available in the current workspace.</p>
         <Button onClick={() => navigate("/sops")}>Back to SOPs</Button>
       </div>
     );
@@ -162,14 +179,14 @@ export default function SopReader() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 pb-24">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/sops"
           className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
         >
           <ArrowLeft className="w-4 h-4" /> SOPs
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={handleShare}>
             <Link2 className="w-4 h-4 mr-2" /> Share
           </Button>

@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { reminderCalendarPath } from "./reminderLinks";
 import { motion, useReducedMotion } from "framer-motion";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,12 +30,12 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
 
   return (
     <motion.div
-      layout
+      layout={!reduceMotion}
       initial={reduceMotion ? false : { opacity: 0, scale: 0.97 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: "spring", stiffness: 320, damping: 28, duration: 0.24 }}
     >
-      <Card className="p-4 flex flex-col gap-3 glass-panel group relative overflow-hidden h-full">
+      <Card className="p-4 flex flex-col gap-3 rounded-2xl bg-card group relative overflow-hidden h-full">
         <div className={`absolute top-0 left-0 w-1 h-full ${colors.bar}`} />
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -52,9 +54,9 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
               </Badge>
             )}
           </div>
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6 -mr-2 shrink-0"><MoreVertical className="w-4 h-4" /></Button>
+              <Button variant="ghost" size="icon" className="h-10 w-10 -mt-2 -mr-2 shrink-0" aria-label={`Actions for ${reminder.title}`}><MoreVertical className="w-4 h-4" /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {!isCompleted && (
@@ -75,7 +77,7 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
           </DropdownMenu>
         </div>
         <div>
-          <h3 className={`font-semibold text-foreground line-clamp-2 ${isCompleted ? "line-through text-muted-foreground" : ""}`}>{reminder.title}</h3>
+          <h3 className={`break-words font-semibold text-foreground line-clamp-2 ${isCompleted ? "line-through text-muted-foreground" : ""}`}>{reminder.title}</h3>
           {reminder.description && <p className="text-sm text-muted-foreground line-clamp-2 mt-1">{reminder.description}</p>}
           {bucket === "snoozed" && reminder.snoozed_until && (
             <p className="text-xs text-muted-foreground mt-1">
@@ -95,6 +97,16 @@ export default function ReminderCard({ reminder, onComplete, onEdit, onDelete, o
             </div>
           )}
         </div>
+        {!isCompleted && (
+          <div className="flex flex-wrap gap-1">
+            <Button asChild variant="ghost" size="sm" className="min-h-10">
+              <Link to={reminderCalendarPath(reminder.id, reminder.due_date)}>View on Calendar</Link>
+            </Button>
+            <Button variant="ghost" size="sm" className="min-h-10" onClick={onComplete}>
+              <Check aria-hidden className="mr-1.5 h-4 w-4" /> Complete
+            </Button>
+          </div>
+        )}
       </Card>
     </motion.div>
   );

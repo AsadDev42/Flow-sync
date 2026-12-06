@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,6 +42,8 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { backendMode } from "@/lib/backend";
+import { isPagesDemo } from "@/lib/appRouting";
 import { formatMoney, monthPeriod } from "@/lib/payroll";
 import { toast } from "sonner";
 import type {
@@ -62,6 +64,7 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
+const PAYROLL_PAGE_SIZE = 25;
 const PAYMENT_METHODS = ["Bank transfer", "Cash", "Cheque", "Other"];
 
 const spring = { type: "spring" as const, stiffness: 320, damping: 28, duration: 0.24 };
@@ -81,7 +84,7 @@ function MyPayslips({
       <Card className="p-12 text-center">
         <Wallet className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
         <p className="text-muted-foreground">
-          No payslips yet — your payslips will appear here once a payroll run is finalised and paid.
+          No payslips yet — your payslips will appear here once a payroll run is finalised. A payslip does not mean payment has been recorded.
         </p>
       </Card>
     );
@@ -130,6 +133,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const myId = userProfile?.id;
   const workspaceId = activeWorkspace?.id;
   const organizationId = (activeWorkspace as any)?.organization_id ?? undefined;
+  const isDemo = isPagesDemo || backendMode === "local";
   const isAdmin = ADMIN_ROLES.includes(userRole);
   const workspaceName = activeWorkspace?.name;
 
@@ -149,6 +153,11 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [runItems, setRunItems] = useState<PayrollItem[]>([]);
   const [runPayslips, setRunPayslips] = useState<Payslip[]>([]);
   const [runLoading, setRunLoading] = useState(false);
+  const runRequest = useRef(0);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [paymentFilter, setPaymentFilter] = useState("all");
+  const [employeeSearch, setEmployeeSearch] = useState("");
+  const [employeePage, setEmployeePage] = useState(1);
   const [newRunOpen, setNewRunOpen] = useState(false);
   const now = new Date();
   const [runMonth, setRunMonth] = useState(now.getMonth() + 1);
@@ -210,20 +219,21 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   }, [fetchAll]);
 
   const fetchRunDetail = useCallback(async (run: PayrollRun) => {
+    const request = ++runRequest.current;
     setRunLoading(true);
+    setRunError(null);
     try {
-      const items = await db.payroll.runs.items(run.id);
+      const [items, slips] = await Promise.all([
+        db.payroll.runs.items(run.id),
+        db.payroll.payslips.listForRun(run.id),
+      ]);
+      if (request !== runRequest.current) return;
       setRunItems((items ?? []) as PayrollItem[]);
-      try {
-        const slips = await db.payroll.payslips.listForRun(run.id);
-        setRunPayslips((slips ?? []) as Payslip[]);
-      } catch {
-        setRunPayslips([]);
-      }
+      setRunPayslips((slips ?? []) as Payslip[]);
     } catch (err) {
-      toast.error("Failed to load run items: " + errMessage(err));
+      if (request === runRequest.current) setRunError(errMessage(err));
     } finally {
-      setRunLoading(false);
+      if (request === runRequest.current) setRunLoading(false);
     }
   }, []);
 
@@ -232,6 +242,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     setSelectedRun(run);
     setRunItems([]);
     setRunPayslips([]);
+    setPaymentFilter("all");
+    setEmployeeSearch("");
+    setEmployeePage(1);
     fetchRunDetail(run);
   };
 
@@ -299,7 +312,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       await db.payroll.runs.finalise(selectedRun.id, { by: myId, byName: userProfile?.name });
       toast.success("Run finalised — payslips generated");
       setFinaliseOpen(false);
-      await refreshRun();
+      await Promise.all([refreshRun(), fetchAll()]);
     } catch (err) {
       toast.error("Could not finalise the run: " + errMessage(err));
     } finally {
@@ -336,9 +349,11 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       toast.success(`Marked paid — ${markPaidItem.user_name ?? "employee"}`);
       setMarkPaidItem(null);
       setPayReference("");
-      await refreshRun();
+      await Promise.all([refreshRun(), fetchAll()]);
     } catch (err) {
-      toast.error("Could not mark paid: " + errMessage(err));
+      toast.error("Could not confirm the payment record: " + errMessage(err));
+      setMarkPaidItem(null);
+      await Promise.allSettled([refreshRun(), fetchAll()]);
     } finally {
       setRunBusy(false);
     }
@@ -355,9 +370,11 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       });
       toast.success("All items marked paid");
       setMarkAllPaidOpen(false);
-      await refreshRun();
+      await Promise.all([refreshRun(), fetchAll()]);
     } catch (err) {
-      toast.error("Could not mark all paid: " + errMessage(err));
+      toast.error("Could not record every payment: " + errMessage(err));
+      setMarkAllPaidOpen(false);
+      await Promise.allSettled([refreshRun(), fetchAll()]);
     } finally {
       setRunBusy(false);
     }
@@ -465,10 +482,17 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     };
   }, [selectedRun, runItems]);
 
-  const payslipForItem = useCallback(
-    (item: PayrollItem) => runPayslips.find((s) => s.payroll_item_id === item.id),
-    [runPayslips]
+  const paidCount = runItems.filter((item) => item.status === "paid").length;
+  const pendingCount = runItems.length - paidCount;
+  const visibleEmployees = runItems.filter((item) =>
+    (paymentFilter === "all" || item.status === paymentFilter) &&
+    (item.user_name ?? "Employee").toLocaleLowerCase().includes(employeeSearch.trim().toLocaleLowerCase())
   );
+  const pageCount = Math.max(1, Math.ceil(visibleEmployees.length / PAYROLL_PAGE_SIZE));
+  const currentPage = Math.min(employeePage, pageCount);
+  const pageStart = (currentPage - 1) * PAYROLL_PAGE_SIZE;
+  const pageEmployees = visibleEmployees.slice(pageStart, pageStart + PAYROLL_PAGE_SIZE);
+  const payslipByItem = useMemo(() => new Map(runPayslips.map((s) => [s.payroll_item_id, s])), [runPayslips]);
 
   if (loadError && !loading) {
     return (
@@ -522,6 +546,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {header}
+      {isDemo && <p className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+        Demo only. Use fictional salary data and sample references. No money is transferred.
+      </p>}
 
       {loading ? (
         loadingSkeleton
@@ -631,7 +658,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             ) : (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button variant="ghost" size="sm" onClick={() => setSelectedRun(null)}>
+                  <Button variant="ghost" size="sm" onClick={() => { ++runRequest.current; setSelectedRun(null); }} disabled={runBusy}>
                     ← All runs
                   </Button>
                   <h2 className="text-lg font-semibold text-foreground">{selectedRun.period_label}</h2>
@@ -660,7 +687,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       </Button>
                     </>
                   )}
-                  {selectedRun.status === "finalised" && (
+                  {selectedRun.status === "finalised" && !runLoading && !runError && pendingCount > 0 && (
                     <Button size="sm" onClick={() => setMarkAllPaidOpen(true)}>
                       <Banknote className="w-4 h-4 mr-2" /> Mark all paid
                     </Button>
@@ -683,15 +710,46 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                   </div>
                 )}
 
+                {selectedRun.status !== "draft" && !runLoading && !runError && (
+                  <Card className="space-y-4 p-4">
+                    <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+                      <h3 className="text-sm font-semibold">Payment progress</h3>
+                      <p className="text-sm"><strong>{paidCount}</strong> paid · <strong>{pendingCount}</strong> awaiting payment</p>
+                      <p className="text-xs text-muted-foreground">Finalising issues payslips; payments are recorded separately.</p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                      <Input aria-label="Find employee in this run" placeholder="Find employee in this run" value={employeeSearch}
+                        onChange={(e) => { setEmployeeSearch(e.target.value); setEmployeePage(1); }} />
+                      <Select value={paymentFilter} onValueChange={(value) => { setPaymentFilter(value); setEmployeePage(1); }}>
+                        <SelectTrigger aria-label="Filter payment status"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">All payment statuses</SelectItem>
+                          <SelectItem value="pending">Awaiting payment</SelectItem>
+                          <SelectItem value="paid">Paid</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </Card>
+                )}
+
                 {runLoading ? (
                   <Card className="p-5 space-y-3">
                     <Skeleton className="h-5 w-40" />
                     <Skeleton className="h-12 w-full" />
                     <Skeleton className="h-12 w-full" />
                   </Card>
+                ) : runError ? (
+                  <Card className="space-y-3 p-4">
+                    <p role="alert" className="text-sm text-destructive">Could not load this run: {runError}</p>
+                    <Button variant="outline" size="sm" onClick={() => fetchRunDetail(selectedRun)}>Retry</Button>
+                  </Card>
                 ) : runItems.length === 0 ? (
                   <Card className="p-8 text-center text-muted-foreground">
                     No items in this run. Items are created from active pay profiles when the draft is made.
+                  </Card>
+                ) : pageEmployees.length === 0 ? (
+                  <Card className="p-6 text-center text-sm text-muted-foreground">
+                    No employees match the current filters.
                   </Card>
                 ) : (
                   <Card className="overflow-x-auto">
@@ -711,8 +769,8 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                         </tr>
                       </thead>
                       <tbody>
-                        {runItems.map((item) => {
-                          const slip = payslipForItem(item);
+                        {pageEmployees.map((item) => {
+                          const slip = payslipByItem.get(item.id);
                           return (
                             <tr key={item.id} className="border-b border-border/50 last:border-0">
                               <td className="px-4 py-3 font-medium text-foreground whitespace-nowrap">
@@ -734,7 +792,18 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                               <td className="px-4 py-3 text-right tabular-nums">{formatMoney(item.total_deductions, item.currency)}</td>
                               <td className="px-4 py-3 text-right tabular-nums font-semibold text-foreground">{formatMoney(item.net, item.currency)}</td>
                               <td className="px-4 py-3">
-                                <PayrollStatusChip status={item.status} />
+                                {item.status === "paid" ? (
+                                  <div className="min-w-28 space-y-1">
+                                    <PayrollStatusChip status={item.status} />
+                                    <p className="text-xs text-muted-foreground">
+                                      {[item.payment_method, item.paid_at ? formatPayrollDate(item.paid_at) : null].filter(Boolean).join(" · ")}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <span className="whitespace-nowrap text-xs text-muted-foreground">
+                                    {selectedRun.status === "draft" ? "Draft" : "Awaiting payment"}
+                                  </span>
+                                )}
                               </td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center justify-end gap-1">
@@ -754,7 +823,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                                     </Button>
                                   )}
                                   {selectedRun.status === "finalised" && item.status === "pending" && (
-                                    <Button size="sm" onClick={() => { setPayMethod(PAYMENT_METHODS[0]); setMarkPaidItem(item); }}>
+                                    <Button size="sm" onClick={() => { setPayMethod(PAYMENT_METHODS[0]); setPayReference(""); setMarkPaidItem(item); }}>
                                       Mark paid
                                     </Button>
                                   )}
@@ -766,6 +835,16 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       </tbody>
                     </table>
                   </Card>
+                )}
+
+                {!runLoading && !runError && pageCount > 1 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+                    <span>Showing {pageStart + 1}–{Math.min(pageStart + PAYROLL_PAGE_SIZE, visibleEmployees.length)} of {visibleEmployees.length}</span>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setEmployeePage(currentPage - 1)}>Previous</Button>
+                      <Button variant="outline" size="sm" disabled={currentPage >= pageCount} onClick={() => setEmployeePage(currentPage + 1)}>Next</Button>
+                    </div>
+                  </div>
                 )}
 
                 {selectedRun.status_history?.length > 0 && (
@@ -980,7 +1059,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             <DialogTitle>Mark paid</DialogTitle>
             <DialogDescription>
               {markPaidItem?.user_name ?? "Employee"} · Net{" "}
-              {markPaidItem ? formatMoney(markPaidItem.net, markPaidItem.currency) : ""}
+              {markPaidItem ? formatMoney(markPaidItem.net, markPaidItem.currency) : ""}. This records a payment; it does not transfer money.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
@@ -1000,11 +1079,13 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Reference (optional)</Label>
+              <Label htmlFor="payroll-payment-reference">Reference (optional)</Label>
               <Input
+                id="payroll-payment-reference"
                 value={payReference}
                 onChange={(e) => setPayReference(e.target.value)}
-                placeholder="e.g. bank transaction id"
+                placeholder={isDemo ? "e.g. SAMPLE-01" : "e.g. transaction reference"}
+                maxLength={100}
               />
             </div>
           </div>
@@ -1025,7 +1106,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
           <DialogHeader>
             <DialogTitle>Mark all paid</DialogTitle>
             <DialogDescription>
-              Every pending item in {selectedRun?.period_label} will be recorded as paid with this method.
+              Record {pendingCount} outstanding {pendingCount === 1 ? "payment" : "payments"} for {selectedRun?.period_label} with this method. This does not transfer money.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2 py-2">

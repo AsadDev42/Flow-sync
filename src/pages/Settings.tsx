@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
-import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { useWorkspace, type TeamMember } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
 import { useToast } from "@/hooks/use-toast";
@@ -20,17 +20,77 @@ import { copyToClipboard } from "@/lib/utils";
 import { extractColorsFromImage } from "@/lib/colorExtraction";
 import { uploadFile } from "@/lib/storage";
 import { profileAssetPath, workspaceAssetPath, uniqueFileName } from "@/lib/storagePaths";
-import { QRCodeSVG } from "qrcode.react";
+import { backendMode } from "@/lib/backend";
+import { settingsAccess } from "./settingsAccess";
 
 const SETTINGS_TABS = ["general", "workspace", "profile", "team", "permissions", "integrations", "appearance", "region", "security"];
 
 export default function Settings() {
+  const workspace = useWorkspace();
+  return <WorkspaceSettings key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole])} />;
+}
+
+function WorkspaceSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") ?? "general";
-  const activeTab = SETTINGS_TABS.includes(tab) ? tab : "general";
+  const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
   const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
   const navigate = useNavigate();
-  const { userRole, activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, teamMembers, setTeamMembers, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
+  const { activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [directoryState, setDirectoryState] = useState<"loading" | "ready" | "error">("loading");
+  const [directoryAttempt, setDirectoryAttempt] = useState(0);
+  const [verifiedRole, setVerifiedRole] = useState("");
+  useEffect(() => {
+    const id = activeWorkspace?.id;
+    if (!id) return;
+    let active = true;
+    setDirectoryState("loading");
+    const load = async () => {
+      try {
+        const { db: backendDb } = await import("@/lib/backend");
+        const { data: { user }, error: authError } = await backendDb.auth.getUser();
+        if (authError || !user) throw new Error("Not authenticated");
+        const { data: rows, error } = await backendDb.from("workspace_members")
+          .select("workspace_id, user_id, role, status, profiles(id, name, email, avatar_url, status, department)").eq("workspace_id", id);
+        if (error) throw error;
+        const members: TeamMember[] = (rows ?? []).filter(row => row.workspace_id === id && row.user_id)
+          .map(row => ({
+            id: row.user_id, name: row.profiles?.name ?? (row.user_id === user.id ? userProfile.name : "Workspace member"),
+            email: row.profiles?.email, role: row.role, status: row.status === "Suspended" ? "Suspended" : "Active",
+            avatarUrl: row.profiles?.avatar_url ?? row.profiles?.avatarUrl,
+            presence: row.profiles?.status, department: row.profiles?.department,
+          }));
+        const own = members.find(member => member.id === user.id);
+        if (!own || own.status === "Suspended") throw new Error("Workspace membership unavailable");
+        const { isAdmin, canAssign } = settingsAccess(own.role);
+        if (isAdmin) {
+          const invites = await repoDb.invites.list(id);
+          for (const invite of invites ?? []) {
+            if (invite.workspace_id !== id || invite.status !== "Pending" || !canAssign(invite.role)) continue;
+            const email = invite.email?.toLowerCase();
+            if (members.some(member => member.id === invite.id || (email && member.email?.toLowerCase() === email))) continue;
+            members.push({
+              id: invite.id, inviteId: invite.id, token: invite.token, role: invite.role,
+              name: invite.name || "Pending invite", email: invite.email, status: "Pending",
+            });
+          }
+        }
+        if (active) { setTeamMembers(members); setVerifiedRole(own.role); setDirectoryState("ready"); }
+      } catch {
+        if (active) { setTeamMembers([]); setVerifiedRole(""); setDirectoryState("error"); }
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [activeWorkspace?.id, userProfile.name, directoryAttempt]);
+  const { isOwner, isAdmin, canAssign } = settingsAccess(verifiedRole);
+  const permittedTab = (value: string) => (value !== "permissions" || isOwner) &&
+    (!["general", "workspace", "appearance"].includes(value) || isAdmin);
+  const activeTab = directoryState === "loading" || permittedTab(requestedTab) ? requestedTab : "profile";
+  const assignableRoles = [...new Set(["Member", ...Object.keys(rolePermissions)])].filter(canAssign);
+  const manageable = (member?: { id: string; role: string }) =>
+    !!member && member.id !== userProfile?.id && canAssign(member.role);
   const { toast } = useToast();
   const [memberSearch, setMemberSearch] = useState("");
   const [memberRole, setMemberRole] = useState("");
@@ -42,6 +102,37 @@ export default function Settings() {
   const [localAccentColor, setLocalAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState<any>(null);
+  const [transferTarget, setTransferTarget] = useState<TeamMember | null>(null);
+  const [transferring, setTransferring] = useState(false);
+  const handleTransfer = async () => {
+    if (backendMode !== "local" || verifiedRole !== "Owner" || !userProfile?.id ||
+        !activeWorkspace || !transferTarget || !manageable(transferTarget) || transferring) return;
+    setTransferring(true);
+    try {
+      const { db: backendDb } = await import("@/lib/backend");
+      const { data: rows, error } = await backendDb.from("workspace_members").select("*")
+        .eq("workspace_id", activeWorkspace.id).in("user_id", [userProfile.id, transferTarget.id]);
+      if (error) throw error;
+      const me = rows?.find(row => row.user_id === userProfile.id && row.role === "Owner" && row.status === "Active");
+      const next = rows?.find(row => row.user_id === transferTarget.id && canAssign(row.role) && row.status === "Active");
+      if (!me?.id || !next?.id || me.id === next.id || rows.length !== 2) throw new Error("Ownership or membership has changed");
+      // The local adapter persists both updated rows with one browser-storage write.
+      const { error: saveError } = await backendDb.from("workspace_members").upsert([
+        { ...me, role: "Admin" },
+        { ...next, role: "Owner" },
+      ]);
+      if (saveError) throw saveError;
+      setTransferTarget(null);
+      setVerifiedRole("Admin");
+      setTeamMembers(current => current.map(member => member.id === me.user_id
+        ? { ...member, role: "Admin" } : member.id === next.user_id ? { ...member, role: "Owner" } : member));
+      toast({ title: "Demo ownership transferred", description: `${transferTarget.name} is now the owner in this browser.` });
+    } catch {
+      toast({ title: "Couldn’t transfer ownership", description: "Refresh the team directory and try again.", variant: "destructive" });
+    } finally {
+      setTransferring(false);
+    }
+  };
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Member");
   const [inviteName, setInviteName] = useState("");
@@ -99,97 +190,19 @@ export default function Settings() {
     timeFormat: '12 Hour'
   });
 
-  const [mfaData, setMfaData] = useState<any>(null);
-  const [mfaCode, setMfaCode] = useState('');
-  const [isMfaEnabled, setIsMfaEnabled] = useState(false);
-
-  useEffect(() => {
-    const checkMfa = async () => {
-      try {
-        const { db: backendDb } = await import('@/lib/backend');
-        const { data: factors } = await backendDb.auth.mfa.listFactors();
-        if (factors && factors.totp && factors.totp.length > 0) {
-          const verifiedFactor = factors.totp.find(f => f.status === 'verified');
-          if (verifiedFactor) setIsMfaEnabled(true);
-        }
-      } catch (e) {
-        console.error("Error checking MFA:", e);
-      }
-    };
-    checkMfa();
-  }, []);
-
-  const handleEnable2FA = async () => {
-    try {
-      const { db: backendDb } = await import('@/lib/backend');
-      const { data, error } = await backendDb.auth.mfa.enroll({ factorType: 'totp' });
-      if (error) throw error;
-      setMfaData(data);
-    } catch (e: any) {
-      toast({ title: "Error", description: e.message || "Failed to initiate 2FA.", variant: "destructive" });
-    }
-  };
-
-  const handleVerify2FA = async () => {
-    if (!mfaCode || !mfaData) return;
-    try {
-      const { db: backendDb } = await import('@/lib/backend');
-      const { data: challenge, error: challengeError } = await backendDb.auth.mfa.challenge({ factorId: mfaData.id });
-      if (challengeError) throw challengeError;
-      
-      const { error: verifyError } = await backendDb.auth.mfa.verify({
-        factorId: mfaData.id,
-        challengeId: challenge.id,
-        code: mfaCode
-      });
-      
-      if (verifyError) throw verifyError;
-      
-      toast({ title: "Success", description: "Two-Factor Authentication is now enabled." });
-      setIsMfaEnabled(true);
-      setMfaData(null);
-      setMfaCode('');
-    } catch (e: any) {
-      toast({ title: "Verification Failed", description: e.message || "Invalid 2FA code.", variant: "destructive" });
-    }
-  };
-
-  const handleDisable2FA = async () => {
-    try {
-      const { db: backendDb } = await import('@/lib/backend');
-      const { data: factors } = await backendDb.auth.mfa.listFactors();
-      if (factors && factors.totp) {
-        for (const factor of factors.totp) {
-          await backendDb.auth.mfa.unenroll({ factorId: factor.id });
-        }
-      }
-      setIsMfaEnabled(false);
-      toast({ title: "Success", description: "Two-Factor Authentication has been disabled." });
-    } catch (e: any) {
-      toast({ title: "Error", description: e.message || "Failed to disable 2FA.", variant: "destructive" });
-    }
-  };
-  const [activeSessions, setActiveSessions] = useState([
-    { id: 1, browser: 'Current Browser', os: 'Current OS', device: 'Current Device', ip: 'Unknown', time: 'Active now', current: true }
-  ]);
   const handleDeleteMember = async () => {
-    if (!memberToDelete) return;
+    if (!activeWorkspace || !manageable(memberToDelete)) return;
     try {
       const { db: backendDb } = await import('@/lib/backend');
       const memberWithStatus = memberToDelete as any;
       if (memberWithStatus.status === 'Pending') {
         // Revoking a pending invite goes through the invites repository.
-        await (repoDb as any).invites.remove(memberWithStatus.inviteId || memberToDelete.id);
+        const { error } = await backendDb.from('workspace_invites').delete()
+          .eq('workspace_id', activeWorkspace.id).eq('id', memberWithStatus.inviteId || memberToDelete.id).eq('status', 'Pending');
+        if (error) throw error;
       } else {
         const { error: wmError } = await (backendDb.from('workspace_members') as any).delete().eq('workspace_id', activeWorkspace?.id).eq('user_id', memberWithStatus.id);
-        if (wmError && (wmError.code === 'PGRST205' || wmError.code === '42P01' || wmError.message.includes('Could not find'))) {
-          const ws = await backendDb.from('workspaces').select('organization_id').eq('id', activeWorkspace?.id).single();
-          if (ws.data?.organization_id) {
-            await (backendDb.from('organization_members') as any).delete().eq('organization_id', ws.data.organization_id).eq('user_id', memberWithStatus.id);
-          }
-        } else if (wmError) {
-          throw wmError;
-        }
+        if (wmError) throw wmError;
       }
       setTeamMembers(teamMembers.filter((m: any) => m.id !== memberToDelete.id));
       setMemberToDelete(null);
@@ -197,14 +210,6 @@ export default function Settings() {
     } catch (e: any) {
       toast({ title: "Error", description: e.message || "Failed to remove member", variant: "destructive" });
     }
-  };
-
-  const handleLogoutAll = async () => {
-    setActiveSessions([]);
-    toast({ title: "Signed Out", description: "You have been signed out of this device." });
-    const { db: backendDb } = await import('@/lib/backend');
-    await backendDb.auth.signOut();
-    window.location.href = '/';
   };
 
   const handleSaveRegion = async () => {
@@ -221,23 +226,25 @@ export default function Settings() {
   };
 
   const handleInvite = async () => {
-    if (!inviteName || !inviteEmail || !activeWorkspace) {
+    if (!isAdmin || !assignableRoles.includes(inviteRole)) return;
+    if (!inviteName.trim() || !inviteEmail.trim() || !activeWorkspace) {
       toast({ title: "Error", description: "Please fill in all fields.", variant: "destructive" });
       return;
     }
 
-    if (teamMembers.some(m => m.email === inviteEmail && (m as any).status !== 'Pending')) {
-      toast({ title: "Error", description: "This user is already a member of the workspace.", variant: "destructive" });
+    if (teamMembers.some(m => m.email?.toLowerCase() === inviteEmail.trim().toLowerCase())) {
+      toast({ title: "Error", description: "This email already has a workspace member or invitation.", variant: "destructive" });
       return;
     }
 
     try {
       const { db: backendDb } = await import('@/lib/backend');
       const { data: { user } } = await backendDb.auth.getUser();
-      const invite = await (repoDb as any).invites.create({
+      if (!user) throw new Error("Not authenticated");
+      const invite = await repoDb.invites.create({
         workspace_id: activeWorkspace.id,
-        email: inviteEmail,
-        name: inviteName,
+        email: inviteEmail.trim(),
+        name: inviteName.trim(),
         role: inviteRole,
         invited_by: user?.id,
       });
@@ -276,6 +283,7 @@ export default function Settings() {
   };
 
   const handleCopyInviteLink = (member: any) => {
+    if (!manageable(member) || member.status !== "Pending") return;
     const link = buildInviteLink(member);
     if (!link) {
       toast({ title: "No invite link", description: "This invite has no token yet, so there is no link to copy.", variant: "destructive" });
@@ -285,6 +293,7 @@ export default function Settings() {
   };
 
   const handleResendInvite = async (member: any) => {
+    if (!manageable(member) || member.status !== "Pending") return;
     try {
       await (repoDb as any).invites.resend(member.inviteId || member.id);
       toast({ title: "Invite link ready", description: `The invite for ${member.email} has been refreshed — copy the invite link to share it.` });
@@ -296,12 +305,12 @@ export default function Settings() {
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const validTypes = ['image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'];
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
-      toast({ title: "Invalid File", description: "Please upload a JPG, PNG, SVG, or WebP image.", variant: "destructive" });
+      toast({ title: "Invalid File", description: "Please upload a JPG, PNG, or WebP image.", variant: "destructive" });
       return;
     }
-    if (!activeWorkspace) return;
+    if (!activeWorkspace || !isAdmin) return;
 
     try {
       setIsUploadingLogo(true);
@@ -345,20 +354,10 @@ export default function Settings() {
     }
   }, [activeWorkspace?.id]);
 
-  useEffect(() => {
-    if (activeWorkspace && (localBrandColor !== activeWorkspace.brandColor || localAccentColor !== activeWorkspace.accentColor)) {
-      updateWorkspace(activeWorkspace.id, {
-        brandColor: localBrandColor,
-        accentColor: localAccentColor,
-        color: localBrandColor.startsWith('#') ? 'bg-primary text-primary-foreground ring-primary' : `${localBrandColor} text-white ring-${localBrandColor.replace('bg-', '')}`
-      });
-    }
-  }, [localBrandColor, localAccentColor]);
-
   const handleSaveWorkspace = () => {
-    if (!activeWorkspace) return;
+    if (!activeWorkspace || !isAdmin || !localName.trim()) return;
     updateWorkspace(activeWorkspace.id, {
-      name: localName,
+      name: localName.trim(),
       brandColor: localBrandColor,
       accentColor: localAccentColor,
       color: localBrandColor.startsWith('#') ? 'bg-primary text-primary-foreground ring-primary' : `${localBrandColor} text-white ring-${localBrandColor.replace('bg-', '')}`
@@ -368,12 +367,7 @@ export default function Settings() {
       description: "Workspace settings have been updated successfully.",
     });
   };
-  const directory = useMemo(() => [
-    ...(userProfile?.id && !teamMembers.some((member) => member.id === userProfile.id)
-      ? [{ id: userProfile.id, name: userProfile.name || "Workspace member", email: userProfile.email || "", role: userRole, avatarUrl: userProfile.avatarUrl, status: "Active", department: "" }]
-      : []),
-    ...teamMembers,
-  ], [teamMembers, userProfile, userRole]);
+  const directory = teamMembers;
   const memberQuery = memberSearch.trim().toLowerCase();
   const filteredDirectory = useMemo(() => directory.filter((member) =>
     (!memberRole || member.role === memberRole) &&
@@ -426,7 +420,7 @@ export default function Settings() {
                 setLocalAccentColor(suggestedColors.accent);
               }
               setShowColorSuggestion(false);
-              toast({ title: "Colors Applied", description: "Your workspace has been updated with the suggested colors." });
+              toast({ title: "Colors selected", description: "Save Changes to apply these colors to your workspace." });
             }}>Apply Suggested Colors</Button>
           </DialogFooter>
         </DialogContent>
@@ -441,7 +435,7 @@ export default function Settings() {
           <div className="space-y-4 py-4">
             <div className="space-y-2">
               <Label>Full Name</Label>
-              <Input value={inviteName} onChange={e => setInviteName(e.target.value)} />
+              <Input value={inviteName} disabled={memberToDelete?.status !== "Pending"} onChange={e => setInviteName(e.target.value)} />
             </div>
             <div className="space-y-2">
               <Label>Role</Label>
@@ -450,8 +444,7 @@ export default function Settings() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Super Admin">Super Admin</SelectItem>
-                  {Object.keys(rolePermissions).map(role => (
+                  {assignableRoles.map(role => (
                     <SelectItem key={role} value={role}>{role}</SelectItem>
                   ))}
                 </SelectContent>
@@ -461,29 +454,20 @@ export default function Settings() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setMemberToDelete(null)}>Cancel</Button>
             <Button onClick={async () => {
+              if (!manageable(memberToDelete) || !assignableRoles.includes(inviteRole)) return;
               try {
                 const { db: backendDb } = await import('@/lib/backend');
-                if (memberToDelete.status === 'Pending') {
-                  await backendDb.from('workspace_invites').update({
-                    name: inviteName,
-                    role: inviteRole
-                  }).eq('id', memberToDelete.id);
-                } else {
-                  await backendDb.from('workspace_members').update({
-                    role: inviteRole
-                  }).eq('user_id', memberToDelete.id).eq('workspace_id', activeWorkspace.id);
-                  
-                  // Update profile name
-                  await backendDb.from('profiles').update({ name: inviteName }).eq('id', memberToDelete.id);
-                }
-                
+                const pending = memberToDelete.status === "Pending";
+                const query = pending
+                  ? backendDb.from("workspace_invites").update({ name: inviteName.trim(), role: inviteRole })
+                    .eq("id", memberToDelete.inviteId || memberToDelete.id).eq("status", "Pending")
+                  : backendDb.from("workspace_members").update({ role: inviteRole }).eq("user_id", memberToDelete.id);
+                const { error } = await query.eq("workspace_id", activeWorkspace.id);
+                if (error) throw error;
                 setTeamMembers(teamMembers.map(m => m.id === memberToDelete.id ? {
-                  ...m,
-                  name: inviteName,
-                  role: inviteRole,
-                  department: (window as any).inviteDepartment || null
+                  ...m, role: inviteRole, name: pending ? inviteName.trim() : m.name,
                 } : m));
-                
+
                 setMemberToDelete(null);
                 toast({ title: "Updated", description: "Member details have been updated." });
               } catch (e: any) {
@@ -518,6 +502,7 @@ export default function Settings() {
               className="bg-red-500 hover:bg-red-600 text-white"
               disabled={isDeletingWorkspace}
               onClick={async () => {
+                if (!isOwner) return;
                 setIsDeletingWorkspace(true);
                 try {
                   await deleteWorkspace(activeWorkspace.id);
@@ -542,20 +527,25 @@ export default function Settings() {
       </div>
 
 
+      {directoryState === "loading" && <p role="status" className="text-sm text-muted-foreground">Checking workspace permissions…</p>}
+      {directoryState === "error" && <div className="mb-4 flex flex-wrap items-center gap-2">
+        <p role="alert" className="text-sm text-muted-foreground">Couldn’t verify this workspace’s membership.</p>
+        <Button variant="outline" size="sm" onClick={() => setDirectoryAttempt(value => value + 1)}>Retry</Button>
+      </div>}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="bg-card border border-border mb-8 flex-wrap h-auto p-1 gap-1">
-          <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="workspace">Workspace</TabsTrigger>
+          {permittedTab("general") && <TabsTrigger value="general">General</TabsTrigger>}
+          {permittedTab("workspace") && <TabsTrigger value="workspace">Workspace</TabsTrigger>}
           <TabsTrigger value="profile">My Profile</TabsTrigger>
           <TabsTrigger value="team">Team Directory</TabsTrigger>
-          <TabsTrigger value="permissions">Roles & Permissions</TabsTrigger>
+          {permittedTab("permissions") && <TabsTrigger value="permissions">Roles & Permissions</TabsTrigger>}
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
-          <TabsTrigger value="appearance">Appearance</TabsTrigger>
+          {permittedTab("appearance") && <TabsTrigger value="appearance">Appearance</TabsTrigger>}
           <TabsTrigger value="region">Language & Region</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="general" className="space-y-6">
+        {permittedTab("general") && <TabsContent value="general" className="space-y-6">
           <Card className="p-6 glass-panel space-y-6">
             <div>
               <h3 className="text-lg font-medium text-foreground mb-4">Workspace Details</h3>
@@ -587,7 +577,7 @@ export default function Settings() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg, image/png, image/svg+xml, image/webp" onChange={handleLogoUpload} />
+                  <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg, image/png, image/webp" onChange={handleLogoUpload} />
                   <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={isUploadingLogo} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5 text-foreground">
                     {isUploadingLogo ? "Uploading..." : "Upload Logo"}
                   </Button>
@@ -602,9 +592,9 @@ export default function Settings() {
                 <div className="space-y-2">
                   <Label>Primary Brand Color</Label>
                   <div className="flex flex-wrap gap-3 items-center">
-                    {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-rose-500', 'bg-slate-900'].map((color, i) => (
+                    {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-rose-500', 'bg-slate-900'].map((color) => (
                       <button 
-                        key={i} 
+                        key={color} type="button" aria-label={`Use ${color.split("-")[1]} primary color`} aria-pressed={localBrandColor === color}
                         onClick={() => setLocalBrandColor(color)}
                         className={`w-8 h-8 rounded-full ${color} ${localBrandColor === color ? 'ring-2 ring-offset-2 ring-primary' : ''}`} 
                       />
@@ -612,7 +602,7 @@ export default function Settings() {
                     <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
                       <input 
                         type="color" 
-                        value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
+                        aria-label="Custom primary color" value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}
                         onChange={(e) => setLocalBrandColor(e.target.value)}
                         className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                       />
@@ -636,7 +626,9 @@ export default function Settings() {
             <Button
               variant="destructive"
               className="bg-red-500 hover:bg-red-600 text-white"
+              disabled={!isOwner}
               onClick={() => {
+                if (!isOwner) return;
                 if (workspaces.length <= 1) {
                   toast({
                     title: "Cannot Delete Workspace",
@@ -651,9 +643,9 @@ export default function Settings() {
               Delete Workspace
             </Button>
           </Card>
-        </TabsContent>
+        </TabsContent>}
 
-        <TabsContent value="workspace" className="space-y-6">
+        {permittedTab("workspace") && <TabsContent value="workspace" className="space-y-6">
           <Card className="p-6 glass-panel space-y-6">
             <div>
               <h3 className="text-lg font-medium text-foreground mb-4">Workspace Customization</h3>
@@ -670,7 +662,7 @@ export default function Settings() {
                   )}
                   <div className="space-y-1">
                     <Label>Company Logo</Label>
-                    <p className="text-xs text-muted-foreground">Recommended size: 256x256px. PNG or SVG.</p>
+                    <p className="text-xs text-muted-foreground">Recommended size: 256×256px. JPG, PNG, or WebP.</p>
                     <Button variant="outline" size="sm" className="mt-2" onClick={() => fileInputRef.current?.click()}>Choose File</Button>
                   </div>
                 </div>
@@ -684,9 +676,9 @@ export default function Settings() {
                   <div className="space-y-2">
                     <Label>Brand Color (Primary)</Label>
                     <div className="flex flex-wrap gap-2 items-center">
-                      {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-slate-900'].map((color, i) => (
+                      {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-slate-900'].map((color) => (
                         <button 
-                          key={i} 
+                          key={color} type="button" aria-label={`Use ${color.split("-")[1]} primary color`} aria-pressed={localBrandColor === color}
                           onClick={() => setLocalBrandColor(color)}
                           className={`w-8 h-8 rounded-full ${color} ${localBrandColor === color ? 'ring-2 ring-offset-2 ring-primary ring-offset-background' : 'cursor-pointer'}`} 
                         />
@@ -694,7 +686,7 @@ export default function Settings() {
                       <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
                         <input 
                           type="color" 
-                          value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
+                          aria-label="Custom primary color" value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}
                           onChange={(e) => setLocalBrandColor(e.target.value)}
                           className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                         />
@@ -708,9 +700,9 @@ export default function Settings() {
                   <div className="space-y-2">
                     <Label>Accent Color</Label>
                     <div className="flex flex-wrap gap-2 items-center">
-                      {['bg-indigo-500', 'bg-pink-500', 'bg-teal-500', 'bg-amber-500'].map((color, i) => (
+                      {['bg-indigo-500', 'bg-pink-500', 'bg-teal-500', 'bg-amber-500'].map((color) => (
                         <button 
-                          key={i} 
+                          key={color} type="button" aria-label={`Use ${color.split("-")[1]} accent color`} aria-pressed={localAccentColor === color}
                           onClick={() => setLocalAccentColor(color)}
                           className={`w-8 h-8 rounded-full ${color} ${localAccentColor === color ? 'ring-2 ring-offset-2 ring-accent ring-offset-background' : 'cursor-pointer'}`} 
                         />
@@ -718,7 +710,7 @@ export default function Settings() {
                       <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
                         <input 
                           type="color" 
-                          value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'} 
+                          aria-label="Custom accent color" value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'}
                           onChange={(e) => setLocalAccentColor(e.target.value)}
                           className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                         />
@@ -746,15 +738,16 @@ export default function Settings() {
               </div>
             </div>
           </Card>
-        </TabsContent>
+        </TabsContent>}
 
         <TabsContent value="team" className="space-y-6">
+          {directoryState === "ready" && (
           <Card className="p-6 glass-panel">
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold text-foreground">Members</h2>
-              <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+              <Dialog open={isAdmin && inviteOpen} onOpenChange={setInviteOpen}>
                 <DialogTrigger asChild>
-                  <Button className="bg-primary hover:bg-primary/90 text-white">Invite Member</Button>
+                  <Button disabled={!isAdmin} className="bg-primary hover:bg-primary/90 text-white">Invite Member</Button>
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
@@ -770,24 +763,19 @@ export default function Settings() {
                       <Input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} placeholder="john@company.com" />
                     </div>
                     <div className="space-y-2">
-                      <Label>Department (Optional)</Label>
-                      <Input value={(window as any).inviteDepartment || ''} onChange={e => (window as any).inviteDepartment = e.target.value} placeholder="e.g. Engineering" />
-                    </div>
-                    <div className="space-y-2">
                       <Label>Role</Label>
                       <Select value={inviteRole} onValueChange={setInviteRole}>
                         <SelectTrigger>
                           <SelectValue placeholder="Select role" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="Super Admin">Super Admin</SelectItem>
-                          {Object.keys(rolePermissions).map(role => (
+                          {assignableRoles.map(role => (
                             <SelectItem key={role} value={role}>{role}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
-                    <Button className="w-full" onClick={handleInvite}>Send Invitation</Button>
+                    <Button className="w-full" onClick={handleInvite}>Create Invite Link</Button>
                   </div>
                 </DialogContent>
               </Dialog>
@@ -845,10 +833,10 @@ export default function Settings() {
                     <span className="text-xs px-2 py-1 rounded-full bg-background border border-border/50 text-muted-foreground">
                       {member.role}
                     </span>
-                    {member.id !== userProfile?.id && (
+                    {manageable(member) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground">
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" aria-label={`Manage ${member.name}`}>
                             <MoreHorizontal className="w-4 h-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -856,7 +844,6 @@ export default function Settings() {
                           <DropdownMenuItem onClick={() => {
                             setInviteName(member.name);
                             setInviteRole(member.role);
-                            (window as any).inviteDepartment = member.department;
                             setMemberToDelete({ ...member, editMode: true });
                           }}>Edit Details</DropdownMenuItem>
                           
@@ -872,7 +859,9 @@ export default function Settings() {
                             <DropdownMenuItem onClick={async () => {
                               try {
                                 const { db: backendDb } = await import('@/lib/backend');
-                                await backendDb.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                if (!manageable(member)) return;
+                                const { error } = await backendDb.from('workspace_members').update({ status: 'Suspended' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                if (error) throw error;
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Suspended' } : m));
                                 toast({ title: "Member Suspended", description: "User access has been suspended." });
                               } catch (e: any) {
@@ -885,7 +874,9 @@ export default function Settings() {
                             <DropdownMenuItem onClick={async () => {
                               try {
                                 const { db: backendDb } = await import('@/lib/backend');
-                                await backendDb.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                if (!manageable(member)) return;
+                                const { error } = await backendDb.from('workspace_members').update({ status: 'Active' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
+                                if (error) throw error;
                                 setTeamMembers(teamMembers.map(m => m.id === member.id ? { ...m, status: 'Active' } : m));
                                 toast({ title: "Member Reactivated", description: "User access has been restored." });
                               } catch (e: any) {
@@ -894,22 +885,11 @@ export default function Settings() {
                             }}>Reactivate Access</DropdownMenuItem>
                           )}
                           
-                          {userRole === 'Owner' && member.role !== 'Owner' && member.status === 'Active' && (
-                            <DropdownMenuItem onClick={async () => {
-                              try {
-                                const { db: backendDb } = await import('@/lib/backend');
-                                // Update current owner to Admin
-                                await backendDb.from('workspace_members').update({ role: 'Admin' }).eq('user_id', userProfile?.id || '').eq('workspace_id', activeWorkspace.id);
-                                // Update member to Owner
-                                await backendDb.from('workspace_members').update({ role: 'Owner' }).eq('user_id', member.id).eq('workspace_id', activeWorkspace.id);
-                                toast({ title: "Ownership Transferred", description: `${member.name} is now the Workspace Owner.` });
-                                window.location.reload();
-                              } catch (e: any) {
-                                toast({ title: "Error", description: e.message, variant: "destructive" });
-                              }
-                            }}>Transfer Ownership</DropdownMenuItem>
+                          {verifiedRole === "Owner" && member.status === "Active" && (
+                            <DropdownMenuItem disabled={backendMode !== "local"} title={backendMode !== "local" ? "Requires verified server-side ownership transfer" : undefined}
+                              onSelect={() => setTransferTarget(member)}>Transfer Ownership{backendMode !== "local" ? " (unavailable)" : ""}</DropdownMenuItem>
                           )}
-                          
+
                           <DropdownMenuSeparator />
                           <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={() => setMemberToDelete(member)}>
                             {member.status === 'Pending' ? 'Cancel Invitation' : 'Remove from Workspace'}
@@ -922,15 +902,15 @@ export default function Settings() {
               ))}
             </div>
             {filteredDirectory.length > memberLimit && <Button variant="outline" className="mt-3 rounded-full" onClick={() => setMemberLimit((limit) => limit + 30)}>Show more members</Button>}
-          </Card>
+          </Card>)}
         </TabsContent>
 
-        <TabsContent value="permissions" className="space-y-6">
+        {permittedTab("permissions") && <TabsContent value="permissions" className="space-y-6">
           <Card className="p-6 bg-card border-border/50 shadow-sm rounded-2xl">
             <div className="flex items-center justify-between mb-6">
               <div>
                 <h3 className="text-lg font-[700] text-foreground">Role Permissions</h3>
-                <p className="text-sm text-muted-foreground">Configure access levels for each role across the workspace.</p>
+                <p className="text-sm text-muted-foreground">Edit the demo permission matrix. These preferences do not enforce server access.</p>
               </div>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => {
@@ -940,7 +920,7 @@ export default function Settings() {
                     toast({ title: "Role Created", description: `${roleName} role has been created.` });
                   }
                 }}>Add Custom Role</Button>
-                <Button className="bg-primary hover:bg-primary/90 text-white" onClick={() => toast({ title: "Permissions Saved", description: "Role permissions updated successfully." })}>Save Permissions</Button>
+                <p className="self-center text-xs text-muted-foreground">Demo preferences save as you edit.</p>
               </div>
             </div>
             
@@ -994,7 +974,7 @@ export default function Settings() {
               </table>
             </div>
           </Card>
-        </TabsContent>
+        </TabsContent>}
 
         <TabsContent value="profile" className="space-y-6">
           <Card className="p-6 glass-panel space-y-6">
@@ -1172,7 +1152,7 @@ export default function Settings() {
             </Button>
           </Card>
         </TabsContent>
-        <TabsContent value="appearance" className="space-y-6">
+        {permittedTab("appearance") && <TabsContent value="appearance" className="space-y-6">
           <Card className="p-6 glass-panel space-y-6">
             <div>
               <h3 className="text-lg font-medium text-foreground mb-4">Appearance</h3>
@@ -1245,8 +1225,11 @@ export default function Settings() {
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
                           <input 
                             type="color" 
-                            value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'} 
-                            onChange={(e) => setLocalBrandColor(e.target.value)}
+                            aria-label="Custom primary color" value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}
+                            onChange={(e) => {
+                              setLocalBrandColor(e.target.value);
+                              updateWorkspace(activeWorkspace.id, { brandColor: e.target.value });
+                            }}
                             className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                           />
                         </div>
@@ -1259,8 +1242,11 @@ export default function Settings() {
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
                           <input 
                             type="color" 
-                            value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'} 
-                            onChange={(e) => setLocalAccentColor(e.target.value)}
+                            aria-label="Custom accent color" value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'}
+                            onChange={(e) => {
+                              setLocalAccentColor(e.target.value);
+                              updateWorkspace(activeWorkspace.id, { accentColor: e.target.value });
+                            }}
                             className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                           />
                         </div>
@@ -1479,7 +1465,7 @@ export default function Settings() {
               </Dialog>
             </div>
           </Card>
-        </TabsContent>
+        </TabsContent>}
         
         <TabsContent value="region" className="space-y-6">
           <Card className="p-6 glass-panel space-y-6">
@@ -1573,104 +1559,32 @@ export default function Settings() {
             </div>
 
             <div className="pt-6 border-t border-border/50">
-              <h3 className="text-lg font-medium text-foreground mb-4">Two-Factor Authentication (2FA)</h3>
-              <div className="p-4 rounded-lg bg-background/50 border border-border/50 max-w-2xl space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium">Enable 2FA</p>
-                    <p className="text-xs text-muted-foreground">Add an extra layer of security to your account.</p>
-                  </div>
-                  {isMfaEnabled ? (
-                    <Button variant="destructive" onClick={handleDisable2FA}>Disable 2FA</Button>
-                  ) : (
-                    <Button variant="outline" onClick={handleEnable2FA} disabled={!!mfaData}>Setup 2FA</Button>
-                  )}
-                </div>
-
-                {mfaData && !isMfaEnabled && (
-                  <div className="mt-6 p-6 border border-border rounded-lg bg-card/50 flex flex-col items-center justify-center space-y-6">
-                    <div className="text-center">
-                      <h4 className="text-sm font-semibold mb-2">Scan QR Code</h4>
-                      <p className="text-xs text-muted-foreground mb-4">Scan this code with Google Authenticator, Authy, or your preferred 2FA app.</p>
-                      <div className="bg-white p-4 rounded-xl inline-block">
-                        <QRCodeSVG value={mfaData.totp.uri} size={160} />
-                      </div>
-                    </div>
-                    
-                    <div className="w-full max-w-xs space-y-3">
-                      <Label className="text-center block">Enter the 6-digit code</Label>
-                      <Input 
-                        placeholder="000000" 
-                        value={mfaCode} 
-                        onChange={(e) => setMfaCode(e.target.value)}
-                        className="text-center tracking-widest text-lg"
-                        maxLength={6}
-                      />
-                      <Button className="w-full" onClick={handleVerify2FA} disabled={mfaCode.length !== 6}>
-                        Verify & Enable
-                      </Button>
-                      <Button variant="ghost" className="w-full" onClick={() => { setMfaData(null); setMfaCode(''); }}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <h3 className="text-lg font-medium text-foreground mb-2">Two-Factor Authentication (2FA)</h3>
+              <p className="text-sm text-muted-foreground mb-4">Account verification isn’t available in this demo. Don’t enter a real password or verification code.</p>
+              <Button variant="outline" disabled>Set up 2FA</Button>
             </div>
 
             <div className="pt-6 border-t border-border/50">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h3 className="text-lg font-medium text-foreground">Active Sessions</h3>
-                  <p className="text-sm text-muted-foreground">Manage devices currently logged into your account. In demo mode only this browser's session exists — multi-device session management arrives with real accounts at go-live.</p>
-                </div>
-                <div className="flex gap-2">
-                  <Button variant="destructive" size="sm" onClick={handleLogoutAll}>Sign Out</Button>
-                </div>
-              </div>
-              
-              <div className="space-y-3 max-w-4xl">
-                {activeSessions.map((session) => (
-                  <div key={session.id} className="flex items-center justify-between p-4 rounded-lg bg-background/50 border border-border/50">
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                        {session.device.includes('iPhone') || session.device.includes('Mobile') ? (
-                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
-                        ) : (
-                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-                        )}
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-foreground flex items-center gap-2">
-                          {session.device} · {session.browser} on {session.os}
-                          {session.current && <span className="text-[10px] uppercase tracking-wider bg-green-500/10 text-green-600 px-2 py-0.5 rounded-full font-semibold">Current</span>}
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          IP: {session.ip} • Last active: {session.time}
-                        </p>
-                      </div>
-                    </div>
-                    {!session.current && (
-                      <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-500/10" onClick={() => {
-                        setActiveSessions(prev => prev.filter(s => s.id !== session.id));
-                        toast({ title: "Session Revoked", description: `Logged out from ${session.device}.` });
-                      }}>
-                        Revoke Session
-                      </Button>
-                    )}
-                  </div>
-                ))}
-                {activeSessions.length === 0 && (
-                  <div className="text-center py-6 text-muted-foreground text-sm">
-                    No active sessions found.
-                  </div>
-                )}
-              </div>
+              <h3 className="text-lg font-medium text-foreground mb-2">Active Sessions</h3>
+              <p className="text-sm text-muted-foreground mb-4">This demo has no authenticated device sessions to manage. Leaving does not erase the sample changes stored in this browser.</p>
+              <Button variant="outline" onClick={() => navigate("/")}>Leave demo</Button>
             </div>
           </Card>
         </TabsContent>
       </Tabs>
       
+      <AlertDialog open={!!transferTarget} onOpenChange={open => { if (!open && !transferring) setTransferTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Transfer demo ownership?</AlertDialogTitle>
+            <AlertDialogDescription>{transferTarget?.name} will become the owner and you will become an admin in this browser’s demo workspace.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={transferring}>Cancel</AlertDialogCancel>
+            <Button disabled={transferring} onClick={handleTransfer}>Transfer ownership</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={!!memberToDelete && !memberToDelete.editMode} onOpenChange={(open) => !open && setMemberToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>

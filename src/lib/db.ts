@@ -1097,8 +1097,14 @@ export const db = {
       return docs.sort((a, b) =>
         String(b.updated_at ?? b.created_at ?? '').localeCompare(String(a.updated_at ?? a.created_at ?? '')));
     },
-    getById: async (id: string): Promise<SopDocument | null> => {
-      const { data, error } = await client.from('sop_documents').select('*').eq('id', id).maybeSingle();
+    getById: async (id: string, workspaceId?: string): Promise<SopDocument | null> => {
+      const query = client.from('sop_documents').select('*').eq('id', id);
+      if (workspaceId !== undefined) {
+        if (!workspaceId) return null;
+        query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query.maybeSingle();
+
       if (error) throw error;
       if (!data) return null;
       const [doc] = await enrichSopAuthors([data]);

@@ -109,6 +109,7 @@ export default function KanbanCard({
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label={`Actions for ${task.title}`}
                 className="h-6 w-6 -mr-1 -mt-1 text-muted-foreground hover:text-foreground shrink-0"
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}

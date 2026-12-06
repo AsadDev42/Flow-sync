@@ -1,14 +1,14 @@
 import { useState, useEffect, useCallback } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { BellRing, BellOff, Plus, Check, AlertTriangle, Search } from "lucide-react";
+import { BellRing, BellOff, Plus, Check, AlertTriangle, Search, CalendarDays, ArrowLeft } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
 import { toast } from "sonner";
@@ -23,6 +23,7 @@ import {
   type ReminderBucket,
 } from "@/components/reminders/reminderUtils";
 
+const CATEGORIES = ["Personal", "Subscription", "Payment", "Meeting", "Follow-up", "Business"];
 const SCHEDULE_TYPES = ["At exact time", "1 Hour Before", "1 Day Before", "1 Week Before"] as const;
 
 type TabValue = ReminderBucket | "all";
@@ -44,6 +45,13 @@ function errMessage(err: unknown): string {
 
 export default function Reminders() {
   const { activeWorkspace, userProfile } = useWorkspace();
+  return <ReminderWorkspace key={`${activeWorkspace?.id ?? ""}:${userProfile?.id ?? ""}`} />;
+}
+
+function ReminderWorkspace() {
+  const { activeWorkspace, userProfile } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const linkedReminderId = params.get("reminder");
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -154,7 +162,7 @@ export default function Reminders() {
         priority,
         color: colorKey,
         repeat_type: repeatType,
-        status: existing?.status === "Snoozed" ? "Snoozed" : "Upcoming",
+        status: existing?.status ?? "Upcoming",
         // Preserve links/notes the form doesn't edit.
         notes: existing?.notes ?? null,
         project_id: existing?.project_id ?? null,
@@ -178,13 +186,9 @@ export default function Reminders() {
         toast.success("Reminder updated");
       } else {
         const created = (await db.reminders.create(payload, schedulePayloads)) as Reminder | undefined;
-        const merged: Reminder = {
-          ...(payload as Reminder),
-          ...((created as Reminder) ?? {}),
-          id: created?.id ?? `temp-${Date.now()}`,
-          schedules: created?.schedules ?? (schedulePayloads as Reminder["schedules"]),
-        };
-        setReminders((prev) => [...prev, merged]);
+        if (!created?.id) throw new Error("The saved reminder could not be loaded.");
+        setReminders((prev) => [...prev, created]);
+        setParams({ reminder: created.id });
         toast.success("Reminder created");
       }
       setIsDialogOpen(false);
@@ -229,6 +233,7 @@ export default function Reminders() {
     try {
       await db.reminders.delete(id);
       setReminders((prev) => prev.filter((r) => r.id !== id));
+      if (linkedReminderId === id) setParams({}, { replace: true });
       toast.success("Reminder deleted");
     } catch (err) {
       toast.error("Error deleting reminder: " + errMessage(err));
@@ -273,13 +278,9 @@ export default function Reminders() {
         notify_at: s.notify_at,
       }));
       const created = (await db.reminders.create(payload, schedulePayloads)) as Reminder | undefined;
-      const merged: Reminder = {
-        ...(payload as Reminder),
-        ...((created as Reminder) ?? {}),
-        id: created?.id ?? `temp-${Date.now()}`,
-        schedules: created?.schedules ?? (schedulePayloads as Reminder["schedules"]),
-      };
-      setReminders((prev) => [...prev, merged]);
+      if (!created?.id) throw new Error("The copied reminder could not be loaded.");
+      setReminders((prev) => [...prev, created]);
+      setParams({ reminder: created.id });
       toast.success("Reminder duplicated");
     } catch (err) {
       toast.error("Error duplicating reminder: " + errMessage(err));
@@ -299,7 +300,7 @@ export default function Reminders() {
     setSchedules(
       reminder.schedules && reminder.schedules.length > 0
         ? reminder.schedules.map((s) => s.schedule_type)
-        : ["At exact time"]
+        : []
     );
     setIsDialogOpen(true);
   };
@@ -322,6 +323,7 @@ export default function Reminders() {
   };
 
   const now = new Date();
+  const linkedReminder = reminders.find((item) => item.id === linkedReminderId);
   const filteredReminders = reminders.filter((r) => {
     const matchesSearch =
       r.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -348,28 +350,32 @@ export default function Reminders() {
       return da - dbTime;
     });
 
+  const renderReminder = (item: Reminder) => (
+    <ReminderCard
+      key={item.id}
+      reminder={item}
+      onComplete={() => handleComplete(item.id)}
+      onEdit={() => openEdit(item)}
+      onDelete={() => handleDelete(item.id)}
+      onSnooze={(hours) => handleSnooze(item.id, hours)}
+      onDuplicate={() => handleDuplicate(item)}
+    />
+  );
+
   const renderGrid = (bucket: TabValue, emptyMessage: string) => {
     const list = sortForTab(byBucket(bucket));
-    return (
-      <ScrollArea className="h-[calc(100vh-320px)]">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-12">
-          {list.length === 0 ? (
-            <div className="col-span-full py-12 text-center text-muted-foreground">{emptyMessage}</div>
-          ) : (
-            list.map((r) => (
-              <ReminderCard
-                key={r.id}
-                reminder={r}
-                onComplete={() => handleComplete(r.id)}
-                onEdit={() => openEdit(r)}
-                onDelete={() => handleDelete(r.id)}
-                onSnooze={(h: number) => handleSnooze(r.id, h)}
-                onDuplicate={() => handleDuplicate(r)}
-              />
-            ))
-          )}
-        </div>
-      </ScrollArea>
+    return list.length === 0 ? (
+      <div className="rounded-2xl border border-dashed bg-card px-4 py-10 text-center">
+        <BellRing aria-hidden className="mx-auto mb-3 h-5 w-5 text-muted-foreground" />
+        <p className="font-semibold">{searchQuery || filterCategory !== "All" ? "No matches" : emptyMessage}</p>
+        {(searchQuery || filterCategory !== "All") ? (
+          <Button variant="ghost" className="mt-2" onClick={() => { setSearchQuery(""); setFilterCategory("All"); }}>Clear filters</Button>
+        ) : bucket === "upcoming" ? (
+          <Button variant="outline" className="mt-3" onClick={() => { resetForm(); setIsDialogOpen(true); }}>Create a reminder</Button>
+        ) : null}
+      </div>
+    ) : (
+      <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">{list.map(renderReminder)}</div>
     );
   };
 
@@ -390,22 +396,25 @@ export default function Reminders() {
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto h-full flex flex-col">
+    <div className="mx-auto max-w-6xl min-w-0 space-y-5 pb-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Reminders</h1>
-          <p className="text-muted-foreground mt-1">Never miss an important event, renewal, or follow-up.</p>
+          <p className="mt-1 text-sm text-muted-foreground sm:text-base">Set a due date for follow-ups, renewals, and anything you need to remember.</p>
         </div>
-        <Button onClick={() => { resetForm(); setIsDialogOpen(true); }}>
-          <Plus className="w-4 h-4 mr-2" /> New Reminder
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><Link to="/calendar"><CalendarDays aria-hidden className="mr-2 h-4 w-4" /> Calendar</Link></Button>
+          <Button onClick={() => { resetForm(); setIsDialogOpen(true); }}>
+            <Plus aria-hidden className="mr-2 h-4 w-4" /> New Reminder
+          </Button>
+        </div>
       </div>
 
       {notifPermission === "default" && (
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-card p-4 rounded-xl border border-border/50">
           <BellRing className="w-5 h-5 text-primary shrink-0" />
           <p className="text-sm text-muted-foreground flex-1">
-            Browser notifications are off, so reminders can only alert you inside the app.
+            Reminders can alert you while FlowSync is open. Enable browser notifications to see them outside the active tab.
           </p>
           <Button size="sm" onClick={enableNotifications}>Enable browser notifications</Button>
         </div>
@@ -429,22 +438,24 @@ export default function Reminders() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row gap-4 items-center justify-between bg-card p-4 rounded-xl border border-border/50">
+      {linkedReminderId && !loading ? (
+        <section className="max-w-xl space-y-3" aria-label="Linked reminder">
+          <Button asChild variant="ghost" size="sm"><Link to="/reminders"><ArrowLeft aria-hidden className="mr-2 h-4 w-4" /> All reminders</Link></Button>
+          {linkedReminder ? renderReminder(linkedReminder) : <p className="rounded-2xl border bg-card p-4 text-sm text-muted-foreground">This reminder is unavailable in the current workspace. It may have been deleted or belong to another workspace.</p>}
+        </section>
+      ) : <>
+      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-card p-3 rounded-2xl border border-border/50">
         <div className="relative w-full sm:w-96">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input placeholder="Search reminders..." className="pl-9" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+          <Input aria-label="Search reminders" placeholder="Search reminders..." className="pl-9" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
         </div>
         <Select value={filterCategory} onValueChange={setFilterCategory}>
-          <SelectTrigger className="w-full sm:w-48">
+          <SelectTrigger aria-label="Filter reminders by category" className="w-full sm:w-48">
             <SelectValue placeholder="Category" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Categories</SelectItem>
-            <SelectItem value="Personal">Personal</SelectItem>
-            <SelectItem value="Subscription">Subscription</SelectItem>
-            <SelectItem value="Payment">Payment</SelectItem>
-            <SelectItem value="Meeting">Meeting</SelectItem>
-            <SelectItem value="Follow-up">Follow-up</SelectItem>
+            {CATEGORIES.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
@@ -455,26 +466,26 @@ export default function Reminders() {
         </div>
       ) : (
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabValue)} className="flex-1 flex flex-col">
-          <TabsList>
-            <TabsTrigger value="upcoming">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 p-1 sm:w-fit">
+            <TabsTrigger className="min-h-10" value="upcoming">
               Upcoming
               {counts.upcoming > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.upcoming}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="overdue" className="text-destructive data-[state=active]:text-destructive">
+            <TabsTrigger value="overdue" className="min-h-10 text-destructive data-[state=active]:text-destructive">
               Overdue
               {counts.overdue > 0 && (
                 <Badge variant="destructive" className="ml-2 px-1.5 py-0 text-xs">{counts.overdue}</Badge>
               )}
             </TabsTrigger>
-            <TabsTrigger value="snoozed">
+            <TabsTrigger className="min-h-10" value="snoozed">
               Snoozed
               {counts.snoozed > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.snoozed}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="completed">
+            <TabsTrigger className="min-h-10" value="completed">
               Completed
               {counts.completed > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.completed}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="all">
+            <TabsTrigger className="min-h-10" value="all">
               All
               {counts.all > 0 && <Badge variant="secondary" className="ml-2 px-1.5 py-0 text-xs">{counts.all}</Badge>}
             </TabsTrigger>
@@ -497,32 +508,34 @@ export default function Reminders() {
           </TabsContent>
         </Tabs>
       )}
+      </>}
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{editingId ? "Edit Reminder" : "Create Reminder"}</DialogTitle>
+            <DialogDescription>Set a date, then choose whether to get an alert before it’s due.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <Label>Title</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Cancel Adobe Subscription" />
+              <Label htmlFor="reminder-title">Title</Label>
+              <Input id="reminder-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Cancel Adobe Subscription" />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-3 min-[380px]:grid-cols-2">
               <div className="grid gap-2">
-                <Label>Due Date</Label>
-                <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                <Label htmlFor="reminder-date">Due Date</Label>
+                <Input id="reminder-date" className="min-w-0" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </div>
               <div className="grid gap-2">
-                <Label>Due Time (Optional)</Label>
-                <Input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} />
+                <Label htmlFor="reminder-time">Due Time (Optional)</Label>
+                <Input id="reminder-time" className="min-w-0" type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-3 min-[380px]:grid-cols-2">
               <div className="grid gap-2">
-                <Label>Category</Label>
+                <Label htmlFor="reminder-category">Category</Label>
                 <Select value={category} onValueChange={setCategory}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="reminder-category"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Personal">Personal</SelectItem>
                     <SelectItem value="Subscription">Subscription</SelectItem>
@@ -534,9 +547,9 @@ export default function Reminders() {
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label>Priority</Label>
+                <Label htmlFor="reminder-priority">Priority</Label>
                 <Select value={priority} onValueChange={setPriority}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="reminder-priority"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Low">Low</SelectItem>
                     <SelectItem value="Medium">Medium</SelectItem>
@@ -568,24 +581,27 @@ export default function Reminders() {
               </div>
             </div>
             <div className="grid gap-2">
-              <Label>When to Notify</Label>
-              <div className="flex flex-wrap gap-2">
+              <p className="text-sm font-medium" id="reminder-alerts">When to notify</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-labelledby="reminder-alerts">
                 {SCHEDULE_TYPES.map((type) => (
-                  <Badge
+                  <Button
                     key={type}
-                    variant={schedules.includes(type) ? "default" : "outline"}
-                    className="cursor-pointer"
+                    type="button"
+                    size="sm"
+                    variant={schedules.includes(type) ? "secondary" : "outline"}
+                    aria-pressed={schedules.includes(type)}
                     onClick={() => toggleSchedule(type)}
                   >
+                    {schedules.includes(type) && <Check aria-hidden className="mr-1 h-3.5 w-3.5" />}
                     {type}
-                  </Badge>
+                  </Button>
                 ))}
               </div>
             </div>
             <div className="grid gap-2">
-              <Label>Repeat</Label>
+              <Label htmlFor="reminder-repeat">Repeat</Label>
               <Select value={repeatType} onValueChange={setRepeatType}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="reminder-repeat"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="None">Notify Once</SelectItem>
                   <SelectItem value="Daily">Repeat Daily</SelectItem>
@@ -596,13 +612,13 @@ export default function Reminders() {
               </Select>
             </div>
             <div className="grid gap-2">
-              <Label>Description / Notes</Label>
-              <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add any extra details here..." className="h-20" />
+              <Label htmlFor="reminder-description">Description / Notes</Label>
+              <Textarea id="reminder-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add any extra details here..." className="h-20" />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Reminder"}</Button>
+            <Button onClick={handleSave} disabled={saving || !title.trim() || !dueDate}>{saving ? "Saving…" : "Save Reminder"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

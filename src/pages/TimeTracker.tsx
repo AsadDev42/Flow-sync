@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -86,7 +87,11 @@ function ReadField({ label, value }: { label: string; value?: string | null }) {
 }
 
 export default function TimeTracker() {
-  const { activeWorkspace, userProfile } = useWorkspace();
+  const workspace = useWorkspace();
+  return <TimeTrackerWorkspace key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id])} {...workspace} />;
+}
+
+function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeof useWorkspace>) {
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [dailyLog, setDailyLog] = useState<DailyLog | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -355,9 +360,16 @@ export default function TimeTracker() {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Time Tracker</h1>
-        <p className="text-muted-foreground mt-1">Track your work, log your day, and see where your time goes.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Time Tracker</h1>
+          <p className="text-muted-foreground mt-1">Track your work, log your day, and see where your time goes.</p>
+        </div>
+        {activeWorkspace && userProfile?.id && (
+          <Button asChild variant="outline">
+            <Link to="/reports?view=today-log">View today’s report</Link>
+          </Button>
+        )}
       </div>
 
       {loading ? (
@@ -514,7 +526,7 @@ export default function TimeTracker() {
           </div>
 
           <Card className="p-6">
-            <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="text-lg font-semibold text-foreground">Today&apos;s entries</h2>
                 <p className="text-sm text-muted-foreground mt-1">Everything you tracked today, newest first.</p>

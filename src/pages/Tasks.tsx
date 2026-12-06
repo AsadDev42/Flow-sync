@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Plus, Search, SlidersHorizontal, MoreHorizontal, CheckSquare, Clock, ArrowRight, Pencil, Trash, RotateCcw } from "lucide-react";
+import { Plus, Search, SlidersHorizontal, MoreHorizontal, LayoutGrid, List, CheckSquare, Clock, ArrowRight, Pencil, Trash, RotateCcw } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -21,6 +21,14 @@ import { db } from "@/lib/db";
 import { TaskDetailSheet } from "@/components/TaskDetailSheet";
 
 const STATUSES = ["To Do", "In Progress", "In Review", "Done"] as const;
+type TaskLayout = "list" | "grid";
+const TASK_LAYOUT_KEY = "flowsync:tasks-layout";
+
+function readTaskLayout(): TaskLayout {
+  try { return localStorage.getItem(TASK_LAYOUT_KEY) === "grid" ? "grid" : "list"; }
+  catch { return "list"; }
+}
+
 const PRIORITIES = ["Low", "Medium", "High", "Urgent"] as const;
 const PRIORITY_ORDER: Record<string, number> = { Urgent: 0, High: 1, Medium: 2, Low: 3 };
 
@@ -65,6 +73,19 @@ export default function Tasks() {
   const { activeWorkspace, userProfile, userRole, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const scope = params.get("scope") || "all";
+  const [preferredLayout, setPreferredLayout] = useState(readTaskLayout);
+  const linkedLayout = params.get("view");
+  const layout = linkedLayout === "grid" || linkedLayout === "list" ? linkedLayout : preferredLayout;
+  const gridView = layout === "grid";
+  const chooseLayout = (next: TaskLayout) => {
+    setPreferredLayout(next);
+    try { localStorage.setItem(TASK_LAYOUT_KEY, next); } catch { /* URL still preserves the choice. */ }
+    setParams((previous) => {
+      const updated = new URLSearchParams(previous);
+      updated.set("view", next);
+      return updated;
+    }, { replace: true });
+  };
   const projectFilter = params.get("project") || "All";
   const setFilter = (key: "scope" | "project", value: string) => {
     setParams((previous) => {
@@ -326,7 +347,7 @@ export default function Tasks() {
         <div>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Tasks</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{scope === "mine" || scope === "overdue" ? "My Tasks" : "Tasks"}</h1>
               {projectName && <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">{projectName}</p>}
             </div>
           <Dialog open={isAddOpen} onOpenChange={openTaskForm}>
@@ -457,12 +478,22 @@ export default function Tasks() {
         </div>
       </header>
 
-      <div className="flex items-center justify-between px-1 text-sm text-muted-foreground" aria-live="polite">
-        <span>{loading ? "Loading tasks…" : filteredTasks.length > shownTaskCount ? `Showing ${shownTaskCount} of ${filteredTasks.length} tasks` : `${filteredTasks.length} ${filteredTasks.length === 1 ? "task" : "tasks"}`}</span>
-        <span>{scope === "review" ? "Waiting for review" : projectName || "Workspace tasks"}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
+        <div className="min-w-0" aria-live="polite">
+          <span>{loading ? "Loading tasks…" : filteredTasks.length > shownTaskCount ? `Showing ${shownTaskCount} of ${filteredTasks.length} tasks` : `${filteredTasks.length} ${filteredTasks.length === 1 ? "task" : "tasks"}`}</span>
+          <span className="ml-2 hidden sm:inline">· {scope === "review" ? "Waiting for review" : projectName || "Workspace tasks"}</span>
+        </div>
+        <div role="group" aria-label="Task layout" className="flex gap-1 rounded-full border border-border bg-card p-1">
+          <Button type="button" size="sm" variant={gridView ? "ghost" : "secondary"} className="h-9 rounded-full" aria-pressed={!gridView} onClick={() => chooseLayout("list")}>
+            <List className="mr-1.5 h-4 w-4" aria-hidden="true" /> List
+          </Button>
+          <Button type="button" size="sm" variant={gridView ? "secondary" : "ghost"} className="h-9 rounded-full" aria-pressed={gridView} onClick={() => chooseLayout("grid")}>
+            <LayoutGrid className="mr-1.5 h-4 w-4" aria-hidden="true" /> Grid
+          </Button>
+        </div>
       </div>
-      <Card className="overflow-hidden">
-        <div className="hidden xl:grid grid-cols-12 gap-3 p-4 text-sm font-medium text-muted-foreground border-b border-border bg-muted/40">
+      <Card className={gridView ? "overflow-hidden border-transparent bg-transparent shadow-none" : "overflow-hidden"}>
+        <div className={gridView ? "hidden" : "hidden xl:grid grid-cols-12 gap-3 p-4 text-sm font-medium text-muted-foreground border-b border-border bg-muted/40"}>
           <div className="col-span-4">Task Name</div>
           <div className="col-span-2">Project</div>
           <div className="col-span-2">Status</div>
@@ -471,7 +502,7 @@ export default function Tasks() {
           <div className="col-span-1 text-right">Actions</div>
         </div>
 
-        <div className="divide-y divide-border">
+        <div data-task-layout={layout} className={gridView && !loading && !loadError && filteredTasks.length > 0 ? "grid gap-3 min-[680px]:grid-cols-2 2xl:grid-cols-3" : "divide-y divide-border"}>
           {loading ? (
             <div className="p-4 space-y-4" aria-label="Loading tasks">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -505,9 +536,9 @@ export default function Tasks() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={reduceMotion ? { opacity: 1 } : { opacity: 0, y: -3 }}
                   transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 34, delay: Math.min(i * 0.018, 0.09) }}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-4 items-start transition-colors hover:bg-muted/30 xl:grid-cols-12 xl:items-center"
+                  className={gridView ? "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 min-w-0 p-4 items-start rounded-xl border border-border bg-card transition-colors hover:bg-muted/30" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-3 py-2 items-start transition-colors hover:bg-muted/30 sm:gap-x-3 sm:p-4 xl:grid-cols-12 xl:items-center"}
                 >
-                  <div className="col-start-1 row-start-1 min-w-0 flex items-center gap-2 xl:col-span-4 xl:col-start-auto xl:row-start-auto">
+                  <div className={gridView ? "col-start-1 row-start-1 min-w-0 flex items-start gap-2" : "col-start-1 row-start-1 min-w-0 flex items-center gap-2 xl:col-span-4 xl:col-start-auto xl:row-start-auto"}>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -535,27 +566,27 @@ export default function Tasks() {
                     </div>
                   </div>
 
-                  <div className="col-start-1 row-start-2 truncate pl-10 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0 xl:text-sm">
+                  <div className={gridView ? "col-start-1 row-start-2 truncate pl-10 text-xs text-muted-foreground" : "col-start-1 row-start-2 truncate pl-10 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0 xl:text-sm"}>
                     {task.projects?.name || "No Project"}
-                    <span className="xl:hidden">{task.profiles?.name ? ` · ${task.profiles.name}` : " · Unassigned"}</span>
+                    <span className={gridView ? "" : "xl:hidden"}>{task.profiles?.name ? ` · ${task.profiles.name}` : " · Unassigned"}</span>
                   </div>
 
-                  <div className="col-start-1 row-start-3 pl-10 xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0">
+                  <div className={gridView ? "col-start-1 row-start-3 pl-10" : "col-start-1 row-start-3 pl-10 xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0"}>
                     <Badge variant="outline" className={`font-normal ${statusChipClass(task.status)}`}>
                       {task.status}
                     </Badge>
                   </div>
 
-                  <div className="hidden xl:block xl:col-span-1 text-sm text-muted-foreground truncate">
+                  <div className={gridView ? "hidden" : "hidden xl:block xl:col-span-1 text-sm text-muted-foreground truncate"}>
                     {task.profiles?.name || "—"}
                   </div>
 
-                  <div className="col-start-2 row-start-3 flex items-center gap-1 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:text-sm">
+                  <div className={gridView ? "col-start-2 row-start-3 flex items-center gap-1 text-xs text-muted-foreground" : "col-start-2 row-start-3 flex items-center gap-1 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:text-sm"}>
                     {task.due_date && <Clock className="w-3 h-3 shrink-0" />}
                     <span className={isOverdue(task) ? "text-destructive dark:text-red-300" : ""}>{task.due_date ? formatDueDate(task.due_date) : "No due date"}</span>
                   </div>
 
-                  <div className="col-start-2 row-start-1 flex justify-end gap-1 xl:col-span-1 xl:col-start-auto xl:row-start-auto">
+                  <div className={gridView ? "col-start-2 row-start-1 flex justify-end" : "col-start-2 row-start-1 flex justify-end gap-1 xl:col-span-1 xl:col-start-auto xl:row-start-auto"}>
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={`Actions for ${task.title}`} onClick={(e) => e.stopPropagation()}>
