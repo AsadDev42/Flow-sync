@@ -30,7 +30,7 @@ export default function GlobalReminders() {
       if (fired.current.has(key)) return;
       fired.current.add(key); // mark first: never fire twice, whatever happens below
 
-      const title = `⏰ Reminder: ${reminder.title}`;
+      const title = `Reminder: ${reminder.title}`;
       const body = reminder.description || `Due at ${new Date(reminder.due_date).toLocaleDateString()}`;
 
       if ("Notification" in window && Notification.permission === "granted") {
@@ -70,14 +70,15 @@ export default function GlobalReminders() {
         if (!scheduled.has(key)) {
           const t = setTimeout(() => {
             scheduled.delete(key);
-            fire(reminder, scheduleId, key);
+            // The reminder may have changed since this timer was registered.
+            void poll();
           }, delay);
           scheduled.set(key, t);
         }
       }
     };
 
-    const poll = async () => {
+    const checkReminders = async () => {
       let reminders: Reminder[] = [];
       try {
         reminders = (await db.reminders.list(activeWorkspace.id, userProfile.id)) as Reminder[];
@@ -113,7 +114,10 @@ export default function GlobalReminders() {
       });
     };
 
-    poll();
+    let polling: Promise<void> | null = null;
+    const poll = () => polling ??= checkReminders().finally(() => { polling = null; });
+
+    void poll();
     const interval = setInterval(poll, POLL_INTERVAL_MS);
 
     return () => {

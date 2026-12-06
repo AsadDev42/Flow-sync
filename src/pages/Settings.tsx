@@ -482,7 +482,7 @@ function WorkspaceSettings() {
       <Dialog open={deleteWorkspaceOpen} onOpenChange={setDeleteWorkspaceOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-500">
+            <DialogTitle className="flex items-center gap-2 text-destructive dark:text-red-500">
               <AlertTriangle className="w-5 h-5" />
               Delete Workspace
             </DialogTitle>
@@ -499,7 +499,7 @@ function WorkspaceSettings() {
             <Button variant="outline" onClick={() => setDeleteWorkspaceOpen(false)} disabled={isDeletingWorkspace}>Cancel</Button>
             <Button
               variant="destructive"
-              className="bg-red-500 hover:bg-red-600 text-white"
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground dark:bg-red-500 dark:hover:bg-red-600 dark:text-white"
               disabled={isDeletingWorkspace}
               onClick={async () => {
                 if (!isOwner) return;
@@ -625,7 +625,7 @@ function WorkspaceSettings() {
             <p className="text-sm text-muted-foreground mb-4">Permanently delete this workspace and all its data. This action cannot be undone.</p>
             <Button
               variant="destructive"
-              className="bg-red-500 hover:bg-red-600 text-white"
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground dark:bg-red-500 dark:hover:bg-red-600 dark:text-white"
               disabled={!isOwner}
               onClick={() => {
                 if (!isOwner) return;
@@ -826,7 +826,7 @@ function WorkspaceSettings() {
                       <InviteStatusChip status="Pending" />
                     )}
                     {member.status === 'Suspended' && (
-                      <span className="text-xs px-2 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-500">
+                      <span className="text-xs px-2 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-destructive dark:text-red-500">
                         Suspended
                       </span>
                     )}
@@ -851,7 +851,7 @@ function WorkspaceSettings() {
                             <>
                               <DropdownMenuItem onClick={() => handleCopyInviteLink(member)}>Copy Invite Link</DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handleResendInvite(member)}>Resend Invitation</DropdownMenuItem>
-                              <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={() => setMemberToDelete(member)}>Revoke Invitation</DropdownMenuItem>
+                              <DropdownMenuItem className="text-destructive focus:text-destructive dark:text-red-500 dark:focus:text-red-500" onClick={() => setMemberToDelete(member)}>Revoke Invitation</DropdownMenuItem>
                             </>
                           )}
                           
@@ -891,7 +891,7 @@ function WorkspaceSettings() {
                           )}
 
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={() => setMemberToDelete(member)}>
+                          <DropdownMenuItem className="text-destructive focus:text-destructive dark:text-red-500 dark:focus:text-red-500" onClick={() => setMemberToDelete(member)}>
                             {member.status === 'Pending' ? 'Cancel Invitation' : 'Remove from Workspace'}
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -998,7 +998,7 @@ function WorkspaceSettings() {
                       {isUploadingProfile ? "Uploading..." : "Upload Photo"}
                     </Button>
                     {localProfile.avatarUrl && (
-                      <Button variant="outline" size="sm" className="border-border/50 bg-background/50 hover:bg-red-500/10 text-red-500" onClick={async () => {
+                      <Button variant="outline" size="sm" className="border-border/50 bg-background/50 hover:bg-red-500/10 text-destructive dark:text-red-500" onClick={async () => {
                         setLocalProfile({...localProfile, avatarUrl: undefined});
                         await updateUserProfile({ avatarUrl: undefined });
                         toast({ title: "Photo Removed", description: "Profile photo has been removed." });
@@ -1030,7 +1030,7 @@ function WorkspaceSettings() {
                   <textarea 
                     value={localProfile.bio || ''} 
                     onChange={(e) => setLocalProfile({...localProfile, bio: e.target.value})} 
-                    className="flex min-h-[80px] w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" 
+                    className="flex min-h-[80px] w-full rounded-md border border-input dark:border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     placeholder="A brief description about yourself"
                   />
                 </div>
@@ -1160,9 +1160,9 @@ function WorkspaceSettings() {
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
                 <div className="space-y-2">
-                  <Label>Theme Mode</Label>
+                  <Label>Default workspace theme</Label>
                   <Select value={activeWorkspace.appearance?.themeMode || 'system'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, themeMode: val as any } })}>
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Default workspace theme">
                       <SelectValue placeholder="Select theme" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1171,6 +1171,7 @@ function WorkspaceSettings() {
                       <SelectItem value="system">System Mode</SelectItem>
                     </SelectContent>
                   </Select>
+                  <p className="text-xs text-muted-foreground">Applies unless someone picks a personal theme from the top bar.</p>
                 </div>
                 <div className="space-y-2">
                   <Label>Font Selection</Label>

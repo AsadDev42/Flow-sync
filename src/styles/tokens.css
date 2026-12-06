@@ -4,7 +4,7 @@
  */
 
 :root {
-  --fs-color-background: #FCFCFF;
+  --fs-color-background: #F3F2F7;
   --fs-color-error-container: #FFDAD6;
   --fs-color-error: #BA1A1A;
   --fs-color-inverse-on-surface: #F4EFF4;
@@ -17,23 +17,23 @@
   --fs-color-on-primary: #FFFFFF;
   --fs-color-on-secondary-container: #2E2A3F;
   --fs-color-on-secondary: #FFFFFF;
-  --fs-color-on-surface-variant: #494552;
+  --fs-color-on-surface-variant: #403B4C;
   --fs-color-on-surface: #1C1B21;
   --fs-color-on-tertiary-container: #4C1D95;
   --fs-color-on-tertiary: #FFFFFF;
-  --fs-color-outline-variant: #C9C5D4;
-  --fs-color-outline: #7A7786;
+  --fs-color-outline-variant: #B9B4C6;
+  --fs-color-outline: #716A80;
   --fs-color-primary-container: #E0E7FF;
   --fs-color-primary: #4F46E5;
   --fs-color-secondary-container: #E4E1F2;
   --fs-color-secondary: #5F5C7A;
-  --fs-color-surface-container-high: #EBEAF0;
-  --fs-color-surface-container-highest: #E5E4EB;
-  --fs-color-surface-container-low: #F7F6FA;
+  --fs-color-surface-container-high: #DEDBE9;
+  --fs-color-surface-container-highest: #D7D3E5;
+  --fs-color-surface-container-low: #EBE9F2;
   --fs-color-surface-container-lowest: #FFFFFF;
-  --fs-color-surface-container: #F1F0F5;
+  --fs-color-surface-container: #E6E4EE;
   --fs-color-surface-variant: #E5E1EE;
-  --fs-color-surface: #FCFCFF;
+  --fs-color-surface: #F3F2F7;
   --fs-color-tertiary-container: #EDE9FE;
   --fs-color-tertiary: #7C3AED;
   --fs-elevation-level0: none;

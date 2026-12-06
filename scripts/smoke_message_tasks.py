@@ -17,6 +17,24 @@ def open_conversion(page, row):
     return page.get_by_role("dialog", name="Create task from message", exact=True)
 
 
+
+def check_workspace_task_entry(page, base):
+    return_url = page.url
+    page.get_by_role("button", name="Tasks", exact=True).click()
+    expect(page.get_by_role("heading", name="Workspace tasks", exact=True)).to_be_visible()
+    page.get_by_role("link", name="Create Task", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Create New Task", exact=True)
+    expect(dialog).to_be_visible()
+    assert "/Flow-sync/#/tasks?new=1" in page.url
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+    expect(dialog).not_to_be_visible()
+    expect(page.get_by_role("combobox", name="Filter by due date")).to_have_value("all")
+    page.get_by_role("combobox", name="Filter by due date").select_option("without-date")
+    page.reload()
+    expect(page.get_by_role("combobox", name="Filter by due date")).to_have_value("without-date")
+    page.goto(return_url)
+
+
 def exercise(browser, base, width):
     context = browser.new_context(viewport={"width": width, "height": 852}, reduced_motion="reduce")
     page = context.new_page()
@@ -72,6 +90,7 @@ def exercise(browser, base, width):
     detail.get_by_role("button", name="View source message", exact=True).click()
     expect(public_row).to_be_visible()
     assert parse_qs(page.url.split("?", 1)[1]).get("msg"), page.url
+    check_workspace_task_entry(page, base)
 
     page.goto(base + "messages")
     page.get_by_role("button", name="New direct message", exact=True).click()
@@ -122,6 +141,7 @@ def exercise(browser, base, width):
     detail.get_by_role("button", name="View source message", exact=True).click()
     expect(private_row).to_be_visible()
     assert parse_qs(page.url.split("?", 1)[1]).get("msg"), page.url
+    check_workspace_task_entry(page, base)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
     print(f"{width}px: public and DM hand-offs, reload, source navigation, one scoped assignment alert and private link isolation PASS", flush=True)

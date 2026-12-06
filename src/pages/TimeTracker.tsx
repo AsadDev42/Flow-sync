@@ -432,7 +432,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
               onCancelEdit={() => setSodEditing(false)}
               onSubmit={handleSubmitSod}
               submitting={sodSubmitting}
-              submitLabel="Submit SOD"
+              submitLabel="Submit start-of-day log"
               readView={
                 <>
                   <ReadField label="Goals" value={dailyLog?.sod_goals} />
@@ -483,7 +483,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
               onCancelEdit={() => setEodEditing(false)}
               onSubmit={handleSubmitEod}
               submitting={eodSubmitting}
-              submitLabel="Submit EOD"
+              submitLabel="Submit end-of-day log"
               readView={
                 <>
                   <ReadField label="Completed" value={dailyLog?.eod_completed} />

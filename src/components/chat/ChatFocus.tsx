@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Bookmark, ChevronRight, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { readLater, sameMessage, updateLater, type ChatKind, type SavedMessage } from "./later";
+import {
+  readAllLater, sameMessage, savedMessageKey, updateLater,
+  type ChatKind, type SavedChatMessage, type SavedMessage,
+} from "./later";
+import { getSavedMessageLabel } from "./openSavedMessage";
 
 export function useChatLater(workspaceId: string, userId: string, kind: ChatKind) {
-  const [, refresh] = useState(0);
+  const [version, refresh] = useState(0);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key.startsWith("flowsync:chat-later:")) refresh((value) => value + 1);
@@ -14,62 +18,139 @@ export function useChatLater(workspaceId: string, userId: string, kind: ChatKind
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
-  const rows = readLater(workspaceId, userId, kind);
-  const has = (message: SavedMessage) => rows.some((row) => sameMessage(row, message));
-  const toggle = (message: SavedMessage) => {
-    const remove = has(message);
-    if (!updateLater(workspaceId, userId, kind, message, remove)) {
-      toast.error("Couldn’t update Later. Check browser storage or remove an older saved message.");
+  // The old per-type storage keys are still canonical; the combined view changes
+  // presentation only, so bookmarks from earlier builds stay available.
+  const rows = useMemo(() => readAllLater(workspaceId, userId), [workspaceId, userId, version]);
+  const has = (message: SavedMessage) => rows.some((row) => row.kind === kind && sameMessage(row, message));
+  const setSaved = (message: SavedMessage, source: ChatKind, remove: boolean) => {
+    if (!updateLater(workspaceId, userId, source, message, remove)) {
+      toast.error("Couldn’t update your saved messages. Check browser storage or remove an older saved message.");
       return;
     }
     refresh((value) => value + 1);
     if (!remove) toast.success("Saved for later");
   };
-  return { rows, has, toggle };
+  return {
+    rows, workspaceId, userId, has,
+    toggle: (message: SavedMessage) => setSaved(message, kind, has(message)),
+    remove: (message: SavedChatMessage) => setSaved(message, message.kind, true),
+  };
 }
 
-export function ChatFocus({
-  unreadOnly, onFilter, unread, later, lookup, openMessage,
-}: {
+type SavedFilter = "all" | ChatKind;
+const filters: { value: SavedFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "channel", label: "Channels" },
+  { value: "dm", label: "Direct messages" },
+];
+type Label = Awaited<ReturnType<typeof getSavedMessageLabel>>;
+const PAGE_SIZE = 6;
+const sentDate = (sentAt: string | null | undefined) => {
+  if (!sentAt) return "";
+  const time = new Date(sentAt);
+  return Number.isNaN(time.getTime()) ? "" : time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+};
+
+function SavedList({ later, openMessage }: {
+  later: ReturnType<typeof useChatLater>;
+  openMessage: (message: SavedChatMessage) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [filter, setFilter] = useState<SavedFilter>("all");
+  const [page, setPage] = useState(0);
+  const [labels, setLabels] = useState<Record<string, Label>>({});
+  const { rows, workspaceId, userId } = later;
+  const filtered = useMemo(() => filter === "all" ? rows : rows.filter((row) => row.kind === filter), [rows, filter]);
+  const lastPage = Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1);
+  const visiblePage = Math.min(page, lastPage);
+  const shown = useMemo(() => filtered.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE), [filtered, visiblePage]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    // Read only the current slice, and never read or cache message bodies.
+    for (const row of shown) {
+      const key = savedMessageKey(row);
+      void getSavedMessageLabel(workspaceId, userId, row.kind, row).then((label) => {
+        if (active) setLabels((current) => ({ ...current, [key]: label }));
+      });
+    }
+    return () => { active = false; };
+  }, [open, shown, workspaceId, userId]);
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => {
+      setOpen(next);
+      if (next) {
+        setFilter("all");
+        setPage(0);
+        setLabels({});
+      }
+    }}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="ml-auto h-9 rounded-full px-2.5" disabled={!userId || !workspaceId}>
+          <Bookmark aria-hidden="true" className="size-3.5" /> Later{rows.length > 0 && <span className="tabular-nums">{rows.length}</span>}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-md flex-col">
+        <DialogHeader>
+          <DialogTitle>Saved for later</DialogTitle>
+          <DialogDescription>Saved channel and direct messages for your account in this workspace. This list stays on this browser.</DialogDescription>
+        </DialogHeader>
+        {rows.length > 0 && <div className="flex flex-wrap gap-1" role="group" aria-label="Saved message filters">
+          {filters.map(({ value, label }) => <Button key={value} size="sm" className="h-9 rounded-full px-2.5" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(0); }}>{label}</Button>)}
+        </div>}
+        <ul className="min-h-0 space-y-1 overflow-y-auto" aria-label="Saved messages">
+          {!filtered.length && <li className="rounded-lg bg-muted/40 px-3 py-4 text-sm text-muted-foreground">
+            {!rows.length ? "Nothing saved yet. Open a message’s action menu and choose Save for later." : filter === "channel" ? "No saved channel messages." : "No saved direct messages."}
+          </li>}
+          {shown.map((row, index) => {
+            const key = savedMessageKey(row);
+            const label = labels[key];
+            const type = row.kind === "channel" ? "Channel" : "Direct message";
+            const number = visiblePage * PAGE_SIZE + index + 1;
+            const date = sentDate(label?.sentAt);
+            return <li key={key} className="flex items-center justify-between gap-2 rounded-lg border border-border/60 p-1">
+              {label
+                ? <Button variant="ghost" className="h-auto min-h-11 min-w-0 flex-1 justify-between py-2" aria-label={`Open saved message ${number} in ${label.title}${date ? `, ${date}` : ""}`} disabled={checking} onClick={async () => {
+                  setChecking(true);
+                  try { if (await openMessage(row)) setOpen(false); } finally { setChecking(false); }
+                }}>
+                  <span className="min-w-0 text-left">
+                    <span className="block truncate">{label.title}</span>
+                    <span className="block whitespace-normal text-xs text-muted-foreground">{type}{date && <> · <time dateTime={label.sentAt}>{date}</time></>}</span>
+                  </span>
+                  <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
+                : <span className="px-3 py-2 text-sm text-muted-foreground">{label === null ? "Message unavailable" : "Checking saved message…"}</span>}
+              <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label={`Remove saved message ${number}`} disabled={checking} onClick={() => later.remove(row)}><Trash2 aria-hidden="true" className="size-4" /></Button>
+            </li>;
+          })}
+        </ul>
+        {lastPage > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+          <Button type="button" size="sm" variant="outline" disabled={visiblePage === 0 || checking} onClick={() => setPage(visiblePage - 1)}>Previous</Button>
+          <span className="text-xs text-muted-foreground" aria-live="polite">{visiblePage + 1} of {lastPage + 1}</span>
+          <Button type="button" size="sm" variant="outline" disabled={visiblePage === lastPage || checking} onClick={() => setPage(visiblePage + 1)}>Next</Button>
+        </div>}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ChatFocus({ unreadOnly, onFilter, unread, later, openMessage }: {
   unreadOnly: boolean;
   onFilter: (unread: boolean) => void;
   unread: number;
   later: ReturnType<typeof useChatLater>;
-  lookup: (conversationId: string) => string | undefined;
-  openMessage: (message: SavedMessage) => Promise<boolean>;
+  openMessage: (message: SavedChatMessage) => Promise<boolean>;
 }) {
-  const [open, setOpen] = useState(false);
-  const [checking, setChecking] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
       <div role="group" aria-label="Conversation filters" className="inline-flex gap-1">
         <Button variant={unreadOnly ? "ghost" : "secondary"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={!unreadOnly} onClick={() => onFilter(false)}>All</Button>
         <Button variant={unreadOnly ? "secondary" : "ghost"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={unreadOnly} onClick={() => onFilter(true)}>Unread{unread > 0 && <span className="tabular-nums">{unread}</span>}</Button>
       </div>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild><Button variant="outline" size="sm" className="ml-auto h-9 rounded-full px-2.5"><Bookmark aria-hidden="true" className="size-3.5" /> Later{later.rows.length > 0 && <span className="tabular-nums">{later.rows.length}</span>}</Button></DialogTrigger>
-        <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-md flex-col">
-          <DialogHeader>
-            <DialogTitle>Saved for later</DialogTitle>
-            <DialogDescription>Saved on this browser for your account in this workspace. Chat text isn’t stored here.</DialogDescription>
-          </DialogHeader>
-          <ul className="min-h-0 space-y-1 overflow-y-auto" aria-label="Saved messages">
-            {!later.rows.length && <li className="rounded-lg bg-muted/40 px-3 py-4 text-sm text-muted-foreground">Nothing saved yet. Open a message’s action menu and choose Save for later.</li>}
-            {later.rows.map((row, index) => {
-              const label = lookup(row.conversationId);
-              return <li key={JSON.stringify([row.conversationId, row.messageId])} className="flex items-center justify-between gap-2 rounded-lg border border-border/60 p-1">
-                {label
-                  ? <Button variant="ghost" className="h-11 min-w-0 flex-1 justify-between" aria-label={`Open saved message ${index + 1} in ${label}`} disabled={checking} onClick={async () => {
-                    setChecking(true);
-                    try { if (await openMessage(row)) setOpen(false); } finally { setChecking(false); }
-                  }}><span className="truncate">{label}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" /></Button>
-                  : <span className="px-3 py-2 text-sm text-muted-foreground">Conversation unavailable</span>}
-                <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label={`Remove saved message ${index + 1}`} onClick={() => later.toggle(row)}><Trash2 aria-hidden="true" className="size-4" /></Button>
-              </li>;
-            })}
-          </ul>
-        </DialogContent>
-      </Dialog>
+      <SavedList key={JSON.stringify([later.workspaceId, later.userId])} later={later} openMessage={openMessage} />
     </div>
   );
 }

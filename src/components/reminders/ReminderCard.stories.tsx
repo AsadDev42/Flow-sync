@@ -28,6 +28,7 @@ const meta: Meta<typeof ReminderCard> = {
     onEdit: noop,
     onDelete: noop,
     onSnooze: noop,
+    onResume: noop,
     onDuplicate: noop,
   },
 };

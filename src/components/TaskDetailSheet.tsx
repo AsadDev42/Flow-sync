@@ -696,7 +696,7 @@ export function TaskDetailSheet({
                 {userProfile?.avatarUrl ? (
                   <img src={userProfile.avatarUrl} alt="Avatar" className="w-8 h-8 rounded-full object-cover shrink-0" />
                 ) : (
-                  <div className="w-8 h-8 rounded-full bg-accent/20 flex items-center justify-center text-xs font-medium text-accent shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-accent/20 flex items-center justify-center text-xs font-medium text-primary dark:text-accent shrink-0">
                     {userProfile?.name?.substring(0, 2).toUpperCase() || "ME"}
                   </div>
                 )}
