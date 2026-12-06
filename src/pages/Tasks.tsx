@@ -358,7 +358,8 @@ export default function Tasks() {
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
   const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
-  const hasTaskFilters = dueFilter !== "all" || Boolean(searchQuery.trim()) || projectFilter !== "All" || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
+  const hasNarrowingFilters = dueFilter !== "all" || Boolean(searchQuery.trim()) || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
+  const hasTaskFilters = hasNarrowingFilters || projectFilter !== "All";
   const emptyMine = !hasTaskFilters && scope === "mine";
   const emptyOverdue = !hasTaskFilters && scope === "overdue";
   const emptyWorkspace = !hasTaskFilters && scope === "all";
@@ -582,14 +583,14 @@ export default function Tasks() {
           ) : filteredTasks.length === 0 ? (
             <div className="space-y-2 p-8 text-center">
               <p className="font-semibold">{
-                scope === "review" && !hasTaskFilters ? "Nothing waiting for review"
+                scope === "review" && !hasNarrowingFilters ? "Nothing waiting for review"
                   : emptyMine ? "No tasks assigned to you yet"
                   : emptyOverdue ? "No overdue tasks"
                   : emptyWorkspace ? "No tasks yet"
                   : "No tasks match this view"
               }</p>
               <p className="text-sm text-muted-foreground">{
-                scope === "review" && !hasTaskFilters ? "Tasks appear here when they’re sent to review."
+                scope === "review" && !hasNarrowingFilters ? "Tasks appear here when they’re sent to review."
                   : emptyMine ? "When someone assigns you a task, it will show up here."
                   : emptyOverdue ? "Nothing assigned to you is past its due date."
                   : emptyWorkspace ? "Create a task to get started."
