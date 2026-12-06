@@ -1,3 +1,4 @@
+import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
 import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
@@ -281,16 +282,19 @@ export default function Messages() {
     }
   };
 
-  const [newMessage, setNewMessage] = useState("");
+  const composerScope = activeChat?.id && currentUser?.id && activeWorkspace?.id &&
+    activeChat.workspace_id === activeWorkspace.id && currentUser.id === userProfile?.id && !activeChat.is_archived
+    ? { workspaceId: activeWorkspace.id, conversationId: activeChat.id, userId: currentUser.id } : undefined;
+  const {
+    newMessage, setNewMessage, attachments, setAttachments, replyingTo, setReplyingTo,
+    editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
+  } = useConversationComposer(composerScope);
   const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
       db.tasks.listWorkspaceTasks(activeWorkspace.id).then((t: any) => setWorkspaceTasks(t || [])).catch(console.error);
     }
   }, [activeTab, activeWorkspace]);
-  const [attachments, setAttachments] = useState<{name: string, type: 'file' | 'image', url: string, path?: string}[]>([]);
-  const [replyingTo, setReplyingTo] = useState<any>(null);
-  const [editingMessage, setEditingMessage] = useState<any>(null);
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused' | 'preview'>('idle');
   const [recordingTime, setRecordingTime] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -310,43 +314,41 @@ export default function Messages() {
     else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [activeChat, messages, linkedChatId, linkedMessageId, threadSearch, showConversation, activeTab]);
 
-  const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
-    if (!content.trim() && type === 'text' && attachments.length === 0) return;
-    if (!activeChat || !currentUser) return;
-    const channelId = activeChat.id;
-
-    try {
-      if (editingMessage) {
-        const updated = await db.messages.update(editingMessage.id, { content });
-        if (currentChatId.current !== channelId) return;
-        if (updated) mergeMessages([{ ...updated, profiles: { name: userProfile?.name || 'You' } }]);
-        setEditingMessage(null);
-      } else {
-        const created = await db.messages.create({
-          channel_id: activeChat.id,
-          user_id: currentUser.id,
-          content: content,
-          message_type: type,
-          file_url: fileUrl || (attachments.length > 0 ? attachments[0].url : null),
-          file_name: attachments.length > 0 ? attachments[0].name : null,
-          file_path: filePath ?? (attachments.length > 0 ? attachments[0].path ?? null : null),
-          parent_id: replyContext?.id || replyingTo?.id || null
-        });
-        if (currentChatId.current !== channelId) return;
-        if (created) {
-          const row = Array.isArray(created) ? created[0] : created;
-          if (row) mergeMessages([{ ...row, profiles: row.profiles || { name: userProfile?.name || 'You' }, parent: row.parent || (replyingTo ? { content: replyingTo.content, profiles: { name: replyingTo.user } } : null) }]);
-        }
+  const handleSendMessage = async (media?: MediaSend) => {
+    if (!composerScope) return false;
+    const { workspaceId, userId, conversationId } = composerScope;
+    const inConversation = () => isCurrentScope() && currentChatId.current === conversationId && currentWorkspaceId.current === workspaceId;
+    if (!inConversation()) return false;
+    return send(async (draft) => {
+      if (!media && draft.editingMessage) {
+        const updated = await db.messages.update(draft.editingMessage.id, { content: draft.newMessage });
+        if (!updated) throw new Error("The message was not updated. Try again.");
+        if (inConversation()) mergeMessages([{ ...updated, profiles: { name: userProfile?.name || 'You' } }]);
+        return;
       }
-      
-      if (type === 'text') {
-        setNewMessage("");
-        setAttachments([]);
-        setReplyingTo(null);
-      }
-    } catch (error: any) {
-      toast.error("Failed to send message: " + error.message);
-    }
+      const uploaded = media ? await media.upload() : undefined;
+      if (!inConversation()) throw new Error("The conversation changed. Open it again to send this message.");
+      const attachment = media ? undefined : draft.attachments[0];
+      const created = await db.messages.create({
+        channel_id: conversationId,
+        user_id: userId,
+        content: media?.content ?? draft.newMessage,
+        message_type: media?.type ?? 'text',
+        file_url: uploaded?.url ?? attachment?.url ?? null,
+        file_name: attachment?.name ?? null,
+        file_path: uploaded?.path ?? attachment?.path ?? null,
+        parent_id: draft.replyingTo?.id ?? null,
+      });
+      const row = Array.isArray(created) ? created[0] : created;
+      if (!row) throw new Error("The message was not sent. Try again.");
+      if (inConversation()) mergeMessages([{
+        ...row,
+        profiles: row.profiles || { name: userProfile?.name || 'You' },
+        parent: row.parent || (draft.replyingTo
+          ? { content: draft.replyingTo.content, profiles: { name: draft.replyingTo.user } }
+          : null),
+      }]);
+    }, !!media);
   };
 
   const handleDeleteMessage = async () => {
@@ -429,17 +431,17 @@ export default function Messages() {
     setVideoBlob(null); setVideoUrl(null); setVideoState('idle');
   };
   const sendVideo = async () => {
-    if (!videoBlob || !activeWorkspace) return;
-    try {
-      // No silent fallback: if the upload fails we keep the preview so the
-      // user can retry — the session object URL is never sent as a message.
-      const filePath = messageAttachmentPath(activeWorkspace.id, activeChat?.id ?? 'dm', uniqueFileName('video.webm'));
-      const { path, url } = await uploadFile(filePath, videoBlob, { upsert: false, contentType: 'video/webm' });
-      await handleSendMessage('Video message', 'video', url, undefined, path);
+    if (!videoBlob || !composerScope) return;
+    const { workspaceId, conversationId } = composerScope;
+    if (await handleSendMessage({
+      type: 'video',
+      content: 'Video message',
+      upload: () => uploadFile(messageAttachmentPath(workspaceId, conversationId, uniqueFileName('video.webm')),
+        videoBlob, { upsert: false, contentType: 'video/webm' }),
+    })) {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
       setVideoBlob(null); setVideoUrl(null); setVideoState('idle');
       toast.success('Video message sent');
-    } catch (e: any) {
-      toast.error('Failed to send video: ' + (e?.message || String(e)));
     }
   };
 
@@ -462,10 +464,13 @@ export default function Messages() {
         const { path, url } = await uploadFile(filePath, file, { upsert: false });
         newAttachments.push({ name: file.name, type: type, url, path });
       }
-      if (currentChatId.current !== channelId || currentWorkspaceId.current !== workspaceId) return;
-      setAttachments(prev => [...prev, ...newAttachments]);
-      setActiveTab("chat");
-      toast.success("Files attached. Send your message to share them.");
+      // The attachment belongs to the draft that started the upload,
+      // even if another conversation is shown by the time it finishes.
+      setAttachments((previous) => previous.length ? previous : newAttachments);
+      if (currentChatId.current === channelId && currentWorkspaceId.current === workspaceId) {
+        setActiveTab("chat");
+        toast.success("Files attached. Send your message to share them.");
+      }
     } catch (error: any) {
       console.error('DM file upload error:', error);
       toast.error("Upload failed: " + (error.message || "Unknown error"));
@@ -539,19 +544,18 @@ export default function Messages() {
   };
 
   const sendRecording = async () => {
-    if (!audioBlob) return;
-    toast.info("Uploading voice note...");
-    try {
-      const filePath = messageAttachmentPath(activeWorkspace!.id, activeChat?.id ?? 'dm', uniqueFileName('voice.webm'));
-      const { path, url: publicUrl } = await uploadFile(filePath, audioBlob, { upsert: false, contentType: 'audio/webm' });
-      await handleSendMessage(`Voice note (${formatTime(recordingTime)})`, 'audio', publicUrl, undefined, path);
+    if (!audioBlob || !composerScope) return;
+    const { workspaceId, conversationId } = composerScope;
+    if (await handleSendMessage({
+      type: 'audio',
+      content: `Voice note (${formatTime(recordingTime)})`,
+      upload: () => uploadFile(messageAttachmentPath(workspaceId, conversationId, uniqueFileName('voice.webm')),
+        audioBlob, { upsert: false, contentType: 'audio/webm' }),
+    })) {
       setRecordingState('idle');
       setRecordingTime(0);
       setAudioBlob(null);
       toast.success("Voice note sent");
-    } catch (err: any) {
-      console.error("Voice note upload error:", err);
-      toast.error("Failed to upload voice note");
     }
   };
 
@@ -605,10 +609,6 @@ export default function Messages() {
       setMessages([]);
       setLoadingMessages(true);
       setThreadError(false);
-      setNewMessage("");
-      setAttachments([]);
-      setReplyingTo(null);
-      setEditingMessage(null);
       setThreadSearch("");
       setThreadSearchOpen(false);
       setActiveTab("chat");
@@ -885,7 +885,7 @@ export default function Messages() {
                   <>
                     {videoUrl && <video src={videoUrl} controls className="w-full max-w-sm rounded-xl bg-black aspect-video" />}
                     <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={sendVideo} className="rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
+                      <Button size="sm" onClick={sendVideo} disabled={sending} className="rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
                       <Button size="sm" variant="ghost" onClick={cancelVideo} className="rounded-lg">Discard</Button>
                     </div>
                   </>
@@ -910,6 +910,7 @@ export default function Messages() {
                   <Button variant="ghost" size="icon" onClick={() => setReplyingTo(null)} className="h-6 w-6"><X className="w-4 h-4" /></Button>
                 </div>
               ) : null}
+              {sendError && <p role="alert" className="mb-2 text-sm text-destructive dark:text-destructive-foreground">{sendError}</p>}
               <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                 
               {attachments.length > 0 && <ul aria-label="Message attachments" className="mb-2 flex flex-wrap gap-2">
@@ -924,7 +925,12 @@ export default function Messages() {
                     aria-label="Message"
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+                    onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            void handleSendMessage();
+                          }
+                        }}
                     placeholder={`Message ${activeChat.displayName || activeChat.name}...`}
                     className="w-full border-0 bg-transparent focus-visible:ring-0 shadow-none px-4 py-3 h-auto min-h-[44px] text-[15px] resize-none"
                   />
@@ -1015,11 +1021,11 @@ export default function Messages() {
                   
                   <div className="flex items-center gap-2">
                     {recordingState === 'preview' ? (
-                      <Button onClick={sendRecording} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4">
+                      <Button onClick={sendRecording} disabled={sending} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     ) : (
-                      <Button onClick={() => handleSendMessage()} aria-label="Send direct message" disabled={!newMessage.trim() && attachments.length === 0} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
+                      <Button onClick={() => handleSendMessage()} aria-label="Send direct message" disabled={sending || (!newMessage.trim() && attachments.length === 0)} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     )}
