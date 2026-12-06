@@ -8,6 +8,7 @@ This audit covers the sample-data, browser-local app. A passing demo is not a ce
 - Verified interaction: create a client and linked project, filter by client and My projects, create a task with the project already selected, reload it, and open the same project on the board and back in the list.
 - Verified interaction: start a demo direct message, send and search a message, and return to the inbox on a phone.
 - Verified interaction: create a folder and immediately reopen the Files menu, go to the screen recorder, author and read an SOP, and create a reminder that persists on reload.
+- Verified interaction: ask “What tasks do I have?” via the AI button and receive an answer scoped to the sample user; regression tests cover task ownership and calendar questions.
 - Verified interaction: dashboard overdue shortcut keeps its filter on reload; mobile app navigation closes when a route is selected; Team tab respects browser back; Integrations links to AI/SOPs; the monthly payroll draft opens and toggles overtime.
 - CI: `npm test`, TypeScript, ESLint, and the Pages build. Existing lint warnings do not block CI.
 

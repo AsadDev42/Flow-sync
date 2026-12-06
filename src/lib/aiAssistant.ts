@@ -289,7 +289,7 @@ export function answerQuestion(
   }
 
   // ── Time ──
-  if (/time|hours|tracked|timesheet|worked/.test(q)) {
+  if (/time track|time (?:did i|have i) track|time entries|hours|tracked|timesheet|worked/.test(q)) {
     const isWeek = /week/.test(q);
     const isMonth = /month/.test(q);
     const range = isWeek ? weekRange(now) : isMonth
@@ -335,7 +335,7 @@ export function answerQuestion(
       ? 'No tasks are due this week.'
       : `Due this week (${dueThisWeek.length}):\n${bulletList(dueThisWeek, taskLine)}`);
   }
-  if (/my tasks|assigned to me|do i have to do/.test(q)) {
+  if (/my tasks|assigned to me|do i have to do|\btasks? (?:do i have|are mine)\b/.test(q)) {
     return reply(myTasks.length === 0
       ? 'No open tasks are assigned to you right now.'
       : `Your open tasks (${myTasks.length}):\n${bulletList(myTasks, taskLine)}`);
