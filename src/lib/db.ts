@@ -388,7 +388,23 @@ export const db = {
       return result;
     },
     update: async (id: string, data: any) => {
-      const { data: result, error } = await client.from('tasks').update(data).eq('id', id).select();
+      let patch = data;
+      // Tasks, Dashboard and the detail sheet can change status outside the
+      // board. Keep an existing board placement consistent with that status.
+      if (typeof data.status === 'string' && !Object.prototype.hasOwnProperty.call(data, 'column_id')) {
+        const { data: task, error: taskError } = await client.from('tasks')
+          .select('project_id, status, column_id').eq('id', id).maybeSingle();
+        if (taskError) throw taskError;
+        if (task?.project_id && (task.status !== data.status || (data.project_id && data.project_id !== task.project_id))) {
+          const projectId = data.project_id || task.project_id;
+          const columns = (await db.kanbanColumns.list(projectId)) ?? [];
+          const status = data.status.trim().toLowerCase();
+          const target = columns.find((column: any) => String(column.status_key || column.name || '').trim().toLowerCase() === status);
+          if (target) patch = { ...data, column_id: target.id };
+          else if (projectId !== task.project_id) patch = { ...data, column_id: null };
+        }
+      }
+      const { data: result, error } = await client.from('tasks').update(patch).eq('id', id).select();
       if (error) throw error;
       if (!result || result.length === 0) throw new Error("Update failed or unauthorized");
       return result[0];
