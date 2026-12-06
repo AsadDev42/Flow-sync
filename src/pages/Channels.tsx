@@ -4,7 +4,7 @@ import { useFollowedThreads } from "@/components/chat/useFollowedThreads";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
 import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
 import { ChannelThreadDrawer } from "@/components/chat/ChannelThreadDrawer";
-import { indexThreads } from "@/components/chat/channelThread";
+import { indexThreads, isThreadOnlyReply } from "@/components/chat/channelThread";
 import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
 import { savedMessagePath, type SavedChatMessage } from "@/components/chat/later";
@@ -12,7 +12,7 @@ import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -61,6 +61,8 @@ export default function Channels() {
   const [params, setParams] = useSearchParams();
   const channelParam = params.get("channel");
   const messageParam = params.get("msg");
+  const threadLink = params.get("thread") === "1";
+  const openedThreadLink = useRef<string | null>(null);
   const [showChannel, setShowChannel] = useState(!!channelParam);
   const activeChannelId = useRef<string | undefined>(undefined);
   const [channels, setChannels] = useState<any[]>([]);
@@ -69,7 +71,7 @@ export default function Channels() {
   const currentWorkspaceId = useRef(activeWorkspace?.id);
   currentWorkspaceId.current = activeWorkspace?.id;
   const [messages, setMessages] = useState<any[]>([]);
-  const [thread, setThread] = useState<{ workspaceId: string; channelId: string; rootId: string } | null>(null);
+  const [thread, setThread] = useState<{ workspaceId: string; channelId: string; rootId: string; focusedMessageId?: string } | null>(null);
   const threadRequest = useRef(0);
   const threadSending = useRef(false);
   const [loading, setLoading] = useState(true);
@@ -113,6 +115,7 @@ export default function Channels() {
     fileUrl: m.file_url,
     filePath: m.file_path ?? null,
     parentId: m.parent_id ?? null,
+    threadOnly: m.thread_only === true,
     replyTo: m.parent ? { user: m.parent.profiles?.name || 'Someone', content: m.parent.content || 'Attachment' } : null,
     attachments: m.file_url ? [{ name: m.file_name || 'Attachment', url: m.file_url, path: m.file_path ?? null }] : [],
     reactions: m.message_reactions || [],
@@ -126,7 +129,7 @@ export default function Channels() {
         if (f && f.id) {
           const existing = map.get(f.id);
           // Message realtime/edit payloads lack embedded reactions.
-          map.set(f.id, { ...existing, ...f, reactions: raw.message_reactions ?? raw.reactions ?? existing?.reactions ?? [] });
+          map.set(f.id, { ...existing, ...f, threadOnly: raw.thread_only ?? raw.threadOnly ?? existing?.threadOnly ?? false, reactions: raw.message_reactions ?? raw.reactions ?? existing?.reactions ?? [] });
         }
       }
       return Array.from(map.values()).sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
@@ -375,16 +378,17 @@ export default function Channels() {
     threadRequest.current += 1;
     setThread(null);
   }, [activeChat?.id, activeWorkspace?.id, currentUser?.id, showChannel]);
-  const naturalStart = Math.max(0, activeMessages.length - messageLimit);
-  const linkedIndex = messageParam ? activeMessages.findIndex((message) => message.id === messageParam) : -1;
+  const feedMessages = useMemo(() => activeMessages.filter((message) => !isThreadOnlyReply(message)), [activeMessages]);
+  const naturalStart = Math.max(0, feedMessages.length - messageLimit);
+  const linkedIndex = messageParam ? feedMessages.findIndex((message) => message.id === messageParam) : -1;
   const viewingOlderLink = linkedIndex >= 0 && linkedIndex < naturalStart;
   const transcriptStart = viewingOlderLink ? Math.max(0, linkedIndex - 10) : naturalStart;
-  const transcriptEnd = viewingOlderLink ? Math.min(activeMessages.length, transcriptStart + messageLimit) : activeMessages.length;
+  const transcriptEnd = viewingOlderLink ? Math.min(feedMessages.length, transcriptStart + messageLimit) : feedMessages.length;
   const messageQuery = messageSearch.trim().toLowerCase();
   const messageMatches = useMemo(() => messageQuery
     ? activeMessages.filter((message) => String(message.content || "").toLowerCase().includes(messageQuery))
     : [], [activeMessages, messageQuery]);
-  const shownMessages = messageQuery ? messageMatches.slice(-messageLimit) : activeMessages.slice(transcriptStart, transcriptEnd);
+  const shownMessages = messageQuery ? messageMatches.slice(-messageLimit) : feedMessages.slice(transcriptStart, transcriptEnd);
 
   const [newMessage, setNewMessage] = useState("");
   const [activeTab, setActiveTab] = useState<'chat' | 'following' | 'tasks' | 'files' | 'reports'>('chat');
@@ -457,7 +461,7 @@ export default function Channels() {
     }
   };
 
-  const openThread = async (messageId: string) => {
+  const openThread = useCallback(async (messageId: string, focusMessage = false) => {
     const root = threadIndex.rootsById.get(messageId);
     const workspaceId = activeWorkspace?.id;
     const channelId = activeChat?.id;
@@ -470,10 +474,24 @@ export default function Channels() {
       toast.error("This thread is no longer available to you.");
       return;
     }
-    setThread({ workspaceId, channelId, rootId: root.id });
-  };
+    setThread({ workspaceId, channelId, rootId: root.id, focusedMessageId: focusMessage ? messageId : undefined });
+  }, [activeWorkspace?.id, activeChat?.id, currentUser?.id, userProfile?.id, threadIndex]);
 
-  const sendThreadReply = async (content: string) => {
+  useEffect(() => {
+    if (!channelParam || !messageParam) {
+      openedThreadLink.current = null;
+      return;
+    }
+    if (activeChat?.id !== channelParam || !showChannel || !reactionUser) return;
+    const target = threadIndex.byId.get(messageParam);
+    if (!target || (!threadLink && !isThreadOnlyReply(target))) return;
+    const link = JSON.stringify([activeWorkspace?.id, channelParam, messageParam]);
+    if (openedThreadLink.current === link) return;
+    openedThreadLink.current = link;
+    void openThread(messageParam, true);
+  }, [activeChat?.id, activeWorkspace?.id, channelParam, messageParam, openThread, reactionUser, showChannel, threadIndex, threadLink]);
+
+  const sendThreadReply = async (content: string, broadcast: boolean) => {
     if (threadSending.current || !thread || !activeThread || !currentUser?.id || userProfile?.id !== currentUser.id) return false;
     const { workspaceId, channelId, rootId } = thread;
     const userId = currentUser.id;
@@ -487,7 +505,10 @@ export default function Channels() {
         toast.error("This thread is no longer available to you.");
         return false;
       }
-      const row = await db.messages.create({ channel_id: channelId, user_id: userId, content, message_type: "text", parent_id: rootId });
+      const row = await db.messages.create({
+        channel_id: channelId, user_id: userId, content, message_type: "text", parent_id: rootId,
+        ...(backendMode === "local" && !broadcast ? { thread_only: true } : {}),
+      });
       if (!row?.id) throw new Error("Missing reply");
       if (workspaceId === currentWorkspaceId.current && channelId === activeChannelId.current) {
         mergeMessages([{ ...row, profiles: { name: userProfile?.name || "You" }, parent: { content: activeThread.content, profiles: { name: activeThread.user } } }]);
@@ -724,6 +745,51 @@ export default function Channels() {
     setParams({ channel: row.conversationId, msg: row.messageId });
     return true;
   };
+
+  const closeThread = () => {
+    threadRequest.current += 1;
+    setThread(null);
+    if (thread?.focusedMessageId === messageParam && channelParam === activeChat?.id) {
+      openedThreadLink.current = null;
+      setParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete("msg");
+        next.delete("thread");
+        return next;
+      }, { replace: true });
+    }
+  };
+  const renderMessageActions = (msg: any, inThread = false) => (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button aria-label={inThread ? "Thread reply actions" : "Message actions"} variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={inThread ? "pointer-events-auto z-[60] rounded-xl" : "rounded-xl"}>
+        {!inThread && <DropdownMenuItem onSelect={() => void openThread(msg.id, isThreadOnlyReply(msg))}>Reply in thread</DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id, ...(inThread ? { thread: "1" } : {}) })}`)).then(() => toast.success("Link copied to clipboard"), () => toast.error("Couldn’t copy this link.")); }}>Copy Link</DropdownMenuItem>
+        {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
+          {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
+        </DropdownMenuItem>}
+        {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
+          if (inThread) closeThread();
+          setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "channel", scope: activeChat.is_private === false && activeChat.is_direct === false ? "shared" : "personal" });
+        }}>Create task</DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
+          {msg.is_pinned ? "Unpin Message" : "Pin Message"}
+        </DropdownMenuItem>
+        {msg.isMe && msg.type === 'text' && (
+          <DropdownMenuItem onClick={() => {
+            if (inThread) { closeThread(); setActiveTab("chat"); }
+            setEditingMessage(msg);
+            setNewMessage(msg.content);
+          }}>
+            Edit
+          </DropdownMenuItem>
+        )}
+        {msg.isMe && <DropdownMenuItem onClick={() => { if (inThread) closeThread(); setMessageToDelete(msg); }} className="text-destructive">Delete</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
     <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
@@ -969,6 +1035,11 @@ export default function Channels() {
                           )}
                         </div>
                         
+                        {messageQuery && isThreadOnlyReply(msg) && (
+                          <Button variant="ghost" size="sm" className="mt-1 h-9 rounded-full text-primary" onClick={() => void openThread(msg.id, true)}>
+                            <MessageSquare aria-hidden="true" className="size-4" /> Open thread reply
+                          </Button>
+                        )}
                         {threadIndex.repliesByRoot.has(msg.id) && (
                           <Button variant="ghost" size="sm" className="mt-1 h-9 rounded-full text-primary" onClick={() => void openThread(msg.id)}>
                             <MessageSquare aria-hidden="true" className="size-4" />
@@ -982,33 +1053,7 @@ export default function Channels() {
                       <div className="absolute right-0 top-0 opacity-100 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
                         <MessageReactionPicker {...reactionProps(msg)} />
                         <Button aria-label="Reply in channel" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
-                        <DropdownMenu modal={false}>
-                          <DropdownMenuTrigger asChild>
-                            <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="rounded-xl">
-                            <DropdownMenuItem onSelect={() => void openThread(msg.id)}>Reply in thread</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
-                            {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
-                              {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
-                            </DropdownMenuItem>}
-                            {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
-                              setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "channel", scope: activeChat.is_private === false && activeChat.is_direct === false ? "shared" : "personal" });
-                            }}>Create task</DropdownMenuItem>}
-                            <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
-                              {msg.is_pinned ? "Unpin Message" : "Pin Message"}
-                            </DropdownMenuItem>
-                            {msg.isMe && msg.type === 'text' && (
-                              <DropdownMenuItem onClick={() => {
-                                setEditingMessage(msg);
-                                setNewMessage(msg.content);
-                              }}>
-                                Edit
-                              </DropdownMenuItem>
-                            )}
-                            {msg.isMe && <DropdownMenuItem onClick={() => setMessageToDelete(msg)} className="text-destructive">Delete</DropdownMenuItem>}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        {renderMessageActions(msg)}
                       </div>
                     </motion.div>
                   ))}
@@ -1280,7 +1325,11 @@ export default function Channels() {
       {activeThread && (
         <ChannelThreadDrawer key={activeThread.id} channelName={activeChat.name} original={activeThread}
           replies={threadIndex.repliesByRoot.get(activeThread.id) ?? []}
-          onClose={() => { threadRequest.current += 1; setThread(null); }}
+          originalUnavailable={isThreadOnlyReply(activeThread)}
+          threadOnlySupported={backendMode === "local"}
+          focusedMessageId={thread?.focusedMessageId}
+          renderReplyActions={(message) => renderMessageActions(message, true)}
+          onClose={closeThread}
           onSend={sendThreadReply}
           follow={follows.enabled ? {
             selected: Object.prototype.hasOwnProperty.call(follows.rows, activeThread.id),

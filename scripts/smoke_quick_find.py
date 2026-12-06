@@ -47,9 +47,20 @@ def exercise(page, base, width):
     trigger.click()
     field.press("Escape")
     expect(trigger).to_be_focused()
+    page.goto(base + "files")
+    filename = "Three hundred demo QA note.txt"
+    page.locator('input[type="file"]').set_input_files({
+        "name": filename, "mimeType": "text/plain", "buffer": b"Sample file for scoped Quick Find",
+    })
+    expect(page.get_by_text("File uploaded successfully", exact=True)).to_be_visible()
+    trigger.click()
+    field.fill("Three hundred demo QA note")
+    search.get_by_role("link", name=filename + " File", exact=True).click()
+    expect(page.get_by_role("dialog", name=filename, exact=False)).to_be_visible()
+    assert "#/files?file=" in page.url
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not issues, issues
-    print(f"{width}px: 300-person project/task Quick find, exact links, empty state and keyboard PASS", flush=True)
+    print(f"{width}px: 300-person project/task/file Quick find, exact links, empty state and keyboard PASS", flush=True)
 
 
 def main():

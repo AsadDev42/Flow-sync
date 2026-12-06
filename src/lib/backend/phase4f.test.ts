@@ -153,6 +153,7 @@ describe("Phase 4f — leave repos (local backend)", () => {
     const notifs = (await rows("notifications", "user_id", APPROVER)).filter((n) => n.workspace_id === ws && n.type === "leave");
     expect(notifs).toHaveLength(1);
     expect(notifs[0].title).toBe("Leave request awaiting approval");
+    expect(notifs[0].link).toBe(`/leave?tab=approvals&request=${created.id}&workspace=${ws}`);
   });
 
   it("create computes half days and rejects weekend-only / reversed ranges", async () => {
@@ -246,7 +247,7 @@ describe("Phase 4f — leave repos (local backend)", () => {
     expect(decided.decision_note).toBe("Get well soon");
     expect(decided.decided_at).toBeTruthy();
     const notifs = (await rows("notifications", "user_id", ME)).filter((n) => n.workspace_id === ws && n.type === "leave");
-    expect(notifs.some((n) => n.title === "Leave request approved")).toBe(true);
+    expect(notifs.find((n) => n.title === "Leave request approved")?.link).toBe(`/leave?tab=my&request=${created.id}&workspace=${ws}`);
     await expect(db.leaveRequests.decide(created.id, "rejected", { decidedBy: APPROVER })).rejects.toThrow(/pending/);
   });
 
@@ -284,6 +285,9 @@ describe("Phase 4f — leave repos (local backend)", () => {
     expect(annualSummary.remaining).toBe(15);
 
     await db.leaveRequests.cancel(created.id, ME);
+    const cancelNote = (await rows("notifications", "user_id", APPROVER))
+      .find((n) => n.workspace_id === ws && n.title === "Leave request cancelled");
+    expect(cancelNote?.link).toBe(`/leave?tab=approvals&request=${created.id}&workspace=${ws}`);
     summaries = await db.leaveBalances.forUser(ws, ME, 2027);
     annualSummary = summaries.find((s) => s.leave_type_id === annual.id)!;
     expect(annualSummary.used).toBe(0);

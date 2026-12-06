@@ -18,6 +18,8 @@ import {
 import { AlertTriangle, ArrowLeft, Clock, FileQuestion, Link2, Pencil, Trash2 } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { backendMode } from "@/lib/backend";
+import SopReviewPanel from "@/components/sops/SopReviewPanel";
 import { copyToClipboard } from "@/lib/utils";
 import { sopReadingMinutes } from "@/lib/sopContent";
 import { toast } from "sonner";
@@ -48,6 +50,8 @@ function ScopedSopReader({ workspaceId, sopId, userRole }: {
   workspaceId?: string; sopId?: string; userRole: string;
 }) {
   const navigate = useNavigate();
+  const { userProfile, teamMembers } = useWorkspace();
+  const reviewOwners = teamMembers.filter(member => member.status === "Active");
   const canEdit = canEditSops(userRole);
 
   const [doc, setDoc] = useState<SopDocument | null>(null);
@@ -242,6 +246,9 @@ function ScopedSopReader({ workspaceId, sopId, userRole }: {
           </p>
         )}
       </div>
+
+      {backendMode === "local" && <SopReviewPanel doc={doc} owners={reviewOwners}
+        userId={userProfile?.id} canPlan={canEdit} onSaved={setDoc} />}
 
       <div className="border-t border-border pt-6">
         <SopContentView content={doc.content} />

@@ -170,6 +170,28 @@ describe("Phase 4h — sops repo (local backend)", () => {
     expect(await db.sops.getById(doc.id, workspaceId)).toMatchObject({ version: 2, content: saved.value.content });
   });
 
+  it("persists the scoped owner and current review without changing document text or visibility", async () => {
+    const workspaceId = "ws_flowsync_main";
+    const doc = await db.sops.create({ workspace_id: workspaceId, title: "Runbook", content: "Original" });
+    await expect(db.sops.saveReview(doc.id, workspaceId, 1, { intent: "review", dueOn: "2999-06-10" }))
+      .rejects.toThrow("Only the assigned owner");
+    await expect(db.sops.saveReview(doc.id, workspaceId, 1, { intent: "plan", ownerId: "not-a-member", dueOn: "2999-06-10" }))
+      .rejects.toThrow("active workspace member");
+    await expect(db.sops.saveReview(doc.id, workspaceId, 1, { intent: "plan", ownerId: ME, dueOn: "2999-02-29" }))
+      .rejects.toThrow("valid review date");
+
+    await db.sops.saveReview(doc.id, workspaceId, 1, { intent: "plan", ownerId: ME, dueOn: "2999-06-10" });
+    expect(await db.sops.getById(doc.id, workspaceId)).toMatchObject({ version: 1, content: "Original", review_owner_id: ME, review_due_on: "2999-06-10" });
+    const reviewed = await db.sops.saveReview(doc.id, workspaceId, 1, { intent: "review", dueOn: "2999-07-10" });
+    expect(reviewed).toMatchObject({ version: 1, reviewed_version: 1, content: "Original", review_due_on: "2999-07-10" });
+    expect(reviewed.is_published).toEqual(doc.is_published);
+
+    await db.sops.update(doc.id, { content: "New content" }, { workspaceId, version: 1 });
+    await expect(db.sops.saveReview(doc.id, workspaceId, 1, { intent: "review", dueOn: "2999-07-12" }))
+      .rejects.toThrow("SOP changed");
+    expect(await db.sops.getById(doc.id, workspaceId)).toMatchObject({ version: 2, reviewed_version: 1 });
+  });
+
   it("delete removes the doc (list and getById confirm)", async () => {
     const ws = uniq("ws_sops_delete");
     const doc = await db.sops.create({ workspace_id: ws, title: "Temp SOP", created_by: ME });

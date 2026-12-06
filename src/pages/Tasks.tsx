@@ -1,3 +1,5 @@
+import { SavedTaskViews } from "@/components/tasks/SavedTaskViews";
+import { taskViewAvailability, taskViewFilters, taskViewKey, taskViewParams, type TaskViewFilters } from "@/lib/savedTaskViews";
 import { WorkRequestForm } from "@/components/tasks/WorkRequestForm";
 import { taskAccess } from "@/lib/taskAccess";
 import { isProjectVisible as canOpenProject } from "@/lib/projectAccess";
@@ -140,6 +142,24 @@ export default function Tasks() {
   const [sortBy, setSortBy] = useState("due-date");
   const [showFilters, setShowFilters] = useState(false);
   const [visibleTaskLimit, setVisibleTaskLimit] = useState(30);
+  const savedViewAllowed = !loading && !loadError && loadedWorkspaceId === activeWorkspaceId && activeWorkspaceId && userProfile?.id;
+  const currentView = taskViewFilters({
+    scope, due: dueFilter, layout, project: projectFilter, status: statusFilter,
+    priority: priorityFilter, assignee: assigneeFilter, sort: sortBy,
+  });
+  const canApplySavedView = (view: TaskViewFilters) => taskViewAvailability(
+    view, new Set(projects.map((project) => project.id)), new Set(teamMembers.map((member) => member.id)),
+  );
+  const applySavedView = (view: TaskViewFilters) => {
+    setParams((previous) => taskViewParams(previous, view));
+    setSearchQuery("");
+    setStatusFilter(view.status);
+    setPriorityFilter(view.priority);
+    setAssigneeFilter(view.assignee);
+    setSortBy(view.sort);
+    setShowFilters(view.status !== "All" || view.priority !== "All" || view.assignee !== "All" || view.sort !== "due-date");
+  };
+
   useEffect(() => {
     setVisibleTaskLimit(30);
   }, [scope, projectFilter, searchQuery, statusFilter, priorityFilter, assigneeFilter, sortBy, dueFilter, activeWorkspace?.id]);
@@ -491,7 +511,10 @@ export default function Tasks() {
                 {label}{value === "review" && reviewCount > 0 && <span aria-hidden="true" className="ml-1 opacity-75">{reviewCount}</span>}
               </Button>
             ))}
-
+            {savedViewAllowed && activeWorkspaceId && userProfile?.id && (
+              <SavedTaskViews key={taskViewKey(activeWorkspaceId, userProfile.id)} storageKey={taskViewKey(activeWorkspaceId, userProfile.id)}
+                current={currentView} unavailable={canApplySavedView} apply={applySavedView} />
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">

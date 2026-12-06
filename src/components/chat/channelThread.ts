@@ -26,3 +26,8 @@ export function indexThreads<T extends ThreadKey>(messages: T[]) {
   }
   return { byId, repliesByRoot, rootsById };
 }
+
+/** Legacy replies and explicit broadcasts stay in the main channel. */
+export function isThreadOnlyReply(message: ThreadKey & { threadOnly?: boolean }) {
+  return message.threadOnly === true && Boolean(message.parentId);
+}

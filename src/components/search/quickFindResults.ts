@@ -1,3 +1,4 @@
+import { workspaceFileReference } from "@/pages/workspaceFileReference";
 import type { UserRole } from "@/contexts/WorkspaceContext";
 import { isProjectVisible, projectAccess } from "@/lib/projectAccess";
 
@@ -10,14 +11,15 @@ type Project = {
   project_members?: Array<{ user_id?: string | null }> | null;
 };
 type Task = { id: string; workspace_id?: string | null; project_id?: string | null; title?: string | null; assignee_id?: string | null };
+type WorkspaceFile = { id: string; name?: string | null; workspace_id?: string | null; storage_path?: string | null; file_url?: string | null };
 type WorkspaceScope = { workspaceId: string; userId: string; role: UserRole };
 
-export type QuickFindItem = { kind: "Project" | "Task"; id: string; title: string; project?: string; to: string };
+export type QuickFindItem = { kind: "Project" | "Task" | "File"; id: string; title: string; project?: string; to: string };
 
 const MAX_PER_KIND = 6;
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().trim().replace(/\s+/g, " ");
 
-export function createQuickFindIndex(projects: Project[], tasks: Task[], scope: WorkspaceScope): QuickFindItem[] {
+export function createQuickFindIndex(projects: Project[], tasks: Task[], scope: WorkspaceScope, files: WorkspaceFile[] = []): QuickFindItem[] {
   if (!scope.workspaceId || !scope.userId) return [];
   const assigned = tasks.filter((task) => task.assignee_id === scope.userId && (!task.workspace_id || task.workspace_id === scope.workspaceId)).map((task) => task.project_id ?? "");
   const visible = new Map(projects
@@ -40,6 +42,12 @@ export function createQuickFindIndex(projects: Project[], tasks: Task[], scope: 
       to: "/tasks?" + new URLSearchParams({ task: task.id }),
     });
   }
+  for (const file of files) {
+    if (!file.id || file.workspace_id !== scope.workspaceId || !file.name?.trim()
+      || !workspaceFileReference(scope.workspaceId, file.storage_path, file.file_url)) continue;
+    items.push({ kind: "File", id: file.id, title: file.name.trim(),
+      to: "/files?" + new URLSearchParams({ file: file.id }) });
+  }
   return items;
 }
 
@@ -53,6 +61,6 @@ export function searchQuickFind(items: QuickFindItem[], rawQuery: string) {
     const score = title === query ? 0 : title.startsWith(query) ? 1 : title.includes(query) ? 2 : terms.every((term) => description.includes(term)) ? 3 : -1;
     return score < 0 ? [] : [{ item, score }];
   }).sort((a, b) => a.score - b.score || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id));
-  const counts = { Project: 0, Task: 0 };
+  const counts = { Project: 0, Task: 0, File: 0 };
   return { items: matches.map(({ item }) => item).filter((item) => counts[item.kind]++ < MAX_PER_KIND), total: matches.length };
 }

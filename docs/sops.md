@@ -121,3 +121,9 @@ members of the workspace — there is no public/anonymous SOP access.
 - For Client-role users the sidebar hides the SOPs item (the Layout's
   existing client-role filter allows Messages/Calendar/Files only); the
   `/sops` route itself remains reachable by direct link.
+
+## Review plan (browser-local pilot)
+
+Open an existing SOP and choose **Set review plan** to assign an active workspace member and a review-by date. The assigned owner uses **Mark reviewed** after reading the current version and chooses the next review date. The SOP list shows the date and status and can filter to **Needs review**, which includes overdue and due-today plans. A content update invalidates the previous version’s reviewed status; it does not remove the prior review date from the reader.
+
+The plan is saved with the same SOP record in this browser’s demo database. The reader can still open overdue content; review does not publish, unpublish, hide, approve, or send a notification. Review writes are disabled in Firebase pending a production schema, authentication, and authorization review.
