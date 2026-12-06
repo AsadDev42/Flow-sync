@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 from smoke_channel_threads import exercise as channel_thread
 from smoke_dashboard_guide import exercise as dashboard_guide
 from smoke_task_templates import verify as task_template
+from smoke_timesheet_ui import exercise as weekly_timesheet
 from smoke_workflows import Handler, exercise as project_review
 
 
@@ -35,6 +36,7 @@ def main():
                     dashboard_guide(browser, base, width, "Member")
                     task_template(browser, base, width)
                     channel_thread(browser, base, width)
+                    weekly_timesheet(browser, base, width)
                     with browser.new_context(
                         viewport={"width": width, "height": 850},
                         reduced_motion="reduce",
