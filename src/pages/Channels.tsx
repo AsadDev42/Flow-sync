@@ -1,9 +1,10 @@
+import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Hash, Search, Info, Send, Smile, Plus, MessageSquare, Bell, BellDot, BellOff, BellRing, X, Play, Square, Pause, Mic, FileText, Image as ImageIcon, Video as VideoIcon, MoreHorizontal, Reply, Sparkles } from "lucide-react";
+import { ArrowLeft, Hash, Search, Info, Send, Smile, Plus, MessageSquare, Bell, BellDot, BellOff, BellRing, X, Play, Square, Pause, Mic, FileText, Image as ImageIcon, Video as VideoIcon, MoreHorizontal, Reply, Sparkles } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -15,7 +16,7 @@ import { motion } from "framer-motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
 import { db } from "@/lib/db";
-import { db as client } from "@/lib/backend";
+import { backendMode, db as client } from "@/lib/backend";
 import { copyToClipboard } from "@/lib/utils";
 import { uploadFile } from "@/lib/storage";
 import { messageAttachmentPath, uniqueFileName } from "@/lib/storagePaths";
@@ -45,8 +46,16 @@ function ResolvedAnchor({ value, className, children }: { value?: string | null;
 
 export default function Channels() {
   const { activeWorkspace, userProfile } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const channelParam = params.get("channel");
+  const messageParam = params.get("msg");
+  const [showChannel, setShowChannel] = useState(!!channelParam);
+  const activeChannelId = useRef<string | undefined>(undefined);
   const [channels, setChannels] = useState<any[]>([]);
   const [activeChat, setActiveChat] = useState<any>(null);
+  activeChannelId.current = activeChat?.id;
+  const currentWorkspaceId = useRef(activeWorkspace?.id);
+  currentWorkspaceId.current = activeWorkspace?.id;
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -108,9 +117,25 @@ export default function Channels() {
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspace || !currentUser) return;
+    if (!activeWorkspace?.id || !currentUser?.id) return;
+    setChannels([]);
+    setActiveChat(null);
+    setMessages([]);
     loadChannels();
-  }, [activeWorkspace, currentUser]);
+  }, [activeWorkspace?.id, currentUser?.id]);
+
+  useEffect(() => {
+    if (!channelParam) {
+      setShowChannel(false);
+      return;
+    }
+    const linked = channels.find((channel) => channel.id === channelParam && !channel.is_archived);
+    if (linked && linked.id !== activeChat?.id) {
+      setMessages([]);
+      setActiveChat(linked);
+      setShowChannel(true);
+    }
+  }, [channels, channelParam, activeChat?.id]);
 
   useEffect(() => {
     if (activeChat) {
@@ -119,6 +144,7 @@ export default function Channels() {
       
       const subscription = client.channel(`public:messages:channel_id=eq.${activeChat.id}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${activeChat.id}` }, (payload: any) => {
+          if (activeChannelId.current !== activeChat.id) return;
           if (payload?.eventType === 'DELETE' && payload?.old?.id) {
             setMessages(prev => prev.filter((x: any) => x.id !== payload.old.id));
           } else if (payload?.new?.id) {
@@ -139,11 +165,14 @@ export default function Channels() {
   }, [activeChat]);
 
   const loadChannels = async () => {
+    const workspaceId = activeWorkspace?.id;
+    if (!workspaceId) return;
     setLoading(true);
     try {
       const { data, error } = await client.from('channels')
         .select('*, channel_members(user_id, notification_pref), messages(created_at)')
-        .eq('workspace_id', activeWorkspace!.id);
+        .eq('workspace_id', workspaceId);
+      if (currentWorkspaceId.current !== workspaceId) return;
         
       if (error) {
         console.error("loadChannels error:", { code: error.code, message: error.message, details: error.details, hint: error.hint });
@@ -154,7 +183,7 @@ export default function Channels() {
       }
       setDbError(null);
       
-      const formattedChannels = (data || []).map((c: any) => ({ ...c }));
+      const formattedChannels = (data || []).filter((channel: any) => !channel.is_direct);
       try {
         const fn = (db.channels as any).unreadCounts;
         if (typeof fn === 'function') {
@@ -163,11 +192,8 @@ export default function Channels() {
         }
       } catch (e) { console.error('unreadCounts failed', e); }
       
+      if (currentWorkspaceId.current !== workspaceId) return;
       setChannels(formattedChannels);
-      const firstActive = formattedChannels.find((c: any) => !c.is_archived);
-      if (firstActive && !activeChat) {
-        setActiveChat(firstActive);
-      }
       setLoading(false);
     } catch (error: any) {
       console.error("Failed to load channels:", error);
@@ -178,23 +204,9 @@ export default function Channels() {
   const loadMessages = async (channelId: string) => {
     try {
       const data = await db.messages.list(channelId);
-      if (!data) return;
-      
-      const formatted = data.map((m: any) => ({
-        id: m.id,
-        user: m.profiles?.name || 'Unknown',
-        time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        content: m.content || '',
-        avatar: (m.profiles?.name || 'U').substring(0, 2).toUpperCase(),
-        isMe: currentUser?.id === m.user_id,
-        type: m.message_type || 'text',
-        fileUrl: m.file_url,
-        filePath: m.file_path ?? null,
-        replyTo: m.parent ? { user: m.parent.profiles?.name || 'Someone', content: m.parent.content || 'Attachment' } : null,
-        attachments: m.file_url ? [{ name: m.file_name || 'Attachment', url: m.file_url, path: m.file_path ?? null }] : [],
-        reactions: m.message_reactions || [],
-        is_pinned: m.is_pinned
-      }));
+      if (activeChannelId.current !== channelId || !data) return;
+
+      const formatted = data.map(formatMsg);
       setMessages(formatted);
     } catch (error: any) {
       console.error("Failed to load messages:", error);
@@ -220,7 +232,7 @@ export default function Channels() {
       }
 
       setChannels(prev => [...prev, result]);
-      setActiveChat(result);
+      openChannel(result);
       setNewChannelName("");
       setIsCreateChannelOpen(false);
       toast.success(`#${(result as any).name} channel created`);
@@ -323,17 +335,22 @@ export default function Channels() {
 
   useEffect(() => {
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      const target = activeChat?.id === channelParam && messageParam
+        ? document.getElementById(`channel-message-${messageParam}`) : null;
+      if (target) target.scrollIntoView({ block: "center" });
+      else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeChat, activeMessages]);
+  }, [activeChat, activeMessages, channelParam, messageParam]);
 
   const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
     if (!content.trim() && type === 'text' && attachments.length === 0) return;
     if (!activeChat || !currentUser) return;
+    const sendingChannel = activeChat.id;
     
     try {
       if (editingMessage) {
         const updated = await db.messages.update(editingMessage.id, { content });
+        if (activeChannelId.current !== sendingChannel) return;
         if (updated) mergeMessages([{ ...updated, profiles: { name: userProfile?.name || 'You' } }]);
         setEditingMessage(null);
       } else {
@@ -347,6 +364,7 @@ export default function Channels() {
           file_path: filePath ?? (attachments.length > 0 ? attachments[0].path ?? null : null),
           parent_id: replyContext?.id || replyingTo?.id || null
         });
+        if (activeChannelId.current !== sendingChannel) return;
         if (created) {
           const row = Array.isArray(created) ? created[0] : created;
           if (row) mergeMessages([{ ...row, profiles: row.profiles || { name: userProfile?.name || 'You' }, parent: row.parent || (replyingTo ? { content: replyingTo.content, profiles: { name: replyingTo.user } } : null) }]);
@@ -518,16 +536,41 @@ export default function Channels() {
   };
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
+  const openChannel = (channel: any) => {
+    if (!channel?.id) return;
+    if (activeChat?.id !== channel.id) {
+      if (recordingState !== "idle") {
+        toast.info("Finish or cancel your recording before switching channels.");
+        return;
+      }
+      activeChannelId.current = channel.id;
+      setActiveChat(channel);
+      setMessages([]);
+      setNewMessage("");
+      setAttachments([]);
+      setReplyingTo(null);
+      setEditingMessage(null);
+    }
+    setActiveTab("chat");
+    setShowChannel(true);
+    setUnreadCounts((prev) => ({ ...prev, [channel.id]: 0 }));
+    setParams({ channel: channel.id });
+  };
+
+  const visibleChannels = channels.filter((channel) => !channel.is_archived && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
 
   return (
-    <div className="h-full flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card shadow-sm">
-      <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar */}
-        <div className="w-64 border-r border-border/50 bg-sidebar flex flex-col hidden md:flex">
-          <div className="p-4 border-b border-border/50">
+    <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside aria-label="Channel list" className={`${showChannel && activeChat ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col bg-sidebar border-border/50 xl:w-64 xl:flex-none xl:border-r`}>
+          <div className="border-b border-border/50 p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h1 className="text-xl font-bold tracking-tight">Channels</h1>
+              <Button asChild variant="ghost" size="sm" className="rounded-full"><Link to="/messages">Direct messages</Link></Button>
+            </div>
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Search channels..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
+              <Input placeholder="Search channels..." aria-label="Find a channel" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
             </div>
           </div>
 
@@ -538,9 +581,9 @@ export default function Channels() {
                   <h3 className="text-[11px] font-[600] text-muted-foreground uppercase tracking-[0.08em]">Channels</h3>
                   <Popover open={isCreateChannelOpen} onOpenChange={setIsCreateChannelOpen}>
                     <PopoverTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-5 w-5 text-muted-foreground hover:bg-black/5"><Plus className="w-3 h-3" /></Button>
+                      <Button variant="ghost" size="icon" aria-label="New channel" className="h-9 w-9 rounded-full text-muted-foreground"><Plus className="h-4 w-4" /></Button>
                     </PopoverTrigger>
-                    <PopoverContent side="right" align="start" className="w-64 p-4 rounded-xl">
+                    <PopoverContent side="bottom" align="end" className="w-64 p-4 rounded-xl">
                       <h4 className="font-semibold mb-3">Create Channel</h4>
                       <div className="space-y-3">
                         <div className="space-y-1">
@@ -570,12 +613,14 @@ export default function Channels() {
                       </Button>
                     </div>
                   )}
-                  {channels.filter((c: any) => !c.is_archived).filter((c: any) => !searchQuery.trim() || c.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((channel) => {
+                  {!loading && !!searchQuery.trim() && !visibleChannels.length && <p className="px-3 py-2 text-sm text-muted-foreground">No matching channels.</p>}
+                  {visibleChannels.map((channel) => {
                     const unread = activeChat?.id === channel.id ? 0 : (unreadCounts[channel.id] || 0);
                     return (
                     <button
                       key={channel.id}
-                      onClick={() => { setActiveChat(channel); setUnreadCounts(prev => ({ ...prev, [channel.id]: 0 })); }}
+                      aria-current={activeChat?.id === channel.id ? "true" : undefined}
+                      onClick={() => openChannel(channel)}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === channel.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                     >
                       <span className="flex items-center">
@@ -603,20 +648,20 @@ export default function Channels() {
               </div>
             </div>
           </ScrollArea>
-        </div>
+        </aside>
 
-        {/* Main Chat Area */}
         {activeChat ? (
-          <div className="flex-1 flex flex-col bg-background">
+          <div className={`${showChannel ? "flex" : "hidden xl:flex"} min-w-0 flex-1 flex-col bg-background`}>
             {/* Chat Header */}
             <div className="flex flex-col border-b border-border/50 bg-card">
-              <div className="h-14 flex items-center justify-between px-6">
-                <div className="flex items-center">
-                  <Hash className="h-5 w-5 text-muted-foreground mr-2" />
-                  <h2 className="font-[700] text-foreground text-lg">{activeChat.name} {activeChat.is_archived && <Badge variant="secondary" className="ml-2 text-xs">Archived</Badge>}</h2>
+              <div className="h-14 flex items-center justify-between gap-2 px-2 sm:px-5">
+                <div className="min-w-0 flex items-center gap-1">
+                  <Button aria-label="Back to channels" variant="ghost" size="icon" className="h-9 w-9 shrink-0 rounded-full xl:hidden" onClick={() => { setShowChannel(false); setParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
+                  <Hash className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" />
+                  <h2 className="truncate font-bold text-foreground text-base sm:text-lg">{activeChat.name} {activeChat.is_archived && <Badge variant="secondary" className="ml-2 text-xs">Archived</Badge>}</h2>
                 </div>
                 <div className="flex items-center gap-1">
-                  <Button variant="ghost" size="icon" className="text-primary hover:text-primary hover:bg-primary/10 rounded-xl" onClick={async () => {
+                  {backendMode !== "local" && <Button variant="ghost" size="icon" aria-label="Summarize channel" className="text-primary hover:text-primary hover:bg-primary/10 rounded-xl" onClick={async () => {
                     try {
                       toast.info("Generating channel summary...");
                       const { generateAIResponse } = await import('@/lib/ai');
@@ -626,10 +671,10 @@ export default function Channels() {
                     } catch(e: any) { toast.error(e.message); }
                   }}>
                     <Sparkles className="h-4 w-4" />
-                  </Button>
+                  </Button>}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-primary rounded-xl">
+                      <Button variant="ghost" size="icon" aria-label="Channel notifications" className="text-muted-foreground hover:text-primary rounded-xl">
                         {currentNotif === 'mute' ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
                       </Button>
                     </DropdownMenuTrigger>
@@ -650,7 +695,7 @@ export default function Channels() {
                   </DropdownMenu>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-primary rounded-xl"><MoreHorizontal className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" aria-label="Channel options" className="text-muted-foreground hover:text-primary rounded-xl"><MoreHorizontal className="h-4 w-4" /></Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-48 rounded-xl">
                       <DropdownMenuItem onClick={() => { setRenameValue(activeChat.name); setRenameOpen(true); }}>
@@ -667,7 +712,7 @@ export default function Channels() {
                   </DropdownMenu>
                 </div>
               </div>
-              <div className="flex items-center gap-6 px-6 h-10">
+              <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
                 <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
                 <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
                 <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
@@ -678,7 +723,7 @@ export default function Channels() {
             {/* Tab Content */}
             {activeTab === 'chat' && (
               <>
-                <div className="flex-1 p-6 overflow-y-auto space-y-6" ref={scrollRef}>
+                <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-3 sm:p-5" ref={scrollRef}>
                   {activeMessages.length === 0 && (
                     <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
                       <div className="text-center">
@@ -691,7 +736,7 @@ export default function Channels() {
                     </div>
                   )}
                   {activeMessages.map((msg) => (
-                    <motion.div key={msg.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
+                    <motion.div key={msg.id} id={`channel-message-${msg.id}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
                       <Avatar className="h-10 w-10 shrink-0 shadow-sm mt-1">
                         {msg.isMe && userProfile?.avatarUrl ? (
                           <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
@@ -756,7 +801,7 @@ export default function Channels() {
                       </div>
                       
                       {/* Hover Actions */}
-                      <div className="absolute right-0 top-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
+                      <div className="absolute right-0 top-0 opacity-100 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
                         <Popover>
                           <PopoverTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Smile className="h-4 w-4" /></Button>
@@ -773,7 +818,7 @@ export default function Channels() {
                             <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
-                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?msg=${msg.id}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                               {msg.is_pinned ? "Unpin Message" : "Pin Message"}
                             </DropdownMenuItem>
@@ -827,7 +872,7 @@ export default function Channels() {
                         value={newMessage}
                         onChange={(e) => setNewMessage(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-                        placeholder={`Message #${activeChat.name}...`}
+                        aria-label="Channel message" placeholder={`Message #${activeChat.name}...`}
                         className="w-full border-0 bg-transparent focus-visible:ring-0 shadow-none px-4 py-3 h-auto min-h-[44px] text-[15px] resize-none"
                       />
                     ) : (
@@ -917,7 +962,7 @@ export default function Channels() {
                           Send Voice Note <Send className="h-3 w-3 ml-2" />
                         </Button>
                       ) : (
-                        <Button onClick={() => handleSendMessage()} disabled={!newMessage.trim() && attachments.length === 0} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
+                        <Button onClick={() => handleSendMessage()} aria-label="Send channel message" disabled={!newMessage.trim() && attachments.length === 0} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
                           Send <Send className="h-3 w-3 ml-2" />
                         </Button>
                       )}
@@ -994,7 +1039,7 @@ export default function Channels() {
             )}
           </div>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground bg-background gap-4">
+          <div className="hidden xl:flex flex-1 flex-col items-center justify-center text-muted-foreground bg-background gap-4">
             <div className="w-16 h-16 bg-muted rounded-full flex items-center justify-center">
               <Hash className="w-8 h-8 text-muted-foreground" />
             </div>

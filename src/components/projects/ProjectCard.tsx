@@ -109,13 +109,14 @@ export default function ProjectCard({
 
   return (
     <motion.div
-      initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 260, damping: 26, duration: 0.3, delay: Math.min(index * 0.05, 0.3) }}
+      transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.65, 0.3, 1], delay: reduceMotion ? 0 : Math.min(index * 0.025, 0.1) }}
+      className="h-full"
     >
       <Card
         className={cn(
-          "group cursor-pointer p-6 transition-colors hover:border-primary/50",
+          "group h-full cursor-pointer p-4 transition-colors hover:border-primary/40 focus-within:border-primary/40 sm:p-5",
           archived && "opacity-75",
         )}
         onClick={() => onOpen(project)}
@@ -130,8 +131,11 @@ export default function ProjectCard({
                 {priority}
               </Badge>
             </div>
-            <h3 className="truncate text-xl font-semibold text-foreground transition-colors group-hover:text-primary">
-              {project.name}
+            <h3 className="text-lg font-semibold leading-snug text-foreground">
+              <button type="button" className="text-left [overflow-wrap:anywhere] transition-colors group-hover:text-primary focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(event) => { event.stopPropagation(); onOpen(project); }}>
+                {project.name}
+              </button>
             </h3>
             {clientName && <p className="truncate text-xs text-muted-foreground">{clientName}</p>}
             {project.description ? (
@@ -185,7 +189,7 @@ export default function ProjectCard({
             </p>
           </div>
 
-          <div className="flex items-center justify-between border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
             <div className="flex items-center gap-2">
               {visibleMembers.length > 0 ? (
                 <div className="flex -space-x-2">

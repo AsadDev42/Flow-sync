@@ -1,9 +1,10 @@
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlarmClock, Bot, Check, Palmtree, Send, Sparkles, Sun, Timer, X } from "lucide-react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useToast } from "@/hooks/use-toast";
 import { db } from "@/lib/db";
@@ -232,66 +233,36 @@ export default function GlobalAIAssistant() {
   const ready = !!conversationId && !!userId && !loadingHistory;
 
   return (
-    <>
-      <AnimatePresence>
-        {!isOpen && (
+    <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
+      <DialogPrimitive.Trigger asChild>
+        <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0 rounded-full text-primary" aria-label="Ask AI" title="Ask AI">
+          <Sparkles className="h-5 w-5" aria-hidden />
+        </Button>
+      </DialogPrimitive.Trigger>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/20 backdrop-blur-sm" />
+        <DialogPrimitive.Content asChild>
           <motion.div
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
-            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
-            transition={{ type: "spring", stiffness: 260, damping: 26 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50"
+            initial={reduceMotion ? false : { opacity: 0, scale: 0.97, y: -8, x: "-50%" }}
+            animate={{ opacity: 1, scale: 1, y: 0, x: "-50%" }}
+            transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 350, damping: 34 }}
+            className="fixed top-[10%] left-1/2 z-50 flex w-[92vw] max-w-[640px] max-h-[80dvh] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-xl"
           >
-            <Button
-              onClick={() => setIsOpen(true)}
-              className="rounded-full shadow-lg bg-card border border-border hover:border-primary/50 hover:bg-accent transition-all px-6 h-12 text-foreground flex items-center gap-3"
-            >
-              <Sparkles className="w-4 h-4 text-primary" />
-              <span className="font-medium">Ask AI</span>
-              <kbd className="hidden sm:inline-flex items-center gap-1 bg-muted px-2 py-0.5 rounded text-[10px] font-mono text-muted-foreground ml-2">
-                <span className="text-[12px]">⌘</span> K
-              </kbd>
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {isOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              onClick={() => setIsOpen(false)}
-              className="fixed inset-0 bg-foreground/20 backdrop-blur-sm z-40"
-            />
-            <motion.div
-              initial={reduceMotion ? { opacity: 0, x: "-50%" } : { opacity: 0, scale: 0.95, y: -20, x: "-50%" }}
-              animate={reduceMotion ? { opacity: 1, x: "-50%" } : { opacity: 1, scale: 1, y: 0, x: "-50%" }}
-              exit={reduceMotion ? { opacity: 0, x: "-50%" } : { opacity: 0, scale: 0.95, y: 10, x: "-50%" }}
-              transition={{ type: "spring", stiffness: 300, damping: 28 }}
-              className="fixed top-[12%] left-1/2 w-[90vw] max-w-[640px] max-h-[76vh] bg-card text-card-foreground rounded-[24px] border border-border shadow-xl z-50 flex flex-col overflow-hidden"
-            >
               <div className="p-4 flex items-center gap-3 border-b border-border">
                 <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-foreground leading-tight">Flow-sync AI</p>
-                  <p className="text-xs text-muted-foreground">
+                  <DialogPrimitive.Title className="font-semibold text-foreground leading-tight">Flow-sync AI</DialogPrimitive.Title>
+                  <DialogPrimitive.Description className="text-xs text-muted-foreground">
                     {mode === "local-demo" ? "Demo · workspace data" : "Model connected"}
-                  </p>
+                  </DialogPrimitive.Description>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsOpen(false)}
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground rounded-full hover:bg-muted"
-                >
-                  <X className="w-4 h-4" />
-                </Button>
+                <DialogPrimitive.Close asChild>
+                  <Button variant="ghost" size="icon" aria-label="Close AI assistant" className="h-9 w-9 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted">
+                    <X className="w-4 h-4" />
+                  </Button>
+                </DialogPrimitive.Close>
               </div>
 
               <ScrollArea className="flex-1 min-h-0">
@@ -389,10 +360,9 @@ export default function GlobalAIAssistant() {
                   <Send className="w-4 h-4" />
                 </Button>
               </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-    </>
+          </motion.div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

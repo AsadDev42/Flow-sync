@@ -118,7 +118,14 @@ function MyPayslips({
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function Payroll() {
-  const { activeWorkspace, userProfile, userRole, teamMembers } = useWorkspace();
+  const workspace = useWorkspace();
+  // Never carry an open run, sensitive dialog or pending detail selection into
+  // a different workspace or identity. The server still owns authorization.
+  const viewKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole]);
+  return <PayrollWorkspace key={viewKey} {...workspace} />;
+}
+
+function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }: ReturnType<typeof useWorkspace>) {
   const reduceMotion = useReducedMotion();
   const myId = userProfile?.id;
   const workspaceId = activeWorkspace?.id;
@@ -137,6 +144,7 @@ export default function Payroll() {
   const [viewPayslip, setViewPayslip] = useState<Payslip | null>(null);
 
   // Runs
+  const [payrollTab, setPayrollTab] = useState("profiles");
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const [runItems, setRunItems] = useState<PayrollItem[]>([]);
   const [runPayslips, setRunPayslips] = useState<Payslip[]>([]);
@@ -220,6 +228,7 @@ export default function Payroll() {
   }, []);
 
   const openRun = (run: PayrollRun) => {
+    setPayrollTab("runs");
     setSelectedRun(run);
     setRunItems([]);
     setRunPayslips([]);
@@ -517,7 +526,7 @@ export default function Payroll() {
       {loading ? (
         loadingSkeleton
       ) : (
-        <Tabs defaultValue="profiles" className="space-y-4">
+        <Tabs value={payrollTab} onValueChange={setPayrollTab} className="space-y-4">
           <TabsList className="h-auto flex-wrap gap-1">
             <TabsTrigger value="profiles">Pay Profiles</TabsTrigger>
             <TabsTrigger value="runs">Payroll Runs</TabsTrigger>

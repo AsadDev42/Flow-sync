@@ -572,7 +572,7 @@ export default function Projects() {
   );
 
   const renderGrid = (list: Project[], offset = 0) => (
-    <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
       {list.map((project, i) => (
         <ProjectCard
           key={project.id}
@@ -645,7 +645,7 @@ export default function Projects() {
       </div>
 
       {loading ? (
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
           {[0, 1, 2].map((i) => (
             <div key={i} className="space-y-4 rounded-xl border border-border p-6">
               <Skeleton className="h-5 w-24" />
