@@ -5,13 +5,37 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from smoke_channel_threads import exercise as channel_thread
 from smoke_dashboard_guide import exercise as dashboard_guide
 from smoke_task_templates import verify as task_template
 from smoke_timesheet_ui import exercise as weekly_timesheet
 from smoke_workflows import Handler, exercise as project_review
+
+
+def notifications_from_header(browser, base, width):
+    with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
+        page = context.new_page()
+        page.goto(base + "dashboard")
+        nav = page.get_by_role("navigation", name="Workspace pages")
+        if width < 1024:
+            page.get_by_role("button", name="Open workspace navigation").click()
+        expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
+        expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
+        if width < 1024:
+            page.keyboard.press("Escape")
+            expect(nav).to_be_hidden()
+        else:
+            page.get_by_role("button", name="Collapse sidebar").click()
+            expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
+            expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
+
+        page.get_by_role("button", name="Notifications", exact=True).click()
+        page.get_by_role("button", name="View All Notifications", exact=True).click()
+        expect(page).to_have_url(base + "notifications")
+        expect(page.get_by_role("heading", name="Notifications", exact=True, level=1)).to_be_visible()
+        print(f"{width}px: no sidebar Inbox; header bell still opens Notifications", flush=True)
 
 
 def main():
@@ -33,6 +57,7 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 for width in args.widths:
+                    notifications_from_header(browser, base, width)
                     dashboard_guide(browser, base, width, "Member")
                     task_template(browser, base, width)
                     channel_thread(browser, base, width)

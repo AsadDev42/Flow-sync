@@ -254,7 +254,6 @@ export default function Layout() {
               key={item.href}
               to={item.href}
               aria-label={compact ? item.title : undefined}
-              aria-description={path === "/notifications" && notifications.length > 0 ? "Unread notifications" : undefined}
               aria-current={isActive ? "page" : undefined}
               onClick={() => {
                 setMobileNavOpen(false);
@@ -272,9 +271,6 @@ export default function Layout() {
               {!compact && <span className="flex-1">{item.title}</span>}
               {path === "/reminders" && remindersCount > 0 && (
                 <Badge aria-hidden="true" variant="secondary" className={navBadgeClass(compact)}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
-              )}
-              {path === "/notifications" && notifications.length > 0 && (
-                <span aria-hidden="true" className={compact ? "absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" : "h-2 w-2 rounded-full bg-primary"} />
               )}
               {isActive && (
                 <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-full" />

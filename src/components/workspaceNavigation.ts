@@ -1,5 +1,5 @@
 import {
-  Bell, BellRing, BookOpen, Bot, Calendar, CalendarOff, CheckSquare, CreditCard, FileText, FolderKanban,
+  BellRing, BookOpen, Bot, Calendar, CalendarOff, CheckSquare, CreditCard, FileText, FolderKanban,
   Hash, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Users, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
@@ -9,7 +9,6 @@ type Item = { title: string; href: string; icon: LucideIcon };
 type Group = { title: string; items: Item[] };
 const items = {
   home: { title: "Home", href: "/dashboard", icon: LayoutDashboard },
-  inbox: { title: "Inbox", href: "/notifications", icon: Bell },
   projects: { title: "Projects", href: "/projects", icon: FolderKanban },
   board: { title: "Project board", href: "/kanban", icon: CheckSquare },
   tasks: { title: "Tasks", href: "/tasks", icon: ListTodo },
@@ -38,7 +37,6 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
   // Guests already have their own Notifications via the header. Do not add a
   // Dashboard shortcut for them; retain the former shared sidebar scope.
   if (role === "Client") return [
-    { title: "Start", items: [items.inbox] },
     { title: "Shared work", items: [items.projects, items.board] },
     { title: "Chat", items: [items.messages] },
     { title: "Knowledge", items: [items.files] },
@@ -47,7 +45,7 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
   const admin = role === "Super Admin" || role === "Owner" || role === "Admin";
   const manager = role === "Manager" || role === "Team Lead";
   return [
-    { title: "Start", items: [items.home, items.inbox] },
+    { title: "Start", items: [items.home] },
     { title: role === "Member" ? "My work" : "Team work", items: role === "Member"
       ? [items.myTasks, items.projects, items.board]
       : [items.projects, items.tasks, items.board] },
