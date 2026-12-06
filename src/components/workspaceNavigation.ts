@@ -39,21 +39,20 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
   if (role === "Client") return [
     { title: "Shared work", items: [items.projects, items.board] },
     { title: "Chat", items: [items.messages] },
+    { title: "Schedule", items: [items.calendar] },
     { title: "Knowledge", items: [items.files] },
-    { title: "My day", items: [items.calendar] },
   ];
   const admin = role === "Super Admin" || role === "Owner" || role === "Admin";
-  const manager = role === "Manager" || role === "Team Lead";
   return [
     { title: "Start", items: [items.home] },
     { title: role === "Member" ? "My work" : "Team work", items: role === "Member"
       ? [items.myTasks, items.projects, items.board]
       : [items.projects, items.tasks, items.board] },
     { title: "Chat", items: [items.channels, items.messages] },
-    { title: "My day", items: [items.calendar, items.reminders, items.time, ...(!admin && !manager ? [items.leave, items.myPayslips] : [])] },
-    { title: "Knowledge", items: [items.sops, items.files, items.recording] },
-    { title: "Operations", items: admin ? [items.leave, items.payroll, items.reports]
-      : manager ? [items.leave, items.reports, items.myPayslips] : [items.reports] },
-    { title: admin ? "Administration" : "Workspace", items: [items.team, items.settings, items.integrations, items.billing, items.assistant] },
+    { title: "Schedule", items: [items.calendar, items.reminders] },
+    { title: "Knowledge and tools", items: [items.sops, items.files, items.recording, items.assistant] },
+    { title: "Time and reports", items: [items.time, items.reports] },
+    { title: "People and pay", items: [items.team, items.leave, admin ? items.payroll : items.myPayslips] },
+    { title: "Workspace setup", items: [items.integrations, items.billing, items.settings] },
   ];
 }

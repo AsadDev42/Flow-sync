@@ -11,6 +11,8 @@ from smoke_chat_sidebar import exercise as chat_rail
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_workspace_rail import verify as workspace_rail
+from smoke_settings_layout import verify as settings_layout
+from smoke_settings_general_polish import verify as settings_general
 from smoke_quick_find_header import check as quick_find_header
 from smoke_reports_date_range import check as reports_date_range
 from smoke_project_task_create import exercise as project_task_create
@@ -68,6 +70,8 @@ def main():
                 workspace_rail(browser, base)
                 for width in args.widths:
                     notifications_from_header(browser, base, width)
+                    settings_layout(browser, base, width)
+                    settings_general(browser, base, width, "dark" if width < 1024 else "light")
                     with browser.new_context(viewport={"width": width, "height": 850}, timezone_id="UTC", reduced_motion="reduce") as report_context:
                         reports_date_range(report_context.new_page(), base, width)
                     project_task_create(browser, base, width)

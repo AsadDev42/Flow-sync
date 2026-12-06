@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
+import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap, Building2, CircleUserRound, Globe2, Palette, Shield, ShieldCheck, UsersRound } from "lucide-react";
 import { useWorkspace, type TeamMember } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
@@ -23,7 +23,30 @@ import { profileAssetPath, workspaceAssetPath, uniqueFileName } from "@/lib/stor
 import { backendMode } from "@/lib/backend";
 import { settingsAccess } from "./settingsAccess";
 
-const SETTINGS_TABS = ["general", "workspace", "profile", "team", "permissions", "integrations", "appearance", "region", "security"];
+const SETTINGS_SECTIONS = [
+  { value: "general", label: "General", icon: Settings2 },
+  { value: "workspace", label: "Workspace", icon: Building2 },
+  { value: "profile", label: "My Profile", icon: CircleUserRound },
+  { value: "team", label: "Team Directory", icon: UsersRound },
+  { value: "permissions", label: "Roles & Permissions", icon: ShieldCheck },
+  { value: "integrations", label: "Integrations", icon: Link },
+  { value: "appearance", label: "Appearance", icon: Palette },
+  { value: "region", label: "Language & Region", icon: Globe2 },
+  { value: "security", label: "Security", icon: Shield },
+] as const;
+const SETTINGS_TABS: readonly string[] = SETTINGS_SECTIONS.map(({ value }) => value);
+
+function useWideSettingsNav() {
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1280px)");
+    const update = () => setWide(query.matches);
+    query.addEventListener("change", update);
+    update();
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return wide;
+}
 
 export default function Settings() {
   const workspace = useWorkspace();
@@ -31,6 +54,7 @@ export default function Settings() {
 }
 
 function WorkspaceSettings() {
+  const wideNav = useWideSettingsNav();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") ?? "general";
   const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
@@ -401,7 +425,7 @@ function WorkspaceSettings() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
+    <div className="mx-auto w-full min-w-0 max-w-[85rem] space-y-5 sm:space-y-6">
       <Dialog open={showColorSuggestion} onOpenChange={setShowColorSuggestion}>
         <DialogContent className="sm:max-w-[550px]">
           <DialogHeader>
@@ -542,106 +566,108 @@ function WorkspaceSettings() {
         </DialogContent>
       </Dialog>
 
-      <div>
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">{activeTab === "team" ? "Team directory" : "Settings"}</h1>
-        <p className="text-muted-foreground">{activeTab === "team" ? "Find teammates, review workspace access, and manage invitations." : "Manage your profile, workspace preferences, and access."}</p>
-      </div>
-
+      <header className="space-y-1.5">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{activeTab === "team" ? "Team directory" : "Settings"}</h1>
+        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">{activeTab === "team" ? "Find teammates, review workspace access, and manage invitations." : "Manage your profile, workspace preferences, and access."}</p>
+      </header>
 
       {directoryState === "loading" && <p role="status" className="text-sm text-muted-foreground">Checking workspace permissions…</p>}
       {directoryState === "error" && <div className="mb-4 flex flex-wrap items-center gap-2">
         <p role="alert" className="text-sm text-muted-foreground">Couldn’t verify this workspace’s membership.</p>
         <Button variant="outline" size="sm" onClick={() => setDirectoryAttempt(value => value + 1)}>Retry</Button>
       </div>}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="bg-card border border-border mb-8 flex-wrap h-auto p-1 gap-1">
-          {permittedTab("general") && <TabsTrigger value="general">General</TabsTrigger>}
-          {permittedTab("workspace") && <TabsTrigger value="workspace">Workspace</TabsTrigger>}
-          <TabsTrigger value="profile">My Profile</TabsTrigger>
-          <TabsTrigger value="team">Team Directory</TabsTrigger>
-          {permittedTab("permissions") && <TabsTrigger value="permissions">Roles & Permissions</TabsTrigger>}
-          <TabsTrigger value="integrations">Integrations</TabsTrigger>
-          {permittedTab("appearance") && <TabsTrigger value="appearance">Appearance</TabsTrigger>}
-          <TabsTrigger value="region">Language & Region</TabsTrigger>
-          <TabsTrigger value="security">Security</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={setActiveTab} orientation={wideNav ? "vertical" : "horizontal"}
+        className="grid w-full min-w-0 gap-4 xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-6">
+        <TabsList aria-label="Settings sections"
+          className="flex h-auto w-full flex-wrap justify-start gap-1 bg-card/70 p-1.5 xl:sticky xl:top-3 xl:flex-col xl:flex-nowrap xl:items-stretch xl:self-start">
+          {SETTINGS_SECTIONS.filter(({ value }) => permittedTab(value)).map(({ value, label, icon: Icon }) => (
+            <TabsTrigger key={value} value={value}
+              className="min-h-10 max-w-full gap-2 whitespace-normal text-left hover:bg-muted/40 dark:data-[state=active]:bg-primary/15 dark:data-[state=active]:text-primary xl:justify-start">
+              <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />
+              {label}
+            </TabsTrigger>
+          ))}
         </TabsList>
-
-        {permittedTab("general") && <TabsContent value="general" className="space-y-6">
-          <Card className="p-6 glass-panel space-y-6">
-            <div>
-              <h3 className="text-lg font-medium text-foreground mb-4">Workspace Details</h3>
-              <div className="grid gap-4 max-w-md">
-                <div className="space-y-2">
-                  <Label>Workspace Name</Label>
-                  <Input value={localName} onChange={(e) => setLocalName(e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">Workspace web address</p>
-                  <p className="text-sm text-muted-foreground">Workspaces open inside FlowSync. Custom workspace addresses aren’t available.</p>
-                </div>
+        <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
+        {permittedTab("general") && <TabsContent value="general" className="space-y-5">
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+            <Card className="min-w-0 space-y-5 p-4 sm:p-6">
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold text-foreground">Workspace Details</h2>
+                <p className="text-sm text-muted-foreground">Set how teammates recognize this workspace.</p>
               </div>
-            </div>
+              <div className="space-y-2">
+                <Label htmlFor="general-workspace-name">Workspace Name</Label>
+                <Input id="general-workspace-name" value={localName} onChange={(e) => setLocalName(e.target.value)} />
+              </div>
+              <div className="space-y-1 rounded-lg bg-muted/30 p-3">
+                <p className="text-sm font-medium text-foreground">Workspace web address</p>
+                <p className="text-sm text-muted-foreground">Workspaces open inside FlowSync. Custom workspace addresses aren’t available.</p>
+              </div>
+            </Card>
 
-            <div className="pt-6 border-t border-border/50">
-              <h3 className="text-lg font-medium text-foreground mb-4">Branding</h3>
-              <div className="flex items-center gap-6">
+            <Card className="min-w-0 space-y-5 p-4 sm:p-6">
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold text-foreground">Branding</h2>
+                <p className="text-sm text-muted-foreground">Customize the workspace logo and primary color.</p>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-4">
                 {activeWorkspace.logoUrl ? (
-                  <img src={activeWorkspace.logoUrl} alt="Logo" className="w-20 h-20 rounded-xl object-cover shadow-lg bg-white" />
+                  <img src={activeWorkspace.logoUrl} alt="Logo" className="size-16 shrink-0 rounded-xl border border-border bg-white object-cover" />
                 ) : (
-                  <div className="w-20 h-20 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-bold text-2xl shadow-lg">
+                  <div className="flex size-16 shrink-0 items-center justify-center rounded-xl border border-border bg-primary/10 text-lg font-semibold text-primary">
                     {activeWorkspace.name?.substring(0, 2).toUpperCase() || 'W'}
                   </div>
                 )}
-                <div className="space-y-2">
+                <div className="min-w-0 flex-1 basis-36 space-y-2">
                   <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg, image/png, image/webp" onChange={handleLogoUpload} />
-                  <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={isUploadingLogo} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5 text-foreground">
+                  <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} disabled={isUploadingLogo}>
                     {isUploadingLogo ? "Uploading..." : "Upload Logo"}
                   </Button>
                   <p className="text-xs text-muted-foreground">Recommended size: 256x256px. Max 2MB.</p>
                 </div>
               </div>
-            </div>
-
-            <div className="pt-6 border-t border-border/50">
-              <h3 className="text-lg font-medium text-foreground mb-4">Workspace Colors</h3>
-              <div className="grid gap-4 max-w-md">
-                <div className="space-y-2">
-                  <Label>Primary Brand Color</Label>
-                  <div className="flex flex-wrap gap-3 items-center">
+              <div className="space-y-2.5 border-t border-border/60 pt-4">
+                <h3 className="text-sm font-semibold text-foreground">Workspace Colors</h3>
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-sm text-muted-foreground">Primary Brand Color</legend>
+                  <div className="flex flex-wrap items-center gap-2.5">
                     {['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-orange-500', 'bg-rose-500', 'bg-slate-900'].map((color) => (
-                      <button 
+                      <button
                         key={color} type="button" aria-label={`Use ${color.split("-")[1]} primary color`} aria-pressed={localBrandColor === color}
                         onClick={() => setLocalBrandColor(color)}
-                        className={`w-8 h-8 rounded-full ${color} ${localBrandColor === color ? 'ring-2 ring-offset-2 ring-primary' : ''}`} 
+                        className={`size-8 rounded-full border border-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${color} ${localBrandColor === color ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`}
                       />
                     ))}
-                    <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                      <input 
-                        type="color" 
+                    <label className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 text-xs font-medium text-foreground focus-within:ring-2 focus-within:ring-ring ${localBrandColor.startsWith('#') ? 'bg-primary/10' : 'bg-background'}`}>
+                      <input
+                        type="color"
                         aria-label="Custom primary color" value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}
                         onChange={(e) => setLocalBrandColor(e.target.value)}
-                        className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
+                        className="size-5 shrink-0 cursor-pointer border-0 bg-transparent p-0"
                       />
-                    </div>
-                    {localBrandColor.startsWith('#') && (
-                      <div className="ml-2 text-xs font-mono text-muted-foreground uppercase">{localBrandColor}</div>
-                    )}
+                      <span className={localBrandColor.startsWith('#') ? 'font-mono uppercase' : undefined}>{localBrandColor.startsWith('#') ? localBrandColor : "Custom"}</span>
+                    </label>
                   </div>
-                </div>
+                </fieldset>
               </div>
-            </div>
+            </Card>
+          </div>
 
-            <div className="pt-6 border-t border-border/50">
-              <Button onClick={handleSaveWorkspace} className="bg-primary hover:bg-primary/90 text-white">Save Changes</Button>
-            </div>
-          </Card>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/70 px-1 py-3">
+            <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
+            <Button type="button" onClick={handleSaveWorkspace} className="w-full sm:ml-auto sm:w-auto">Save Changes</Button>
+          </div>
 
-          <Card className="p-6 bg-red-500/5 border-red-500/20 backdrop-blur-sm">
-            <h3 className="text-lg font-medium text-foreground mb-2">Danger Zone</h3>
-            <p className="text-sm text-muted-foreground mb-4">Permanently delete this workspace and all its data. This action cannot be undone.</p>
+          <Card className="flex flex-wrap items-center justify-between gap-4 border-border/80 p-4 sm:p-6">
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-sm font-semibold text-foreground">Danger Zone</h2>
+              <p className="text-sm text-muted-foreground">Permanently delete this workspace and all its data. This action cannot be undone.</p>
+            </div>
             <Button
-              variant="destructive"
-              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground dark:bg-red-500 dark:hover:bg-red-600 dark:text-white"
+              type="button"
+              variant="outline"
+              className="shrink-0 border-destructive/35 text-destructive hover:border-destructive hover:bg-destructive/10 hover:text-destructive dark:text-red-300 dark:hover:text-red-200"
               disabled={!isOwner}
               onClick={() => {
                 if (!isOwner) return;
@@ -1611,6 +1637,7 @@ function WorkspaceSettings() {
             </div>
           </Card>
         </TabsContent>
+        </div>
       </Tabs>
       
       <AlertDialog open={!!transferTarget} onOpenChange={open => { if (!open && !transferring) setTransferTarget(null); }}>
