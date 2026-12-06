@@ -1,3 +1,5 @@
+import { MessageTaskDialog } from "@/components/MessageTaskDialog";
+import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
@@ -220,7 +222,9 @@ export default function Channels() {
         .insert([{
           workspace_id: activeWorkspace.id,
           name: newChannelName.toLowerCase().replace(/\s+/g, '-'),
-          description: null
+          description: null,
+          is_private: false,
+          is_direct: false,
         }])
         .select()
         .single();
@@ -321,6 +325,7 @@ export default function Channels() {
   const [attachments, setAttachments] = useState<{name: string, type: 'file' | 'image', url: string, path?: string}[]>([]);
   const [replyingTo, setReplyingTo] = useState<any>(null);
   const [editingMessage, setEditingMessage] = useState<any>(null);
+  const [taskSource, setTaskSource] = useState<MessageTaskSource | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<any>(null);
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused' | 'preview'>('idle');
   const [recordingTime, setRecordingTime] = useState(0);
@@ -813,12 +818,15 @@ export default function Channels() {
                           </PopoverContent>
                         </Popover>
                         <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
-                        <DropdownMenu>
+                        <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
+                            <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
                             <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
+                              setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "channel", scope: activeChat.is_private === false && activeChat.is_direct === false ? "shared" : "personal" });
+                            }}>Create task</DropdownMenuItem>}
                             <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                               {msg.is_pinned ? "Unpin Message" : "Pin Message"}
                             </DropdownMenuItem>
@@ -1085,6 +1093,7 @@ export default function Channels() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {taskSource && <MessageTaskDialog key={taskSource.messageId} source={taskSource} onClose={() => setTaskSource(null)} />}
       <AlertDialog open={!!messageToDelete} onOpenChange={(open) => !open && setMessageToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>

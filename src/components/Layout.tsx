@@ -1,6 +1,8 @@
+import { notificationDestination } from "@/components/notifications/notificationRouting";
+import RoleGuideDialog from "@/components/RoleGuideDialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -49,7 +51,7 @@ const systemItems = [
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 
-import { db } from "@/lib/backend";
+import { backendMode, db } from "@/lib/backend";
 import { db as repoDb } from "@/lib/db";
 import { saveRecording } from "@/lib/recordings";
 import { reminderBucket } from "./reminders/reminderUtils";
@@ -65,7 +67,7 @@ export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
-  const { userRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
+  const { userRole, setUserRole, userProfile, workspaces, activeWorkspace, setActiveWorkspace, addWorkspace, isLoadingWorkspaces, setSelectedProjectId } = useWorkspace();
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -73,64 +75,55 @@ export default function Layout() {
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
 
+  const [notificationMenuOpen, setNotificationMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [remindersCount, setRemindersCount] = useState(0);
-  const [currentUser, setCurrentUser] = useState<any>(() => ({
-    id: userProfile?.id || 'usr_asad_01',
-    email: userProfile?.email || 'pixel2tech42@gmail.com',
-    user_metadata: { full_name: userProfile?.name || 'Asad Farooq' }
-  }));
+  const [currentUser, setCurrentUser] = useState<any>(null);
+  const notificationWorkspace = activeWorkspace?.id;
+  const notificationUser = currentUser?.id;
+  const notificationScope = `${notificationWorkspace || ""}:${notificationUser || ""}`;
+  const currentNotificationScope = useRef(notificationScope);
+  currentNotificationScope.current = notificationScope;
 
   useEffect(() => {
+    let active = true;
     db.auth.getUser().then(({ data: { user } }) => {
-      if (user) {
-        setCurrentUser(user);
-      } else {
-        setCurrentUser({
-          id: userProfile?.id || 'usr_asad_01',
-          email: userProfile?.email || 'pixel2tech42@gmail.com',
-          user_metadata: { full_name: userProfile?.name || 'Asad Farooq' }
-        });
-      }
-    });
-  }, [userProfile]);
+      if (active) setCurrentUser(user ?? null);
+    }).catch(() => { if (active) setCurrentUser(null); });
+    return () => { active = false; };
+  }, [userProfile?.id]);
 
   useEffect(() => {
-    if (!activeWorkspace || !currentUser) return;
-    
+    setNotifications([]);
+    setNotificationMenuOpen(false);
+    if (!notificationWorkspace || !notificationUser) return;
+    let active = true;
     const fetchNotifications = async () => {
       try {
-        const { data, error } = await db          .from('notifications')
-          .select('*')
-          .eq('workspace_id', activeWorkspace.id)
-          .eq('user_id', currentUser.id)
-          .eq('is_read', false)
-          .order('created_at', { ascending: false });
-          
+        const { data, error } = await db.from("notifications")
+          .select("id, type, title, content, link, created_at, is_read")
+          .eq("workspace_id", notificationWorkspace)
+          .eq("user_id", notificationUser)
+          .eq("is_read", false)
+          .order("created_at", { ascending: false })
+          .limit(30);
         if (error) throw error;
-        setNotifications(data || []);
-      } catch (err) {
-        console.error("Failed to fetch notifications", err);
+        if (active) setNotifications(data || []);
+      } catch (error) {
+        console.error("Failed to fetch notifications", error);
       }
     };
-    
-    fetchNotifications();
-    
-    const subscription = db      .channel(`public:notifications:workspace_id=eq.${activeWorkspace.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
-        setNotifications(prev => [payload.new, ...prev]);
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${currentUser.id}` }, payload => {
-        if (payload.new.is_read) {
-          setNotifications(prev => prev.filter(n => n.id !== payload.new.id));
-        }
-      })
-      .subscribe();
-
+    void fetchNotifications();
+    const subscription = db.channel(`notifications:${notificationWorkspace}:${notificationUser}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${notificationUser}` }, (payload: any) => {
+        const row = payload?.eventType === "DELETE" ? payload?.old : payload?.new;
+        if (!row?.workspace_id || row.workspace_id === notificationWorkspace) void fetchNotifications();
+      }).subscribe();
     return () => {
+      active = false;
       db.removeChannel(subscription);
     };
-  }, [activeWorkspace, currentUser]);
+  }, [notificationWorkspace, notificationUser]);
 
   useEffect(() => {
     if (!activeWorkspace || !currentUser) return;
@@ -176,14 +169,20 @@ export default function Layout() {
     }
   };
 
-  const handleMarkRead = async (id: string, link?: string) => {
+  const handleMarkRead = async (notification: { id: string; type?: unknown; link?: unknown }) => {
+    if (!notificationWorkspace || !notificationUser) return;
     try {
-      await (repoDb as any).notifications.markRead(id);
-      setNotifications(prev => prev.filter(n => n.id !== id));
-      if (link) navigate(link);
-    } catch (err: any) {
-      console.error(err);
-      toast({ variant: "destructive", title: "Failed to mark notification as read", description: err?.message || "Please try again." });
+      const read = await repoDb.notifications.markRead(notification.id, notificationWorkspace, notificationUser);
+      if (currentNotificationScope.current !== notificationScope) return;
+      if (!read?.is_read) throw new Error("This notification is no longer available.");
+      setNotifications((prev) => prev.filter((row) => row.id !== notification.id));
+      const destination = notificationDestination(notification);
+      if (destination) {
+        setNotificationMenuOpen(false);
+        navigate(destination);
+      }
+    } catch (error) {
+      toast({ variant: "destructive", title: "Could not open notification", description: error instanceof Error ? error.message : "Please try again." });
     }
   };
 
@@ -244,14 +243,21 @@ export default function Layout() {
   });
 
   const commsPaths = new Set(["/channels", "/messages"]);
-  const operationsPaths = new Set(["/leave", "/payroll", "/time-tracker", "/reports", "/billing"]);
-  const toolsPaths = new Set(["/calendar", "/reminders", "/files", "/sops", "/video-recording", "/ai"]);
+  const operationsPaths = new Set(["/leave", "/payroll", "/time-tracker", "/reports"]);
+  const knowledgePaths = new Set(["/files", "/sops", "/video-recording"]);
+  const toolsPaths = new Set(["/calendar", "/reminders", "/ai"]);
+  const adminRole = ["Super Admin", "Owner", "Admin"].includes(userRole);
+  const workItems = [...filteredWorkspaceItems].sort((a, b) => {
+    const order = userRole === "Member" ? ["/dashboard", "/tasks", "/projects", "/kanban"] : ["/dashboard", "/projects", "/tasks", "/kanban"];
+    return order.indexOf(a.href) - order.indexOf(b.href);
+  }).map((item) => userRole === "Member" && item.href === "/tasks" ? { ...item, href: "/tasks?scope=mine", title: "My Tasks" } : item);
   const navGroups = [
-    { title: "Work", items: filteredWorkspaceItems },
-    { title: "Conversations", items: filteredCollaborationItems.filter((item) => commsPaths.has(item.href)) },
-    { title: "Workspace tools", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => toolsPaths.has(item.href)) },
+    { title: userRole === "Member" ? "My work" : "Work", items: workItems },
+    { title: "Chat", items: filteredCollaborationItems.filter((item) => commsPaths.has(item.href)) },
+    { title: "Knowledge & files", items: filteredCollaborationItems.filter((item) => knowledgePaths.has(item.href)) },
+    { title: "Daily tools", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => toolsPaths.has(item.href)) },
     { title: "Operations", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => operationsPaths.has(item.href)) },
-    { title: "Administration", items: filteredSystemItems.filter((item) => !operationsPaths.has(item.href) && !toolsPaths.has(item.href)) },
+    { title: adminRole ? "Administration" : "Settings & workspace", items: filteredSystemItems.filter((item) => !operationsPaths.has(item.href) && !toolsPaths.has(item.href)) },
   ];
 
   const NavGroup = ({ title, items }: { title: string, items: any[] }) => (
@@ -260,8 +266,10 @@ export default function Layout() {
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
           const [path, search] = item.href.split("?");
-          const onTeam = location.pathname === "/settings" && new URLSearchParams(location.search).get("tab") === "team";
-          const isActive = location.pathname === path && (search ? onTeam : path !== "/settings" || !onTeam);
+          const currentParams = new URLSearchParams(location.search);
+          const onTeam = location.pathname === "/settings" && currentParams.get("tab") === "team";
+          const queryMatches = !search || [...new URLSearchParams(search)].every(([key, value]) => currentParams.get(key) === value);
+          const isActive = location.pathname === path && queryMatches && (path !== "/settings" || !!search || !onTeam);
           return (
             <Link
               key={item.href}
@@ -394,13 +402,17 @@ export default function Layout() {
         {activeWorkspace?.logoUrl && (
           <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
         )}
-        <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'Flow-sync'}</h2>
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-bold text-foreground" title={activeWorkspace?.name}>{activeWorkspace?.name || "FlowSync"}</h2>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</p>
+        </div>
       </div>
       <ScrollArea className="flex-1 py-4">
         <nav aria-label="Workspace pages">
           {navGroups.filter((group) => group.items.length > 0).map((group) => <NavGroup key={group.title} title={group.title} items={group.items} />)}
         </nav>
       </ScrollArea>
+      <div className="border-t border-border p-2"><RoleGuideDialog role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? setUserRole : undefined} /></div>
     </div>
   );
 
@@ -508,7 +520,7 @@ export default function Layout() {
             {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
           </Button>
 
-          <Popover>
+          <Popover open={notificationMenuOpen} onOpenChange={setNotificationMenuOpen}>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-accent hover:bg-accent/10">
                 <Bell className="w-5 h-5 text-muted-foreground" />
@@ -517,20 +529,21 @@ export default function Layout() {
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-0">
+            <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-0">
               <div className="p-4 border-b border-border/50 flex items-center justify-between">
                 <h3 className="font-semibold text-foreground">Notifications</h3>
                 {notifications.length > 0 && (
-                  <Badge variant="secondary" className="bg-accent/10 text-accent">{notifications.length} New</Badge>
+                  <Badge variant="secondary" className="bg-accent/10 text-accent">{notifications.length === 30 ? "30+" : notifications.length} New</Badge>
                 )}
               </div>
               <ScrollArea className="h-80">
                 <div className="p-2 space-y-1">
                   {notifications.length > 0 ? notifications.map((notif) => (
-                    <div 
-                      key={notif.id} 
-                      onClick={() => handleMarkRead(notif.id, notif.link)}
-                      className="flex gap-3 p-3 rounded-lg hover:bg-slate-50 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                    <button
+                      type="button"
+                      key={notif.id}
+                      onClick={() => void handleMarkRead(notif)}
+                      className="flex w-full gap-3 rounded-lg p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className={`mt-0.5 text-accent`}>
                         <Bell className="w-4 h-4" />
@@ -540,7 +553,7 @@ export default function Layout() {
                         <p className="text-xs text-muted-foreground line-clamp-1">{notif.content}</p>
                         <p className="text-[10px] text-muted-foreground mt-1">{new Date(notif.created_at).toLocaleString()}</p>
                       </div>
-                    </div>
+                    </button>
                   )) : (
                     <div className="p-8 text-center text-muted-foreground text-sm">
                       No new notifications
@@ -552,7 +565,7 @@ export default function Layout() {
                 {notifications.length > 0 && (
                   <Button variant="ghost" className="w-full text-xs text-muted-foreground" onClick={handleMarkAllRead}>Mark all as read</Button>
                 )}
-                <Button variant="ghost" className="w-full text-sm text-accent" onClick={() => navigate('/notifications')}>
+                <Button variant="ghost" className="w-full text-sm text-accent" onClick={() => { setNotificationMenuOpen(false); navigate("/notifications"); }}>
                   View All Notifications
                 </Button>
               </div>

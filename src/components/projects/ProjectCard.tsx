@@ -38,6 +38,7 @@ export interface ProjectProgress {
 export interface ProjectCardProps {
   project: Project;
   clientName?: string;
+  managementAvailable?: boolean;
   progress: ProjectProgress;
   members: ProjectCardMember[];
   /** Stagger index for the mount animation. */
@@ -86,6 +87,7 @@ function formatDueDate(dueDate?: string) {
 export default function ProjectCard({
   project,
   clientName,
+  managementAvailable = true,
   progress,
   members,
   index = 0,
@@ -150,15 +152,16 @@ export default function ProjectCard({
                   <MoreHorizontal className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => onEdit(project)}>
+              <DropdownMenuContent align="end" className="w-52">
+                {!managementAvailable && <p className="px-2 py-1 text-xs text-muted-foreground">Project manager access required.</p>}
+                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onEdit(project)}>
                   <Pencil className="mr-2 h-4 w-4" /> Edit Project
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onDuplicate(project)}>
+                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onDuplicate(project)}>
                   <Copy className="mr-2 h-4 w-4" /> Duplicate
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => onArchive(project)}>
+                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onArchive(project)}>
                   {archived ? (
                     <>
                       <ArchiveRestore className="mr-2 h-4 w-4" /> Unarchive
@@ -169,7 +172,7 @@ export default function ProjectCard({
                     </>
                   )}
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => onDelete(project)}>
+                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!managementAvailable} onClick={() => onDelete(project)}>
                   <Trash2 className="mr-2 h-4 w-4" /> Delete
                 </DropdownMenuItem>
               </DropdownMenuContent>

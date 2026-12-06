@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -35,6 +36,7 @@ import LeaveBalanceCard from "@/components/leave/LeaveBalanceCard";
 import LeaveRequestRow from "@/components/leave/LeaveRequestRow";
 import ApplyLeaveDialog from "@/components/leave/ApplyLeaveDialog";
 import { LEAVE_COLORS, LEAVE_COLOR_KEYS, errMessage, type ReminderColorKey } from "@/components/leave/leaveUtils";
+import { canActOnLeaveRequest, leaveApprovalText } from "@/components/leave/leaveApprovalFlow";
 import { resolveReminderColorKey } from "@/components/reminders/reminderUtils";
 
 const ADMIN_ROLES = ["Super Admin", "Owner", "Admin"];
@@ -52,7 +54,13 @@ interface BalanceAdjustment {
 }
 
 export default function Leave() {
-  const { activeWorkspace, userProfile, userRole, teamMembers } = useWorkspace();
+  const workspace = useWorkspace();
+  const viewKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole]);
+  return <LeaveWorkspace key={viewKey} {...workspace} />;
+}
+
+function LeaveWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }: ReturnType<typeof useWorkspace>) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const myId = userProfile?.id;
   const workspaceId = activeWorkspace?.id;
   const isAdmin = ADMIN_ROLES.includes(userRole);
@@ -69,6 +77,7 @@ export default function Leave() {
   const [allRequests, setAllRequests] = useState<LeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
   const [applyOpen, setApplyOpen] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -121,6 +130,7 @@ export default function Leave() {
     if (!workspaceId || !myId) return;
     setLoading(true);
     setLoadError(null);
+    setQueueNotice(null);
     try {
       if (isAdmin) {
         // Idempotent: seeds the default leave types as real rows.
@@ -135,10 +145,38 @@ export default function Leave() {
       setMyBalances((balanceData ?? []) as LeaveBalanceSummary[]);
       setMyRequests((myReqData ?? []) as LeaveRequest[]);
 
-      if (canApproveRole || canSeeTeam) {
-        const all = await db.leaveRequests.list(workspaceId, {});
-        setAllRequests((all ?? []) as LeaveRequest[]);
+      // Reading your assigned queue does not require access to the whole
+      // workspace’s private requests. Team/owner visibility is separate.
+      setAllRequests([]);
+      if (isAdmin) {
+        try {
+          setAllRequests(await db.leaveRequests.list(workspaceId));
+          return;
+        } catch {
+          setQueueNotice("The workspace-wide queue is unavailable. You can still review requests assigned to you if they load below.");
+        }
       }
+      const [assigned, approved] = await Promise.allSettled([
+        db.leaveRequests.list(workspaceId, { approverId: myId }),
+        canSeeTeam && !isAdmin
+          ? db.leaveRequests.list(workspaceId, { status: "approved" })
+          : Promise.resolve([]),
+      ]);
+      const rows = new Map<string, LeaveRequest>();
+      if (approved.status === "fulfilled") {
+        for (const request of approved.value) {
+          rows.set(request.id, request.user_id === myId || request.approver_id === myId ? request : {
+            ...request, reason: null, decision_note: null, attachment_name: null, attachment_path: null,
+          });
+        }
+      }
+      if (assigned.status === "fulfilled") {
+        for (const request of assigned.value) rows.set(request.id, request);
+      }
+      if (assigned.status === "rejected" || approved.status === "rejected") {
+        setQueueNotice("Some requests could not be loaded. Your own requests are still available in My Leave.");
+      }
+      setAllRequests([...rows.values()]);
     } catch (err) {
       console.error(err);
       setLoadError(errMessage(err));
@@ -146,7 +184,7 @@ export default function Leave() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, myId, year, isAdmin, canApproveRole, canSeeTeam]);
+  }, [workspaceId, myId, year, isAdmin, canSeeTeam]);
 
   useEffect(() => {
     fetchAll();
@@ -155,16 +193,24 @@ export default function Leave() {
   // ── Approvals derivation ──────────────────────────────────────────────
   const pendingForMe = useMemo(
     () =>
-      allRequests.filter(
-        (r) => r.status === "pending" && (r.approver_id === myId || (isAdmin && r.user_id !== myId))
-      ),
+      allRequests.filter((request) => canActOnLeaveRequest(request, myId, isAdmin)),
     [allRequests, myId, isAdmin]
   );
-  const canSeeApprovals = canApproveRole || pendingForMe.length > 0;
+  const canSeeApprovals = canApproveRole || allRequests.some((r) => r.approver_id === myId && r.user_id !== myId);
+  const tab = searchParams.get("tab");
+  const activeTab = tab === "approvals" && canSeeApprovals ? "approvals"
+    : tab === "team" && canSeeTeam ? "team"
+    : tab === "policies" && isAdmin ? "policies" : "my";
+  const selectTab = (nextTab: string) => setSearchParams((previous) => {
+    const next = new URLSearchParams(previous);
+    if (nextTab === "my") next.delete("tab");
+    else next.set("tab", nextTab);
+    return next;
+  });
   const recentlyDecided = useMemo(
     () =>
       allRequests
-        .filter((r) => r.status !== "pending" && r.status !== "cancelled")
+        .filter((r) => r.user_id !== myId && r.status !== "pending" && r.status !== "cancelled")
         .filter((r) => isAdmin || r.decided_by === myId)
         .sort((a, b) => (b.decided_at ?? "").localeCompare(a.decided_at ?? ""))
         .slice(0, 10),
@@ -247,13 +293,14 @@ export default function Leave() {
   };
 
   const openDecision = (request: LeaveRequest, action: "approved" | "rejected") => {
+    if (!canActOnLeaveRequest(request, myId, isAdmin)) return;
     setDecision({ request, action });
     setDecisionNote("");
     setDecisionError(null);
   };
 
   const submitDecision = async () => {
-    if (!decision || !myId) return;
+    if (!decision || !myId || !canActOnLeaveRequest(decision.request, myId, isAdmin)) return;
     if (decision.action === "rejected" && !decisionNote.trim()) {
       setDecisionError("A comment is required when rejecting a request.");
       return;
@@ -447,7 +494,7 @@ export default function Leave() {
               ))}
             </SelectContent>
           </Select>
-          <Button onClick={() => setApplyOpen(true)} disabled={noTypes}>
+          <Button onClick={() => setApplyOpen(true)} disabled={loading || noTypes}>
             <CalendarOff className="w-4 h-4 mr-2" /> Apply for leave
           </Button>
         </div>
@@ -476,8 +523,8 @@ export default function Leave() {
           <p className="text-muted-foreground">Leave types have not been set up yet — ask a workspace admin.</p>
         </Card>
       ) : (
-        <Tabs defaultValue="my" className="space-y-4">
-          <TabsList>
+        <Tabs value={activeTab} onValueChange={selectTab} className="space-y-4">
+          <TabsList className="h-auto max-w-full flex-wrap gap-0.5">
             <TabsTrigger value="my">My Leave</TabsTrigger>
             {canSeeApprovals && (
               <TabsTrigger value="approvals">
@@ -493,8 +540,20 @@ export default function Leave() {
             {isAdmin && <TabsTrigger value="policies">Policies</TabsTrigger>}
           </TabsList>
 
+          {queueNotice && (canApproveRole || canSeeTeam || activeTab === "approvals") && (
+            <p className="rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground" role="status">{queueNotice}</p>
+          )}
+
           {/* ── My Leave ─────────────────────────────────────────────── */}
           <TabsContent value="my" className="space-y-6">
+            {tab === "approvals" && !canSeeApprovals && (
+              <p className="rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground">You don’t have any assigned reviews. Track your own requests under My Leave.</p>
+            )}
+            {pendingForMe.length > 0 && (
+              <Button variant="outline" size="sm" onClick={() => selectTab("approvals")}>
+                Review {pendingForMe.length} pending {pendingForMe.length === 1 ? "request" : "requests"}
+              </Button>
+            )}
             {myBalances.length === 0 ? (
               <Card className="p-8 text-center text-muted-foreground">
                 No leave balances for {year} yet.
@@ -520,6 +579,7 @@ export default function Leave() {
                       key={r.id}
                       request={r}
                       colorKey={colorOf(r.leave_type_id)}
+                      approvalText={leaveApprovalText(r)}
                       onCancel={() => handleCancel(r)}
                       cancelling={cancellingId === r.id}
                     />
@@ -533,7 +593,12 @@ export default function Leave() {
           {canSeeApprovals && (
             <TabsContent value="approvals" className="space-y-6">
               <div>
-                <h2 className="text-lg font-semibold text-foreground mb-3">Waiting for your decision</h2>
+                <h2 className="text-lg font-semibold text-foreground">Waiting for your decision</h2>
+                <p className="mb-3 mt-1 text-sm text-muted-foreground">
+                  {isAdmin
+                    ? "Review your assigned requests or help with a colleague’s pending request as a workspace admin. You can’t approve your own leave."
+                    : "Only requests assigned to you can be approved or rejected here."}
+                </p>
                 {pendingForMe.length === 0 ? (
                   <Card className="p-8 text-center text-muted-foreground">
                     No leave requests waiting for you.
@@ -546,6 +611,7 @@ export default function Leave() {
                         request={r}
                         colorKey={colorOf(r.leave_type_id)}
                         showRequester
+                        approvalText={leaveApprovalText(r, myId)}
                         onApprove={() => openDecision(r, "approved")}
                         onReject={() => openDecision(r, "rejected")}
                       />
@@ -571,6 +637,7 @@ export default function Leave() {
           {/* ── Team ─────────────────────────────────────────────────── */}
           {canSeeTeam && (
             <TabsContent value="team" className="space-y-6">
+              {!isAdmin && <p className="text-sm text-muted-foreground">See approved team leave and requests assigned to you. Other members’ balances are managed by workspace admins.</p>}
               <Card className="p-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="grid gap-2">
@@ -633,7 +700,7 @@ export default function Leave() {
                 </div>
               )}
 
-              <div>
+              {isAdmin && <div>
                 <h2 className="text-lg font-semibold text-foreground mb-3">Member balances</h2>
                 <div className="max-w-xs mb-4">
                   <Select value={balanceMemberId} onValueChange={setBalanceMemberId}>
@@ -670,7 +737,7 @@ export default function Leave() {
                       ))}
                     </div>
                   ))}
-              </div>
+              </div>}
             </TabsContent>
           )}
 
@@ -863,10 +930,11 @@ export default function Leave() {
           </DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid gap-2">
-              <Label>
+              <Label htmlFor="leave-decision-note">
                 Comment {decision?.action === "rejected" ? <span className="text-destructive">(required)</span> : "(optional)"}
               </Label>
               <Textarea
+                id="leave-decision-note"
                 value={decisionNote}
                 onChange={(e) => setDecisionNote(e.target.value)}
                 placeholder={

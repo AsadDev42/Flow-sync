@@ -1,3 +1,4 @@
+import McpSnapshotCard from "@/components/integrations/McpSnapshotCard";
 import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { BookOpen, Bot, KeyRound, LockKeyhole, Mail, Search, Webhook } from "lucide-react";
@@ -64,6 +65,7 @@ export default function Integrations() {
             </div>
           </Link>
         </div>
+        <McpSnapshotCard />
       </section>
 
       <section aria-labelledby="providers" className="space-y-4">

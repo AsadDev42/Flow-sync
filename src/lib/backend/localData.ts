@@ -217,6 +217,7 @@ const INITIAL_CHANNELS = [
     name: 'general',
     description: 'Company announcements, milestones, and open chatter',
     is_direct: false,
+    is_private: false,
     created_at: new Date(Date.now() - 1000 * 60 * 60 * 24 * 30).toISOString()
   },
   {
@@ -225,6 +226,7 @@ const INITIAL_CHANNELS = [
     name: 'development',
     description: 'Frontend, backend, CI/CD, and technical discussions',
     is_direct: false,
+    is_private: false,
     created_at: new Date(Date.now() - 1000 * 60 * 60 * 24 * 25).toISOString()
   },
   {
@@ -233,6 +235,7 @@ const INITIAL_CHANNELS = [
     name: 'product-design',
     description: 'UI/UX mockups, animations, and design feedback',
     is_direct: false,
+    is_private: false,
     created_at: new Date(Date.now() - 1000 * 60 * 60 * 24 * 20).toISOString()
   }
 ];

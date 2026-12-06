@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { db } from "@/lib/db";
 import { uploadFile } from "@/lib/storage";
 import { uniqueFileName, workspaceFilePath } from "@/lib/storagePaths";
+import { leaveApprovalDestination } from "./leaveApprovalFlow";
 import type { LeaveType } from "@/lib/database.types";
 import { errMessage, previewDaysCount } from "./leaveUtils";
 
@@ -97,7 +98,7 @@ export default function ApplyLeaveDialog({
         attachment_path = uploaded.path;
         attachment_name = file.name;
       }
-      await db.leaveRequests.create(
+      const saved = await db.leaveRequests.create(
         {
           workspace_id: workspaceId,
           user_id: userId,
@@ -112,7 +113,14 @@ export default function ApplyLeaveDialog({
         } as any,
         { allowInsufficient }
       );
-      toast.success("Leave request submitted");
+      const destination = leaveApprovalDestination(saved);
+      if (destination === "unassigned") {
+        toast.warning("Request saved without a separate reviewer", { description: "Ask a workspace admin to review it. The request is still pending." });
+      } else {
+        toast.success("Leave request submitted", {
+          description: destination === "named" ? `Assigned to ${saved.approver_name} for review.` : "Check My Leave for the saved request and review status.",
+        });
+      }
       reset();
       onOpenChange(false);
       onCreated();
@@ -133,16 +141,16 @@ export default function ApplyLeaveDialog({
         if (!o) reset();
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Apply for leave</DialogTitle>
-          <DialogDescription>Your request goes to your approver once submitted.</DialogDescription>
+          <DialogDescription>Review your dates, then submit. My Leave will show who was assigned and the current decision.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 py-2">
           <div className="grid gap-2">
-            <Label>Leave type</Label>
+            <Label htmlFor="leave-apply-type">Leave type</Label>
             <Select value={typeId} onValueChange={setTypeId}>
-              <SelectTrigger>
+              <SelectTrigger id="leave-apply-type">
                 <SelectValue placeholder="Select a leave type" />
               </SelectTrigger>
               <SelectContent>
@@ -158,12 +166,12 @@ export default function ApplyLeaveDialog({
 
           <div className="grid grid-cols-2 gap-4">
             <div className="grid gap-2">
-              <Label>Start date</Label>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <Label htmlFor="leave-apply-start">Start date</Label>
+              <Input id="leave-apply-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             </div>
             <div className="grid gap-2">
-              <Label>End date</Label>
-              <Input
+              <Label htmlFor="leave-apply-end">End date</Label>
+              <Input id="leave-apply-end"
                 type="date"
                 value={endDate}
                 min={startDate || undefined}

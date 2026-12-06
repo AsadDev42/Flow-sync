@@ -1,3 +1,4 @@
+import { TaskMessageSource } from "@/components/TaskMessageSource";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
@@ -513,6 +514,10 @@ export function TaskDetailSheet({
                 </div>
               </div>
 
+              {workspaceId && workspaceId === activeWorkspace?.id && userProfile?.id && (
+                <TaskMessageSource key={localTask.id} storedSource={localTask.source_channel_message}
+                  workspaceId={workspaceId} userId={userProfile.id} taskId={localTask.id} />
+              )}
               {Array.isArray(localTask.tags) && localTask.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-4">
                   {localTask.tags.map((tag: string) => (
