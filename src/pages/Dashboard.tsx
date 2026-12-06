@@ -367,7 +367,7 @@ function WorkspaceDashboard() {
     switch(id) {
       case 'kpis': return <KPIWidget data={data.kpis} />;
       case 'ai': return <AIWidget workspaceId={activeWorkspace?.id} />;
-      case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} navigate={navigate} />;
+      case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} />;
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
@@ -578,22 +578,27 @@ function AIWidget({ workspaceId }: { workspaceId?: string }) {
   );
 }
 
-function ActionCenterWidget({ projects, available, navigate }: { projects: any[], available: boolean, navigate: any }) {
+const ATTENTION_PREVIEW_LIMIT = 6;
+
+function ActionCenterWidget({ projects, available }: { projects: any[], available: boolean }) {
   const attention = projectsNeedingAttention(projects);
+  const preview = attention.slice(0, ATTENTION_PREVIEW_LIMIT);
   return (
     <Card className="glass-panel flex h-full flex-col rounded-2xl">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 p-5">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <AlertCircle aria-hidden="true" className="h-4 w-4 text-muted-foreground" /> Projects needing attention
         </h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="h-8 text-xs">All projects</Button>
+        {attention.length > preview.length && (
+          <span className="text-xs tabular-nums text-muted-foreground">Showing {preview.length} of {attention.length}</span>
+        )}
       </div>
       <ScrollArea className="flex-1">
         {attention.length === 0 ? (
           <p className="p-5 text-sm text-muted-foreground">{!available ? "Could not load projects." : projects.length ? "No projects are past due or on hold." : "No projects to review."}</p>
         ) : (
           <ul className="divide-y divide-border/50">
-            {attention.slice(0, 6).map(({ project, reason }) => (
+            {preview.map(({ project, reason }) => (
               <li key={project.id}>
                 <Link to={widgetRecord("/projects", { project: project.id })} className={`flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-muted/40 ${widgetLinkFocus}`}>
                   <span className="min-w-0 break-words font-medium text-foreground">{project.name}</span>

@@ -15,11 +15,12 @@ export interface ScreenRecordingFile {
 interface ScreenRecorderProps {
   onSave?: (file: ScreenRecordingFile) => void;
   customTrigger?: React.ReactNode;
+  hideIdleTrigger?: boolean;
 }
 
 type CaptureSource = "screen" | "camera";
 
-export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorderProps) {
+export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger }: ScreenRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
@@ -213,6 +214,7 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
   };
 
   if (!isOpen && !isRecording && !recordingUrl) {
+    if (hideIdleTrigger) return null;
     if (customTrigger) {
       if (React.isValidElement(customTrigger)) {
         return React.cloneElement(customTrigger as React.ReactElement<any>, {

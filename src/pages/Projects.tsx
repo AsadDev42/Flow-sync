@@ -602,6 +602,19 @@ export default function Projects() {
   const showArchivedSection =
     statusFilter === "All" || statusFilter === "Archived" ? archivedProjects.length > 0 : false;
   const mainProjects = statusFilter === "Archived" ? archivedProjects : visibleProjects;
+  const hasActiveFilters = Boolean(searchQuery.trim()) || statusFilter !== "All" || Boolean(clientFilter) || myProjects;
+  const firstProjectEmpty = !loading && projects.length === 0 && !hasActiveFilters;
+  const clearProjectFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("All");
+    setClientFilter("");
+    setMyProjects(false);
+  };
+  const newProjectButton = (
+    <Button onClick={() => openCreate()} disabled={!projectManager} className="gap-2 rounded-full" aria-describedby={projectManager ? undefined : "project-access-note"}>
+      <Plus className="h-4 w-4" /> New Project
+    </Button>
+  );
 
   const taskCounts = useMemo(() => {
     const byStatus = new Map<string, number>();
@@ -678,9 +691,7 @@ export default function Projects() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManageClients && clientsReady && <Button variant="outline" className="rounded-full" onClick={() => { setClientName(""); setClientDialog(true); }}>Add client</Button>}
-          <Button onClick={() => openCreate()} disabled={!projectManager} className="gap-2 rounded-full" aria-describedby={projectManager ? undefined : "project-access-note"}>
-            <Plus className="h-4 w-4" /> New Project
-          </Button>
+          {!firstProjectEmpty && newProjectButton}
         </div>
       </div>
 
@@ -737,13 +748,15 @@ export default function Projects() {
       ) : mainProjects.length === 0 && !(showArchivedSection && statusFilter === "All") ? (
         <div className="rounded-3xl border border-dashed border-border p-12 text-center">
           <FolderOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-          <h3 className="mb-2 text-lg font-medium text-foreground">No Projects Found</h3>
+          <h3 className="mb-2 text-lg font-medium text-foreground">{firstProjectEmpty ? "No projects yet" : "No projects match"}</h3>
           <p className="mb-4 text-sm text-muted-foreground">
-            {projects.length === 0
-              ? "Create your first project to get started."
+            {firstProjectEmpty
+              ? (projectManager ? "Create your first project to get started." : "Projects you can access will appear here.")
               : "Try adjusting your search or filters."}
           </p>
-          <Button onClick={() => openCreate()} disabled={!projectManager}>Create Project</Button>
+          {firstProjectEmpty ? newProjectButton : hasActiveFilters && (
+            <Button variant="outline" className="rounded-full" onClick={clearProjectFilters}>Clear filters</Button>
+          )}
         </div>
       ) : (
         statusFilter !== "Archived" && <>
