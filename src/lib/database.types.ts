@@ -12,9 +12,10 @@ export interface Database {
       projects: { Row: Project; Insert: Partial<Project>; Update: Partial<Project>; Relationships: [] };
       project_members: { Row: ProjectMember; Insert: Partial<ProjectMember>; Update: Partial<ProjectMember>; Relationships: [] };
       tasks: { Row: Task; Insert: Partial<Task>; Update: Partial<Task>; Relationships: [] };
+      kanban_columns: { Row: KanbanColumn; Insert: Partial<KanbanColumn>; Update: Partial<KanbanColumn>; Relationships: [] };
       subtasks: { Row: Subtask; Insert: Partial<Subtask>; Update: Partial<Subtask>; Relationships: [] };
       task_comments: { Row: TaskComment; Insert: Partial<TaskComment>; Update: Partial<TaskComment>; Relationships: [] };
-      task_attachments: { Row: any; Insert: any; Update: any; Relationships: [] };
+      task_attachments: { Row: TaskAttachment; Insert: Partial<TaskAttachment>; Update: Partial<TaskAttachment>; Relationships: [] };
       channels: { Row: Channel; Insert: Partial<Channel>; Update: Partial<Channel>; Relationships: [] };
       channel_members: { Row: ChannelMember; Insert: Partial<ChannelMember>; Update: Partial<ChannelMember>; Relationships: [] };
       messages: { Row: Message; Insert: Partial<Message>; Update: Partial<Message>; Relationships: [] };
@@ -22,6 +23,8 @@ export interface Database {
       folders: { Row: Folder; Insert: Partial<Folder>; Update: Partial<Folder>; Relationships: [] };
       files: { Row: FileRecord; Insert: Partial<FileRecord>; Update: Partial<FileRecord>; Relationships: [] };
       calendar_events: { Row: CalendarEvent; Insert: Partial<CalendarEvent>; Update: Partial<CalendarEvent>; Relationships: [] };
+      reminders: { Row: Reminder; Insert: Partial<Reminder>; Update: Partial<Reminder>; Relationships: [] };
+      reminder_schedules: { Row: ReminderSchedule; Insert: Partial<ReminderSchedule>; Update: Partial<ReminderSchedule>; Relationships: [] };
       calendar_event_participants: { Row: CalendarEventParticipant; Insert: Partial<CalendarEventParticipant>; Update: Partial<CalendarEventParticipant>; Relationships: [] };
       notifications: { Row: Notification; Insert: Partial<Notification>; Update: Partial<Notification>; Relationships: [] };
       activity_logs: { Row: ActivityLog; Insert: Partial<ActivityLog>; Update: Partial<ActivityLog>; Relationships: [] };
@@ -29,7 +32,11 @@ export interface Database {
       ai_messages: { Row: AIMessage; Insert: Partial<AIMessage>; Update: Partial<AIMessage>; Relationships: [] };
       screen_recordings: { Row: ScreenRecording; Insert: Partial<ScreenRecording>; Update: Partial<ScreenRecording>; Relationships: [] };
       sop_documents: { Row: SopDocument; Insert: Partial<SopDocument>; Update: Partial<SopDocument>; Relationships: [] };
-      time_entries: { Row: any; Insert: any; Update: any; Relationships: [] };
+      time_entries: { Row: TimeEntry; Insert: Partial<TimeEntry>; Update: Partial<TimeEntry>; Relationships: [] };
+      daily_logs: { Row: DailyLog; Insert: Partial<DailyLog>; Update: Partial<DailyLog>; Relationships: [] };
+      leave_types: { Row: LeaveType; Insert: Partial<LeaveType>; Update: Partial<LeaveType>; Relationships: [] };
+      leave_requests: { Row: LeaveRequest; Insert: Partial<LeaveRequest>; Update: Partial<LeaveRequest>; Relationships: [] };
+      leave_balances: { Row: LeaveBalance; Insert: Partial<LeaveBalance>; Update: Partial<LeaveBalance>; Relationships: [] };
       integrations: { Row: IntegrationRecord; Insert: Partial<IntegrationRecord>; Update: Partial<IntegrationRecord>; Relationships: [] };
     };
     Views: Record<string, never>;
@@ -95,6 +102,8 @@ export interface WorkspaceMember {
   role: string;
   status?: string;
   department?: string;
+  /** Optional leave-approver link (Phase 4f): the member's manager, when set. */
+  manager_id?: string | null;
   joined_at?: string;
   profiles?: Profile;
 }
@@ -127,6 +136,7 @@ export interface ProjectMember {
   id: string;
   project_id: string;
   user_id: string;
+  workspace_id?: string;
   role?: string;
   profiles?: Profile;
 }
@@ -134,6 +144,8 @@ export interface ProjectMember {
 export interface Task {
   id: string;
   project_id: string;
+  workspace_id?: string;
+  column_id?: string;
   title: string;
   description?: string;
   status?: string;
@@ -145,10 +157,35 @@ export interface Task {
   estimated_hours?: number;
   is_archived?: boolean;
   position?: number;
+  tags?: string[];
   created_at?: string;
   updated_at?: string;
   profiles?: Profile;
   projects?: { name: string };
+}
+
+export interface KanbanColumn {
+  id: string;
+  project_id: string;
+  workspace_id: string;
+  name: string;
+  status_key: string;
+  position: number;
+  color?: string;
+  created_at?: string;
+}
+
+export interface TaskAttachment {
+  id: string;
+  task_id: string;
+  workspace_id?: string;
+  file_name: string;
+  file_url?: string;
+  storage_path?: string | null;
+  file_size?: number;
+  file_type?: string;
+  uploaded_by?: string;
+  created_at?: string;
 }
 
 export interface Subtask {
@@ -201,6 +238,8 @@ export interface Message {
   message_type?: string;
   file_url?: string;
   file_name?: string;
+  /** Storage path of the attachment (Phase 4d scheme, src/lib/storagePaths.ts). */
+  file_path?: string | null;
   file_size?: number;
   mime_type?: string;
   parent_id?: string;
@@ -234,10 +273,16 @@ export interface Folder {
 export interface FileRecord {
   id: string;
   workspace_id: string;
-  folder_id?: string;
+  /** Canonical fields (Phase 4d). */
+  folder_id?: string | null;
   name: string;
-  url: string;
-  storage_path?: string;
+  file_url?: string | null;
+  storage_path?: string | null;
+  size_bytes?: number;
+  file_type?: string | null;
+  duration_seconds?: number | null;
+  /** Legacy aliases kept for pre-4d rows/pages. */
+  url?: string;
   size?: number;
   mime_type?: string;
   uploaded_by?: string;
@@ -259,12 +304,47 @@ export interface CalendarEvent {
   meeting_link?: string;
   is_recurring?: boolean;
   recurrence?: Record<string, any>;
+  reminder_offset?: string | null;
   created_by?: string;
   project_id?: string;
   channel_id?: string;
   created_at?: string;
   updated_at?: string;
   calendar_event_participants?: CalendarEventParticipant[];
+}
+
+export interface Reminder {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  title: string;
+  description?: string;
+  category?: string;
+  due_date: string; // YYYY-MM-DD
+  due_time?: string; // HH:MM:SS
+  priority?: string;
+  color?: string;
+  notes?: string;
+  project_id?: string;
+  task_id?: string;
+  client_id?: string;
+  status: 'Upcoming' | 'Completed' | 'Snoozed';
+  repeat_type: 'None' | 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
+  snoozed_until?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  schedules?: ReminderSchedule[];
+}
+
+export interface ReminderSchedule {
+  id: string;
+  reminder_id: string;
+  workspace_id?: string;
+  user_id?: string;
+  schedule_type: string;
+  notify_at: string;
+  is_notified: boolean;
+  created_at?: string;
 }
 
 export interface CalendarEventParticipant {
@@ -325,6 +405,8 @@ export interface ScreenRecording {
   name: string;
   url: string;
   storage_path?: string;
+  /** The files-row created alongside this recording (Phase 4d), if any. */
+  file_id?: string | null;
   duration?: number;
   size?: number;
   thumbnail_url?: string;
@@ -342,6 +424,97 @@ export interface SopDocument {
   created_at?: string;
   updated_at?: string;
   profiles?: Profile;
+}
+
+export interface TimeEntry {
+  id: string; workspace_id: string; user_id: string;
+  task_id?: string | null; project_id?: string | null; description?: string | null;
+  start_time: string; end_time?: string | null;
+  paused_at?: string | null; paused_seconds?: number; duration_seconds?: number | null;
+  entry_type?: 'timer' | 'manual';
+  created_at?: string; updated_at?: string;
+  task_title?: string | null; project_name?: string | null; // repo-enriched, not stored
+}
+
+export interface DailyLog {
+  id: string; workspace_id: string; user_id: string; date: string; // 'YYYY-MM-DD' local
+  sod_goals?: string | null; sod_priorities?: string | null; sod_blockers?: string | null; sod_submitted_at?: string | null;
+  eod_completed?: string | null; eod_pending?: string | null; eod_challenges?: string | null; eod_submitted_at?: string | null;
+  created_at?: string; updated_at?: string;
+}
+
+export interface LeaveType {
+  id: string;
+  workspace_id: string;
+  name: string;
+  /** Annual entitlement in days; null = no fixed cap. */
+  entitlement_days?: number | null;
+  paid: boolean;
+  requires_attachment?: boolean;
+  carry_over_days?: number;
+  /** Semantic colour token key (same vocabulary as reminders). */
+  color?: string | null;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  leave_type_id: string;
+  start_date: string; // 'YYYY-MM-DD'
+  end_date: string; // 'YYYY-MM-DD'
+  half_day_start?: boolean;
+  half_day_end?: boolean;
+  days_count: number;
+  reason?: string | null;
+  attachment_name?: string | null;
+  attachment_path?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  approver_id?: string | null;
+  decision_note?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  // Repo-enriched (not stored):
+  type_name?: string | null;
+  user_name?: string | null;
+  approver_name?: string | null;
+}
+
+/**
+ * An ADMIN ADJUSTMENT record for one (user, leave type, year) — NOT a stored
+ * balance. The effective balance is computed in src/lib/leave.ts from the
+ * type's entitlement, these adjustments, and the user's leave requests.
+ */
+export interface LeaveBalance {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  leave_type_id: string;
+  year: number;
+  adjustment_days: number;
+  note?: string | null;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Computed per-type balance summary for one user and year (src/lib/leave.ts). */
+export interface LeaveBalanceSummary {
+  leave_type_id: string;
+  type_name: string;
+  paid: boolean;
+  entitlement: number | null;
+  carry_over: number;
+  adjustment: number;
+  used: number;
+  pending: number;
+  remaining: number | null;
+  year: number;
 }
 
 export interface IntegrationRecord {

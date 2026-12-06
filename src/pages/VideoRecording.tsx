@@ -1,26 +1,31 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Search, Play, Download, Share2, Trash2, MonitorUp, FileVideo, Clock, Calendar as CalendarIcon, FolderInput, Folder } from "lucide-react";
+import { Search, MonitorUp, FileVideo, Folder, Hash, Link as LinkIcon } from "lucide-react";
 import { toast } from "sonner";
 import ScreenRecorder from "@/components/ScreenRecorder";
+import RecordingCard, { type RecordingNode } from "@/components/recordings/RecordingCard";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { uploadFile, deleteFile, BUCKET_NAME } from "@/lib/storage";
+import { copyToClipboard } from "@/lib/utils";
+import { getDisplayUrl, resolveDisplayUrl, downloadFileBlob } from "@/lib/storage";
+import { saveRecording, formatDuration } from "@/lib/recordings";
+import { useDisplayUrl } from "@/hooks/useDisplayUrl";
 
 type FileNode = {
   id: string;
   name: string;
-  type: 'folder' | 'file';
+  type: "folder" | "file";
   fileType?: string;
   size: string;
   date: string;
   owner: string;
   url?: string;
+  storagePath?: string | null;
   parentId: string | null;
+  durationSeconds?: number | null;
   duration?: string;
 };
 
@@ -31,39 +36,45 @@ export default function VideoRecording() {
   const [isMoveOpen, setIsMoveOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [itemToMove, setItemToMove] = useState<string | null>(null);
-  const [itemToShare, setItemToShare] = useState<string | null>(null);
+  const [itemToShare, setItemToShare] = useState<FileNode | null>(null);
+  const [channels, setChannels] = useState<any[]>([]);
+  const [isSharing, setIsSharing] = useState(false);
+  const [playbackItem, setPlaybackItem] = useState<FileNode | null>(null);
   const [loading, setLoading] = useState(true);
   const [recordingToDelete, setRecordingToDelete] = useState<FileNode | null>(null);
 
-  const fetchRecordings = async () => {
+  const fetchRecordings = useCallback(async () => {
     if (!activeWorkspace?.id) return;
     try {
-      const { db } = await import('@/lib/db');
+      const { db } = await import("@/lib/db");
       const [foldersRes, filesRes] = await Promise.all([
         db.folders.list(activeWorkspace.id),
-        db.files.list(activeWorkspace.id)
+        db.files.list(activeWorkspace.id),
       ]);
-      
-      const folders: FileNode[] = (foldersRes || []).map(f => ({
+
+      const folders: FileNode[] = (foldersRes || []).map((f: any) => ({
         id: f.id,
         name: f.name,
-        type: 'folder',
-        size: '-',
+        type: "folder",
+        size: "-",
         date: new Date(f.created_at).toLocaleDateString(),
-        owner: 'System',
-        parentId: f.parent_id
+        owner: "System",
+        parentId: f.parent_id,
       }));
 
-      const files: FileNode[] = (filesRes || []).map(f => ({
+      const files: FileNode[] = (filesRes || []).map((f: any) => ({
         id: f.id,
         name: f.name,
-        type: 'file',
-        fileType: f.name.split('.').pop() || 'file',
-        size: f.size_bytes ? `${(f.size_bytes / (1024 * 1024)).toFixed(2)} MB` : '-',
+        type: "file",
+        fileType: f.name.split(".").pop() || "file",
+        size: f.size_bytes ? `${(f.size_bytes / (1024 * 1024)).toFixed(2)} MB` : "-",
         date: new Date(f.created_at).toLocaleDateString(),
-        owner: 'User',
+        owner: "User",
         url: f.file_url,
-        parentId: f.folder_id
+        storagePath: f.storage_path ?? null,
+        parentId: f.folder_id,
+        durationSeconds: f.duration_seconds ?? null,
+        duration: f.duration_seconds != null ? formatDuration(f.duration_seconds) : undefined,
       }));
 
       setItems([...folders, ...files]);
@@ -72,40 +83,47 @@ export default function VideoRecording() {
     } finally {
       setLoading(false);
     }
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => { fetchRecordings(); }, [fetchRecordings]);
+
+  useEffect(() => {
+    const handleRecordingSaved = () => { fetchRecordings(); };
+    window.addEventListener("onScreenRecordingSaved", handleRecordingSaved);
+    return () => { window.removeEventListener("onScreenRecordingSaved", handleRecordingSaved); };
+  }, [fetchRecordings]);
+
+  /** The ONE save handler for recordings made on this page. */
+  const handleSaveRecording = async (file: { name: string; blob?: Blob; durationSeconds?: number }) => {
+    if (!activeWorkspace || !file.blob) return;
+    try {
+      toast.info("Uploading recording...");
+      const { db: backendDb } = await import("@/lib/backend");
+      const { data: { user } } = await backendDb.auth.getUser();
+      if (!user) throw new Error("Not authenticated");
+      await saveRecording({
+        workspaceId: activeWorkspace.id,
+        userId: user.id,
+        blob: file.blob,
+        name: file.name,
+        durationSeconds: file.durationSeconds ?? 0,
+      });
+      window.dispatchEvent(new CustomEvent("onScreenRecordingSaved", { detail: file }));
+      await fetchRecordings();
+      toast.success("Recording saved successfully");
+    } catch (error: any) {
+      console.error("Recording save error:", error);
+      toast.error("Failed to save recording: " + (error.message || "Unknown error"));
+    }
   };
-
-  useEffect(() => {
-    fetchRecordings();
-  }, [activeWorkspace?.id]);
-
-  useEffect(() => {
-    const handleRecordingSaved = () => {
-      fetchRecordings();
-    };
-
-    window.addEventListener('onScreenRecordingSaved', handleRecordingSaved);
-    return () => {
-      window.removeEventListener('onScreenRecordingSaved', handleRecordingSaved);
-    };
-  }, [activeWorkspace?.id]);
 
   const handleDelete = async () => {
     if (!recordingToDelete) return;
     const id = recordingToDelete.id;
     try {
-      const { db } = await import('@/lib/db');
-
-      const fileToDelete = items.find(f => f.id === id);
-      if (fileToDelete && fileToDelete.url) {
-        try {
-          const urlObj = new URL(fileToDelete.url.split('?')[0]);
-          const pathParts = urlObj.pathname.split(`/${BUCKET_NAME}/`);
-          if (pathParts.length > 1) await deleteFile(pathParts[1]);
-        } catch { /* skip if path extraction fails */ }
-      }
-
-      await db.files.delete(id);
-      setItems(items.filter(f => f.id !== id));
+      const { db } = await import("@/lib/db");
+      await db.files.deleteWithStorage(id);
+      setItems((prev) => prev.filter((f) => f.id !== id));
       setRecordingToDelete(null);
       toast.success("Recording deleted successfully");
     } catch (error: any) {
@@ -113,23 +131,37 @@ export default function VideoRecording() {
     }
   };
 
-  const handleDownload = (url?: string, name?: string) => {
-    if (url) {
+  const handleDownload = async (recording: FileNode) => {
+    try {
+      if (recording.storagePath) {
+        const blob = await downloadFileBlob(recording.storagePath);
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objectUrl;
+        a.download = recording.name || "recording.webm";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        return;
+      }
+      const displayUrl = await resolveDisplayUrl(recording.url);
+      if (!displayUrl) { toast.error("File URL not found"); return; }
       const a = document.createElement("a");
-      a.href = url;
-      a.download = name || "recording.webm";
+      a.href = displayUrl;
+      a.download = recording.name || "recording.webm";
       a.click();
-    } else {
-      toast.error("File URL not found");
+    } catch (error: any) {
+      toast.error("Download failed: " + (error.message || "Unknown error"));
     }
   };
 
   const handleMove = async (targetFolderId: string | null) => {
     if (!itemToMove) return;
     try {
-      const { db } = await import('@/lib/db');
+      const { db } = await import("@/lib/db");
       await db.files.update(itemToMove, { folder_id: targetFolderId });
-      setItems(items.map(i => i.id === itemToMove ? { ...i, parentId: targetFolderId } : i));
+      setItems((prev) => prev.map((i) => (i.id === itemToMove ? { ...i, parentId: targetFolderId } : i)));
       setIsMoveOpen(false);
       setItemToMove(null);
       toast.success("Recording moved successfully");
@@ -138,19 +170,68 @@ export default function VideoRecording() {
     }
   };
 
-  const handleShare = (target?: string) => {
-    setIsShareOpen(false);
-    setItemToShare(null);
-    if (target) {
-      toast.success(`Recording shared to ${target}`);
-    } else {
-      toast.success("Recording link copied to clipboard");
+  const openShare = async (recording: FileNode) => {
+    setItemToShare(recording);
+    setIsShareOpen(true);
+    if (!activeWorkspace) return;
+    try {
+      const { db } = await import("@/lib/db");
+      const list = await db.channels.list(activeWorkspace.id);
+      setChannels(list || []);
+    } catch (error: any) {
+      console.error("Failed to load channels:", error);
+      setChannels([]);
+    }
+  };
+
+  const freshDisplayUrl = async (recording: FileNode): Promise<string> => {
+    if (recording.storagePath) return getDisplayUrl(recording.storagePath);
+    return resolveDisplayUrl(recording.url);
+  };
+
+  const handleShareToChannel = async (channel: any) => {
+    if (!itemToShare || !activeWorkspace) return;
+    setIsSharing(true);
+    try {
+      const { db } = await import("@/lib/db");
+      const { db: backendDb } = await import("@/lib/backend");
+      const { data: { user } } = await backendDb.auth.getUser();
+      if (!user) throw new Error("Not authenticated");
+      const displayUrl = await freshDisplayUrl(itemToShare);
+      await db.messages.create({
+        channel_id: channel.id,
+        user_id: user.id,
+        content: `Shared a recording: ${itemToShare.name}`,
+        message_type: "video",
+        file_url: displayUrl || itemToShare.url || null,
+        file_name: itemToShare.name,
+        file_path: itemToShare.storagePath ?? null,
+      });
+      setIsShareOpen(false);
+      setItemToShare(null);
+      toast.success(`Recording shared to #${channel.name}`);
+    } catch (error: any) {
+      toast.error("Failed to share recording: " + (error.message || "Unknown error"));
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!itemToShare) return;
+    try {
+      const displayUrl = await freshDisplayUrl(itemToShare);
+      if (!displayUrl) { toast.error("No link available for this recording"); return; }
+      await copyToClipboard(displayUrl);
+      toast.success("Link copied");
+    } catch (error: any) {
+      toast.error("Failed to copy link: " + (error.message || "Unknown error"));
     }
   };
 
   const recordings = items
-    .filter(i => i.type === "file" && (i.fileType === "video" || i.name.toLowerCase().endsWith('.webm')))
-    .filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase()));
+    .filter((i) => i.type === "file" && (i.fileType === "video" || i.name.toLowerCase().endsWith(".webm") || (i.fileType || "").startsWith("video")))
+    .filter((i) => i.name.toLowerCase().includes(searchQuery.toLowerCase()));
 
   return (
     <div className="h-full flex flex-col space-y-6 animate-in fade-in duration-300">
@@ -159,71 +240,22 @@ export default function VideoRecording() {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Video Recording</h1>
           <p className="text-muted-foreground mt-1">Record your screen and manage your video library</p>
         </div>
-        <ScreenRecorder onSave={async (file) => {
-          if (!activeWorkspace || !file.blob) return;
-          try {
-            toast.info("Uploading recording...");
-            const { db } = await import('@/lib/db');
-
-            // Find or create "Screen Recordings" folder
-            const folders = await db.folders.list(activeWorkspace.id);
-            let screenRecFolder: any = folders?.find((f: any) => f.name === "Screen Recordings" && !f.parent_id);
-
-            if (!screenRecFolder) {
-              screenRecFolder = await db.folders.create({
-                workspace_id: activeWorkspace.id,
-                name: "Screen Recordings",
-                parent_id: null
-              });
-            }
-
-            const fileName = `recording_${Date.now()}.webm`;
-            const filePath = `screen-recordings/${activeWorkspace.id}/${fileName}`;
-
-            const publicUrl = await uploadFile(filePath, file.blob as any as File, { upsert: false });
-
-            const dbFile = await db.files.create({
-              workspace_id: activeWorkspace.id,
-              folder_id: (screenRecFolder as any).id,
-              name: file.name,
-              file_url: publicUrl,
-              size_bytes: file.blob.size,
-            });
-
-            window.dispatchEvent(new CustomEvent('onScreenRecordingSaved', { detail: file }));
-            
-            // Update local UI
-            setItems(prev => [{
-              id: (dbFile as any).id,
-              name: file.name,
-              type: 'file' as const,
-              fileType: 'video',
-              size: (file.blob!.size / (1024 * 1024)).toFixed(1) + ' MB',
-              date: new Date().toLocaleDateString(),
-              owner: 'You',
-              url: publicUrl,
-              parentId: screenRecFolder.id,
-              duration: (file as any).duration
-            }, ...prev]);
-
-            toast.success("Recording saved successfully");
-          } catch (error: any) {
-            console.error('Recording save error:', error);
-            toast.error("Failed to save recording: " + (error.message || "Unknown error"));
+        <ScreenRecorder
+          onSave={handleSaveRecording}
+          customTrigger={
+            <Button className="bg-primary text-primary-foreground hover:bg-primary/90">
+              <MonitorUp className="w-4 h-4 mr-2" />
+              Record Screen
+            </Button>
           }
-        }} customTrigger={
-          <Button className="bg-primary text-primary-foreground hover:bg-primary/90">
-            <MonitorUp className="w-4 h-4 mr-2" />
-            Record Screen
-          </Button>
-        } />
+        />
       </div>
 
       <div className="flex items-center gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input 
-            placeholder="Search recordings..." 
+          <Input
+            placeholder="Search recordings..."
             className="pl-9 bg-card border-border/50"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -238,61 +270,34 @@ export default function VideoRecording() {
             Recent Recordings
           </h2>
         </div>
-        
+
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 overflow-y-auto">
-          {recordings.length > 0 ? (
-            recordings.map((recording) => (
-              <Card key={recording.id} className="overflow-hidden group hover:shadow-md transition-all border-border/50 bg-card">
-                <div className="aspect-video bg-black relative flex items-center justify-center group-hover:bg-black/90 transition-colors">
-                  {recording.url ? (
-                    <video src={recording.url} className="w-full h-full object-cover opacity-80" />
-                  ) : (
-                    <FileVideo className="w-12 h-12 text-white/20" />
-                  )}
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
-                    <Button size="icon" variant="secondary" className="rounded-full w-12 h-12" onClick={() => {
-                      if(recording.url) {
-                        window.open(recording.url, '_blank');
-                      }
-                    }}>
-                      <Play className="w-6 h-6 ml-1" />
-                    </Button>
-                  </div>
-                  <div className="absolute bottom-2 right-2 bg-black/70 px-2 py-1 rounded text-xs text-white font-mono">
-                    {recording.size}
-                  </div>
-                </div>
-                <div className="p-4 space-y-3">
-                  <h3 className="font-medium text-sm truncate text-foreground" title={recording.name}>
-                    {recording.name}
-                  </h3>
-                  <div className="flex items-center text-xs text-muted-foreground gap-4">
-                    <span className="flex items-center gap-1">
-                      <CalendarIcon className="w-3 h-3" />
-                      {recording.date}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {recording.duration || 'Just now'}
-                    </span>
-                  </div>
-                  <div className="pt-2 flex items-center gap-2 border-t border-border/50">
-                    <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={() => handleDownload(recording.url, recording.name)}>
-                      <Download className="w-3 h-3 mr-1" /> Download
-                    </Button>
-                    <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={() => { setItemToShare(recording.id); setIsShareOpen(true); }}>
-                      <Share2 className="w-3 h-3 mr-1" /> Share
-                    </Button>
-                    <Button variant="ghost" size="sm" className="flex-1 text-xs h-8" onClick={() => { setItemToMove(recording.id); setIsMoveOpen(true); }}>
-                      <FolderInput className="w-3 h-3 mr-1" /> Move
-                    </Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => setRecordingToDelete(recording)}>
-                      <Trash2 className="w-3 h-3" />
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))
+          {loading ? (
+            <div className="col-span-full py-12 text-center text-muted-foreground text-sm">Loading recordings…</div>
+          ) : recordings.length > 0 ? (
+            recordings.map((recording) => {
+              const node: RecordingNode = {
+                id: recording.id,
+                name: recording.name,
+                size: recording.size,
+                date: recording.date,
+                url: recording.url,
+                storagePath: recording.storagePath,
+                duration: recording.duration,
+              };
+              return (
+                <RecordingCardWithDurationProbe
+                  key={recording.id}
+                  node={node}
+                  recording={recording}
+                  onPlay={() => setPlaybackItem(recording)}
+                  onDownload={() => handleDownload(recording)}
+                  onShare={() => openShare(recording)}
+                  onMove={() => { setItemToMove(recording.id); setIsMoveOpen(true); }}
+                  onDelete={() => setRecordingToDelete(recording)}
+                />
+              );
+            })
           ) : (
             <div className="col-span-full py-12 flex flex-col items-center justify-center text-center">
               <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
@@ -302,49 +307,29 @@ export default function VideoRecording() {
               <p className="text-muted-foreground text-sm max-w-sm mb-6">
                 Record your screen to create tutorials, presentations, or bug reports.
               </p>
-              <ScreenRecorder onSave={async (file) => {
-                if (!activeWorkspace || !file.blob) return;
-                try {
-                  toast.info("Uploading recording...");
-                  const { db } = await import('@/lib/db');
-                  const folders = await db.folders.list(activeWorkspace.id);
-                  let screenRecFolder = folders?.find((f: any) => f.name === "Screen Recordings" && !f.parent_id);
-
-                  if (!screenRecFolder) {
-                    screenRecFolder = await db.folders.create({
-                      workspace_id: activeWorkspace.id,
-                      name: "Screen Recordings",
-                      parent_id: null
-                    });
-                  }
-
-                  const fileName = `recording_${Date.now()}.webm`;
-                  const filePath = `screen-recordings/${activeWorkspace.id}/${fileName}`;
-                  const publicUrl = await uploadFile(filePath, file.blob as any as File, { upsert: false });
-
-                  await db.files.create({
-                    workspace_id: activeWorkspace.id,
-                    folder_id: screenRecFolder.id,
-                    name: file.name,
-                    file_url: publicUrl,
-                    size_bytes: file.blob.size,
-                  });
-
-                  fetchRecordings();
-                  toast.success("Recording saved successfully");
-                } catch (error: any) {
-                  toast.error("Failed to save recording: " + error.message);
+              <ScreenRecorder
+                onSave={handleSaveRecording}
+                customTrigger={
+                  <Button>
+                    <MonitorUp className="w-4 h-4 mr-2" />
+                    Start First Recording
+                  </Button>
                 }
-              }} customTrigger={
-                <Button>
-                  <MonitorUp className="w-4 h-4 mr-2" />
-                  Start First Recording
-                </Button>
-              } />
+              />
             </div>
           )}
         </div>
       </Card>
+
+      {/* In-page playback */}
+      <Dialog open={!!playbackItem} onOpenChange={(open) => !open && setPlaybackItem(null)}>
+        <DialogContent className="max-w-3xl w-full">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-8">{playbackItem?.name}</DialogTitle>
+          </DialogHeader>
+          {playbackItem && <PlaybackVideo item={playbackItem} />}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isMoveOpen} onOpenChange={setIsMoveOpen}>
         <DialogContent className="sm:max-w-[425px]">
@@ -352,19 +337,15 @@ export default function VideoRecording() {
             <DialogTitle>Move Recording</DialogTitle>
           </DialogHeader>
           <div className="py-4 space-y-2 max-h-[300px] overflow-y-auto">
-            <Button 
-              variant="ghost" 
-              className="w-full justify-start font-medium" 
-              onClick={() => handleMove(null)}
-            >
+            <Button variant="ghost" className="w-full justify-start font-medium" onClick={() => handleMove(null)}>
               <Folder className="w-4 h-4 mr-2 text-primary" />
               Root Directory
             </Button>
-            {items.filter(i => i.type === 'folder').map(folder => (
-              <Button 
+            {items.filter((i) => i.type === "folder").map((folder) => (
+              <Button
                 key={folder.id}
-                variant="ghost" 
-                className="w-full justify-start pl-8" 
+                variant="ghost"
+                className="w-full justify-start pl-8"
                 onClick={() => handleMove(folder.id)}
               >
                 <Folder className="w-4 h-4 mr-2 text-primary" />
@@ -378,44 +359,44 @@ export default function VideoRecording() {
         </DialogContent>
       </Dialog>
 
+      {/* Real share: pick a real channel, or copy a fresh signed link */}
       <Dialog open={isShareOpen} onOpenChange={setIsShareOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
             <DialogTitle>Share Recording</DialogTitle>
           </DialogHeader>
-          <div className="py-4 space-y-4">
-            <div className="space-y-2">
-              <Label>Share with</Label>
-              <Input placeholder="Type name, email, or channel..." />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Button variant="outline" className="justify-start" onClick={() => handleShare('#general')}>
-                <Share2 className="w-4 h-4 mr-2" /> Share to #general
-              </Button>
-              <Button variant="outline" className="justify-start" onClick={() => handleShare('#design')}>
-                <Share2 className="w-4 h-4 mr-2" /> Share to #design
-              </Button>
-              <Button variant="outline" className="justify-start" onClick={() => handleShare('Client: Acme Corp')}>
-                <Share2 className="w-4 h-4 mr-2" /> Share with Client
-              </Button>
-              <Button variant="outline" className="justify-start" onClick={() => handleShare()}>
-                <Share2 className="w-4 h-4 mr-2" /> Copy Link
-              </Button>
-            </div>
+          <div className="py-4 space-y-2 max-h-[320px] overflow-y-auto">
+            {channels.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No channels in this workspace yet — create a channel to share recordings into it.</p>
+            ) : (
+              channels.map((channel) => (
+                <Button
+                  key={channel.id}
+                  variant="outline"
+                  className="w-full justify-start"
+                  disabled={isSharing}
+                  onClick={() => handleShareToChannel(channel)}
+                >
+                  <Hash className="w-4 h-4 mr-2" /> {channel.name}
+                </Button>
+              ))
+            )}
+            <Button variant="outline" className="w-full justify-start" onClick={handleCopyLink}>
+              <LinkIcon className="w-4 h-4 mr-2" /> Copy link
+            </Button>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsShareOpen(false)}>Cancel</Button>
-            <Button onClick={() => handleShare('selected team members')}>Share</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      
+
       <AlertDialog open={!!recordingToDelete} onOpenChange={(open) => !open && setRecordingToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Recording</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{recordingToDelete?.name}"? This action cannot be undone.
+              Are you sure you want to delete &quot;{recordingToDelete?.name}&quot;? This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -425,5 +406,63 @@ export default function VideoRecording() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function PlaybackVideo({ item }: { item: FileNode }) {
+  const displayUrl = useDisplayUrl(item.storagePath ?? item.url);
+  if (!displayUrl) {
+    return <p className="text-sm text-muted-foreground py-8 text-center">No preview available for this recording.</p>;
+  }
+  return <video src={displayUrl} controls autoPlay className="w-full rounded-lg bg-black aspect-video" />;
+}
+
+/**
+ * Wraps RecordingCard with a metadata probe fallback: only when the row
+ * has no persisted duration_seconds do we load the video metadata to
+ * measure it. The persisted value always wins when present.
+ */
+function RecordingCardWithDurationProbe({
+  node,
+  recording,
+  onPlay,
+  onDownload,
+  onShare,
+  onMove,
+  onDelete,
+}: {
+  node: RecordingNode;
+  recording: FileNode;
+  onPlay: () => void;
+  onDownload: () => void;
+  onShare: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
+  const displayUrl = useDisplayUrl(recording.storagePath ?? recording.url);
+  const [probedDuration, setProbedDuration] = useState<string | undefined>(undefined);
+  const needsProbe = recording.durationSeconds == null && Boolean(displayUrl);
+
+  useEffect(() => {
+    if (!needsProbe || !displayUrl) return;
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.src = displayUrl;
+    const onLoaded = () => {
+      if (Number.isFinite(video.duration)) setProbedDuration(formatDuration(video.duration));
+    };
+    video.addEventListener("loadedmetadata", onLoaded);
+    return () => video.removeEventListener("loadedmetadata", onLoaded);
+  }, [needsProbe, displayUrl]);
+
+  return (
+    <RecordingCard
+      recording={{ ...node, duration: node.duration ?? probedDuration }}
+      onPlay={onPlay}
+      onDownload={onDownload}
+      onShare={onShare}
+      onMove={onMove}
+      onDelete={onDelete}
+    />
   );
 }
