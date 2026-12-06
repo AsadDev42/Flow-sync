@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertCircle, BarChart2, Calendar as CalendarIcon, ChevronLeft, ChevronRight,
   Clock, Download, FileText, Timer, Users,
@@ -39,6 +41,13 @@ import {
 
 type TabId = 'my-time' | 'attendance' | 'team-reports';
 type RangePreset = 'today' | 'week' | 'month' | 'custom';
+const RANGE_PRESETS: ReadonlyArray<{ value: RangePreset; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'custom', label: 'Custom' },
+];
+
 
 type AttendanceStatus = ReturnType<typeof deriveAttendanceStatus>;
 
@@ -226,48 +235,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
     setReportGenerated(false);
   };
 
-  const rangeControl = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex flex-wrap items-center bg-card border border-border rounded-lg p-1">
-        {([
-          ['today', 'Today'],
-          ['week', 'This Week'],
-          ['month', 'This Month'],
-          ['custom', 'Custom'],
-        ] as Array<[RangePreset, string]>).map(([value, label]) => (
-          <button
-            key={value}
-            onClick={() => changePreset(value)}
-            aria-pressed={preset === value}
-            className={`px-3 py-1.5 text-sm rounded-md transition-colors ${preset === value ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {preset === 'custom' && (
-        <div className="flex items-center gap-2">
-          <Input
-            type="date"
-            aria-label="Report start date"
-            value={customFrom}
-            max={customTo}
-            onChange={(e) => { setCustomFrom(e.target.value); setReportGenerated(false); }}
-            className="w-auto"
-          />
-          <span className="text-sm text-muted-foreground">to</span>
-          <Input
-            type="date"
-            aria-label="Report end date"
-            value={customTo}
-            min={customFrom}
-            onChange={(e) => { setCustomTo(e.target.value); setReportGenerated(false); }}
-            className="w-auto"
-          />
-        </div>
-      )}
-    </div>
-  );
+  const showRange = !!activeWorkspace && !loading && !error && activeTab !== 'attendance';
 
   return (
     <div className="h-full flex flex-col space-y-6">
@@ -281,10 +249,58 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center bg-card border border-border rounded-lg p-1 self-start">
-        <button onClick={() => setActiveTab('my-time')} aria-pressed={activeTab === 'my-time'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
-        <button onClick={() => setActiveTab('attendance')} aria-pressed={activeTab === 'attendance'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
-        {showTeamReports && <button onClick={() => setActiveTab('team-reports')} aria-pressed={activeTab === 'team-reports'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>}
+      <div className="space-y-2.5">
+        <div className="flex min-w-0 flex-col items-start gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex max-w-full flex-wrap items-center rounded-lg border border-border bg-card p-1">
+            <button onClick={() => setActiveTab('my-time')} aria-pressed={activeTab === 'my-time'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
+            <button onClick={() => setActiveTab('attendance')} aria-pressed={activeTab === 'attendance'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
+            {showTeamReports && <button onClick={() => setActiveTab('team-reports')} aria-pressed={activeTab === 'team-reports'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>}
+          </div>
+          {showRange && (
+            <Select value={preset} onValueChange={(value) => {
+              const selected = RANGE_PRESETS.find((option) => option.value === value);
+              if (selected) changePreset(selected.value);
+            }}>
+              <SelectTrigger aria-label="Report date range" className="w-full sm:ml-auto sm:w-44">
+                <span className="flex min-w-0 items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent position="popper" align="end">
+                {RANGE_PRESETS.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+        {showRange && preset === 'custom' && (
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:ml-auto sm:w-80">
+            <div className="grid min-w-0 gap-1">
+              <Label htmlFor="report-custom-from">From</Label>
+              <Input
+                id="report-custom-from"
+                type="date"
+                aria-label="Report start date"
+                value={customFrom}
+                max={customTo}
+                onChange={(event) => { setCustomFrom(event.target.value); setReportGenerated(false); }}
+                className="min-w-0"
+              />
+            </div>
+            <div className="grid min-w-0 gap-1">
+              <Label htmlFor="report-custom-to">To</Label>
+              <Input
+                id="report-custom-to"
+                type="date"
+                aria-label="Report end date"
+                value={customTo}
+                min={customFrom}
+                onChange={(event) => { setCustomTo(event.target.value); setReportGenerated(false); }}
+                className="min-w-0"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {!activeWorkspace ? (
@@ -311,7 +327,6 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
         <>
           {activeTab === 'my-time' && (
             <MyTimeTab
-              rangeControl={rangeControl}
               entriesInRange={myEntriesInRange}
               now={now}
               onExport={() => downloadCsv('my-time-report.csv', entriesToCsv(myEntriesInRange, { userName: () => userProfile?.name ?? 'Me' }))}
@@ -336,7 +351,6 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
           )}
           {showTeamReports && activeTab === 'team-reports' && (
             <TeamReportsTab
-              rangeControl={rangeControl}
               range={range}
               teamMembers={teamMembers}
               entriesInRange={teamEntriesInRange}
@@ -384,12 +398,10 @@ function BreakdownList({ title, rows }: { title: string; rows: Array<{ key: stri
 // ── My Time ─────────────────────────────────────────────────────────────────
 
 function MyTimeTab({
-  rangeControl,
   entriesInRange,
   now,
   onExport,
 }: {
-  rangeControl: React.ReactNode;
   entriesInRange: TimeEntry[];
   now: Date;
   onExport: () => void;
@@ -416,8 +428,7 @@ function MyTimeTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {rangeControl}
+      <div className="flex justify-end">
         <Button variant="outline" onClick={onExport} disabled={entriesInRange.length === 0}>
           <Download className="w-4 h-4 mr-2" /> Export CSV
         </Button>
@@ -850,7 +861,6 @@ function AttendanceTab({
 // ── Team Reports ────────────────────────────────────────────────────────────
 
 function TeamReportsTab({
-  rangeControl,
   range,
   teamMembers,
   entriesInRange,
@@ -860,7 +870,6 @@ function TeamReportsTab({
   generated,
   onGenerate,
 }: {
-  rangeControl: React.ReactNode;
   range: { from: Date; to: Date };
   teamMembers: Array<{ id: string; name: string; email: string; role: string; avatarUrl?: string; status?: string }>;
   entriesInRange: TimeEntry[];
@@ -920,7 +929,6 @@ function TeamReportsTab({
   if (allEntries.length === 0 && logs.length === 0) {
     return (
       <div className="space-y-6">
-        {rangeControl}
         <Card className="p-12 text-center">
           <BarChart2 className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
           <h3 className="text-lg font-semibold text-foreground mb-2">No team time recorded yet</h3>
@@ -932,9 +940,8 @@ function TeamReportsTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {rangeControl}
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button onClick={onGenerate}>
             <BarChart2 className="w-4 h-4 mr-2" /> Generate Report
           </Button>
@@ -952,7 +959,7 @@ function TeamReportsTab({
         <Card className="p-12 text-center">
           <BarChart2 className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
           <h3 className="text-lg font-semibold text-foreground mb-2">Choose a range and generate the report</h3>
-          <p className="text-sm text-muted-foreground">Pick Today, This Week, This Month, or a custom range above, then select Generate Report to see team totals and download the CSV.</p>
+          <p className="text-sm text-muted-foreground">Pick a date range above, then select Generate Report to see team totals and download the CSV.</p>
         </Card>
       ) : (
         <>
