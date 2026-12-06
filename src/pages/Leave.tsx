@@ -213,6 +213,23 @@ export default function Leave() {
   }, [fetchAdjustments]);
 
   // ── Actions ───────────────────────────────────────────────────────────
+  const refreshRequestBalances = async (requestUserId: string) => {
+    if (!workspaceId || !myId) return;
+    const refresh: Promise<unknown>[] = [];
+    if (requestUserId === myId) {
+      refresh.push(db.leaveBalances.forUser(workspaceId, myId, year)
+        .then((data) => setMyBalances((data ?? []) as LeaveBalanceSummary[])));
+    }
+    if (requestUserId === balanceMemberId) {
+      refresh.push(db.leaveBalances.forUser(workspaceId, balanceMemberId, year)
+        .then((data) => setMemberBalances((data ?? []) as LeaveBalanceSummary[])));
+    }
+    const results = await Promise.allSettled(refresh);
+    if (results.some((result) => result.status === "rejected")) {
+      toast.warning("Leave request updated, but the balance could not refresh. Reload to see the latest balance.");
+    }
+  };
+
   const handleCancel = async (req: LeaveRequest) => {
     if (!myId) return;
     setCancellingId(req.id);
@@ -220,6 +237,7 @@ export default function Leave() {
       await db.leaveRequests.cancel(req.id, myId);
       setMyRequests((prev) => prev.map((r) => (r.id === req.id ? { ...r, status: "cancelled" as const } : r)));
       setAllRequests((prev) => prev.map((r) => (r.id === req.id ? { ...r, status: "cancelled" as const } : r)));
+      await refreshRequestBalances(req.user_id);
       toast.success("Leave request cancelled");
     } catch (err) {
       toast.error("Could not cancel the request: " + errMessage(err));
@@ -263,6 +281,7 @@ export default function Leave() {
       setMyRequests((prev) => prev.map(patch));
       toast.success(decision.action === "approved" ? "Leave approved" : "Leave rejected");
       setDecision(null);
+      await refreshRequestBalances(decision.request.user_id);
     } catch (err) {
       setDecisionError(errMessage(err));
     } finally {
@@ -417,7 +436,7 @@ export default function Leave() {
         </div>
         <div className="flex items-center gap-2">
           <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
-            <SelectTrigger className="w-28">
+            <SelectTrigger aria-label="Leave balance year" className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

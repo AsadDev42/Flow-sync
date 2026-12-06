@@ -1,4 +1,5 @@
 import { Link, useSearchParams } from "react-router-dom";
+import { taskStage } from "@/lib/taskWorkflow";
 import { isOverdueTask as isOverdue } from "@/lib/taskStatus";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { Card } from "@/components/ui/card";
@@ -7,8 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Plus, Search, MoreHorizontal, CheckSquare, Clock, ArrowRight, Pencil, Trash, RotateCcw } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { Plus, Search, SlidersHorizontal, MoreHorizontal, CheckSquare, Clock, ArrowRight, Pencil, Trash, RotateCcw } from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
@@ -28,9 +29,9 @@ const selectClass =
 function priorityChipClass(priority: string) {
   switch (priority) {
     case "Urgent":
-      return "text-destructive border-destructive/30 bg-destructive/10";
+      return "text-destructive dark:text-red-300 border-destructive/30 bg-destructive/10";
     case "High":
-      return "text-destructive border-destructive/20 bg-destructive/5";
+      return "text-destructive dark:text-red-300 border-destructive/20 bg-destructive/5";
     case "Medium":
       return "text-secondary-foreground border-border bg-secondary";
     default:
@@ -59,6 +60,7 @@ function formatDueDate(dueDate: any): string {
 }
 
 export default function Tasks() {
+  const reduceMotion = useReducedMotion();
   const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const scope = params.get("scope") || "all";
@@ -84,6 +86,7 @@ export default function Tasks() {
   const [priorityFilter, setPriorityFilter] = useState("All");
   const [assigneeFilter, setAssigneeFilter] = useState("All");
   const [sortBy, setSortBy] = useState("due-date");
+  const [showFilters, setShowFilters] = useState(false);
 
   const loadTasks = useCallback(async () => {
     if (!activeWorkspace?.id) {
@@ -254,7 +257,8 @@ export default function Tasks() {
           (assigneeFilter === "unassigned" ? !t.assignee_id : t.assignee_id === assigneeFilter);
         const assignedToMe = !!userProfile?.id && t.assignee_id === userProfile.id;
         const matchesScope = scope === "mine" ? assignedToMe
-          : scope === "overdue" ? assignedToMe && isOverdue(t) : true;
+          : scope === "overdue" ? assignedToMe && isOverdue(t)
+          : scope === "review" ? taskStage(t.status) === "In Review" : true;
         return matchesSearch && matchesStatus && matchesPriority && matchesProject && matchesAssignee && matchesScope;
       })
       .sort((a, b) => {
@@ -274,59 +278,27 @@ export default function Tasks() {
     profiles: { name: m.name, email: m.email },
   }));
 
+  const projectName = projects.find((project) => project.id === projectFilter)?.name;
+  const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
+  const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
+  const selectScope = (next: string) => {
+    if (next === "review") setStatusFilter("All");
+    setFilter("scope", next);
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+    <div className="mx-auto max-w-[1600px] space-y-4 pb-6">
+      <header className="space-y-3 rounded-2xl border border-border bg-card p-3 sm:space-y-4 sm:p-5">
         <div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">Tasks</h1>
-          <p className="text-muted-foreground">Find work assigned to you or see what the whole workspace is doing.</p>
-          <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Task views">
-            {[["all", "All tasks"], ["mine", "Assigned to me"], ["overdue", "My overdue"]].map(([value, label]) => (
-              <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} className="rounded-full" onClick={() => setFilter("scope", value)}>{label}</Button>
-            ))}
-            <Button variant="ghost" size="sm" className="rounded-full" asChild><Link to="/kanban">Task board <ArrowRight className="ml-1 h-4 w-4" /></Link></Button>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-64">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
-          </div>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selectClass} aria-label="Filter by status">
-            <option value="All">All Statuses</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-          <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className={selectClass} aria-label="Filter by priority">
-            <option value="All">All Priorities</option>
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </select>
-          <select value={projectFilter} onChange={(e) => setFilter("project", e.target.value)} className={selectClass} aria-label="Filter by project">
-            <option value="All">All Projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <select value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)} className={selectClass} aria-label="Filter by assignee">
-            <option value="All">All Assignees</option>
-            <option value="unassigned">Unassigned</option>
-            {teamMembers.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={selectClass} aria-label="Sort tasks">
-            <option value="due-date">Due Date</option>
-            <option value="priority">Priority</option>
-            <option value="newest">Newest First</option>
-            <option value="oldest">Oldest First</option>
-          </select>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Tasks</h1>
+              {projectName && <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">{projectName}</p>}
+            </div>
           <Dialog open={isAddOpen} onOpenChange={openTaskForm}>
             <DialogTrigger asChild>
-              <Button className="bg-primary hover:bg-primary/90 text-primary-foreground">
-                <Plus className="w-4 h-4 mr-2" /> New Task
+              <Button className="shrink-0 rounded-full" aria-label="New Task">
+                <Plus className="mr-1 h-4 w-4" /> New task
               </Button>
             </DialogTrigger>
             <DialogContent className="text-foreground max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -394,11 +366,69 @@ export default function Tasks() {
               </div>
             </DialogContent>
           </Dialog>
-        </div>
-      </div>
+          </div>
+          <p className="mt-2 hidden text-sm text-muted-foreground sm:block">{scope === "review" ? "Open work waiting for feedback or sign-off." : "See what’s assigned, move work forward, and find what needs review."}</p>
+          <div className="mt-3 grid grid-cols-2 gap-1.5 min-[620px]:flex min-[620px]:flex-wrap" aria-label="Task views">
+            {[["all", "All tasks"], ["mine", "Assigned to me"], ["overdue", "My overdue"], ["review", "Review queue"]].map(([value, label]) => (
+              <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} className="min-h-9 rounded-full" onClick={() => selectScope(value)}>
+                {label}{value === "review" && reviewCount > 0 && <span aria-hidden="true" className="ml-1 opacity-75">{reviewCount}</span>}
+              </Button>
+            ))}
 
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+          <div className="relative w-full min-[620px]:min-w-[155px] min-[620px]:flex-1 sm:max-w-xs">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
+          </div>
+          <select value={projectFilter} onChange={(e) => setFilter("project", e.target.value)} className={`${selectClass} min-w-0 flex-1 min-[620px]:flex-none min-[620px]:max-w-[210px]`} aria-label="Filter by project">
+            <option value="All">All Projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          <Button variant="outline" className="rounded-full" aria-expanded={showFilters} aria-controls="task-filters" onClick={() => setShowFilters(!showFilters)}>
+            <SlidersHorizontal className="h-4 w-4 sm:mr-2" /><span className="sr-only sm:not-sr-only">Filters</span>{advancedCount > 0 ? ` (${advancedCount})` : ""}
+          </Button>
+          <Button variant="ghost" size="sm" className="shrink-0 rounded-full px-2 sm:px-3" asChild><Link aria-label="Task board" to={projectFilter === "All" ? "/kanban" : `/kanban?project=${encodeURIComponent(projectFilter)}`}><span className="hidden sm:inline">Task </span>Board <ArrowRight aria-hidden className="ml-1 h-4 w-4" /></Link></Button>
+
+        </div>
+        <div id="task-filters" className={showFilters ? "grid grid-cols-2 gap-2 border-t border-border pt-3 lg:grid-cols-4" : "hidden"}>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${selectClass} w-full`} aria-label="Filter by status">
+            <option value="All">All Statuses</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className={`${selectClass} w-full`} aria-label="Filter by priority">
+            <option value="All">All Priorities</option>
+            {PRIORITIES.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+          <select value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)} className={`${selectClass} w-full`} aria-label="Filter by assignee">
+            <option value="All">All Assignees</option>
+            <option value="unassigned">Unassigned</option>
+            {teamMembers.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={`${selectClass} w-full`} aria-label="Sort tasks">
+            <option value="due-date">Due Date</option>
+            <option value="priority">Priority</option>
+            <option value="newest">Newest First</option>
+            <option value="oldest">Oldest First</option>
+          </select>
+        </div>
+      </header>
+
+      <div className="flex items-center justify-between px-1 text-sm text-muted-foreground" aria-live="polite">
+        <span>{loading ? "Loading tasks…" : `${filteredTasks.length} ${filteredTasks.length === 1 ? "task" : "tasks"}`}</span>
+        <span>{scope === "review" ? "Waiting for review" : projectName || "Workspace tasks"}</span>
+      </div>
       <Card className="overflow-hidden">
-        <div className="grid grid-cols-12 gap-4 p-4 text-sm font-medium text-muted-foreground border-b border-border bg-muted/40">
+        <div className="hidden xl:grid grid-cols-12 gap-3 p-4 text-sm font-medium text-muted-foreground border-b border-border bg-muted/40">
           <div className="col-span-4">Task Name</div>
           <div className="col-span-2">Project</div>
           <div className="col-span-2">Status</div>
@@ -428,33 +458,35 @@ export default function Tasks() {
               </Button>
             </div>
           ) : filteredTasks.length === 0 ? (
-            <div className="p-8 text-center text-muted-foreground">No tasks found.</div>
+            <div className="space-y-2 p-8 text-center">
+              <p className="font-semibold">{scope === "review" ? "Nothing waiting for review" : "No tasks match this view"}</p>
+              <p className="text-sm text-muted-foreground">{scope === "review" ? "Tasks appear here when they’re sent to review." : "Change your filters or create a task to get started."}</p>
+            </div>
           ) : (
             <AnimatePresence>
               {filteredTasks.map((task, i) => (
                 <motion.div
                   key={task.id}
-                  initial={{ opacity: 0, y: 8 }}
+                  initial={reduceMotion ? false : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.98 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 32, delay: Math.min(i * 0.03, 0.15) }}
-                  onClick={() => setSelectedTask(task)}
-                  className="grid grid-cols-12 gap-4 p-4 items-center hover:bg-muted/50 transition-colors group cursor-pointer"
+                  exit={reduceMotion ? { opacity: 1 } : { opacity: 0, y: -3 }}
+                  transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 34, delay: Math.min(i * 0.018, 0.09) }}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-4 items-start transition-colors hover:bg-muted/30 xl:grid-cols-12 xl:items-center"
                 >
-                  <div className="col-span-4 flex items-center gap-3 min-w-0">
+                  <div className="col-start-1 row-start-1 min-w-0 flex items-center gap-2 xl:col-span-4 xl:col-start-auto xl:row-start-auto">
                     <Button
                       variant="ghost"
                       size="icon"
-                      className={`w-5 h-5 rounded border shrink-0 ${task.status === "Done" ? "bg-accent border-accent text-accent-foreground" : "border-border hover:border-accent text-transparent hover:text-accent/50"}`}
+                      className={`h-8 w-8 rounded-lg border shrink-0 ${task.status === "Done" ? "bg-accent border-accent text-accent-foreground" : "border-border text-muted-foreground hover:border-accent hover:text-accent"}`}
                       onClick={(e) => handleToggleDone(task, e)}
                       aria-label={task.status === "Done" ? "Mark task as To Do" : "Mark task as Done"}
                     >
                       <CheckSquare className="w-3 h-3" />
                     </Button>
                     <div className="min-w-0">
-                      <p className={`font-medium truncate ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
+                      <button type="button" onClick={() => setSelectedTask(task)} className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
                         {task.title}
-                      </p>
+                      </button>
                       <div className="flex items-center gap-2 mt-1 flex-wrap">
                         <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${priorityChipClass(task.priority)}`}>
                           {task.priority}
@@ -469,29 +501,30 @@ export default function Tasks() {
                     </div>
                   </div>
 
-                  <div className="col-span-2 text-sm text-muted-foreground truncate">
+                  <div className="col-start-1 row-start-2 truncate pl-10 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0 xl:text-sm">
                     {task.projects?.name || "No Project"}
+                    <span className="xl:hidden">{task.profiles?.name ? ` · ${task.profiles.name}` : " · Unassigned"}</span>
                   </div>
 
-                  <div className="col-span-2">
+                  <div className="col-start-1 row-start-3 pl-10 xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:pl-0">
                     <Badge variant="outline" className={`font-normal ${statusChipClass(task.status)}`}>
                       {task.status}
                     </Badge>
                   </div>
 
-                  <div className="col-span-1 text-sm text-muted-foreground truncate">
+                  <div className="hidden xl:block xl:col-span-1 text-sm text-muted-foreground truncate">
                     {task.profiles?.name || "—"}
                   </div>
 
-                  <div className="col-span-2 flex items-center gap-1 text-sm text-muted-foreground">
-                    <Clock className="w-3 h-3 shrink-0" />
-                    <span className={isOverdue(task) ? "text-destructive" : ""}>{formatDueDate(task.due_date)}</span>
+                  <div className="col-start-2 row-start-3 flex items-center gap-1 text-xs text-muted-foreground xl:col-span-2 xl:col-start-auto xl:row-start-auto xl:text-sm">
+                    {task.due_date && <Clock className="w-3 h-3 shrink-0" />}
+                    <span className={isOverdue(task) ? "text-destructive dark:text-red-300" : ""}>{task.due_date ? formatDueDate(task.due_date) : "No due date"}</span>
                   </div>
 
-                  <div className="col-span-1 flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <DropdownMenu>
+                  <div className="col-start-2 row-start-1 flex justify-end gap-1 xl:col-span-1 xl:col-start-auto xl:row-start-auto">
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={(e) => e.stopPropagation()}>
+                        <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={`Actions for ${task.title}`} onClick={(e) => e.stopPropagation()}>
                           <MoreHorizontal className="w-4 h-4" />
                         </Button>
                       </DropdownMenuTrigger>

@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Plus, Trash2 } from "lucide-react";
 import { db } from "@/lib/db";
+import { isPagesDemo } from "@/lib/appRouting";
 import { toast } from "sonner";
 import type { PayProfile, SalaryComponent } from "@/lib/database.types";
 import { errMessage } from "./payrollUtils";
@@ -79,9 +80,9 @@ export default function PayProfileDialog({
     setEmploymentType(profile?.employment_type ?? "full-time");
     setJoiningDate(profile?.joining_date ?? "");
     setIsActive(profile ? profile.status === "active" : true);
-    setBankName(profile?.bank_name ?? "");
-    setBankTitle(profile?.bank_account_title ?? "");
-    setBankNumber(profile?.bank_account_number ?? "");
+    setBankName(isPagesDemo ? "" : profile?.bank_name ?? "");
+    setBankTitle(isPagesDemo ? "" : profile?.bank_account_title ?? "");
+    setBankNumber(isPagesDemo ? "" : profile?.bank_account_number ?? "");
     setComponents([]);
     setRemovedIds([]);
     setCopyFromId("");
@@ -154,9 +155,11 @@ export default function PayProfileDialog({
         employment_type: employmentType,
         joining_date: joiningDate || null,
         status: isActive ? ("active" as const) : ("inactive" as const),
-        bank_name: bankName.trim(),
-        bank_account_title: bankTitle.trim(),
-        bank_account_number: bankNumber.trim(),
+        ...(!isPagesDemo && {
+          bank_name: bankName.trim(),
+          bank_account_title: bankTitle.trim(),
+          bank_account_number: bankNumber.trim(),
+        }),
       };
       let profileId = profile?.id;
       if (profile) {
@@ -315,20 +318,26 @@ export default function PayProfileDialog({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="grid gap-2">
-              <Label>Bank name</Label>
-              <Input value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder="e.g. Meezan Bank" />
+          {isPagesDemo ? (
+            <p className="rounded-lg border border-border/50 bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              Use sample pay values only. Bank details are disabled in the public demo.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid gap-2">
+                <Label>Bank name</Label>
+                <Input value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder="e.g. Meezan Bank" />
+              </div>
+              <div className="grid gap-2">
+                <Label>Account title</Label>
+                <Input value={bankTitle} onChange={(e) => setBankTitle(e.target.value)} placeholder="Account holder name" />
+              </div>
+              <div className="grid gap-2">
+                <Label>Account number / IBAN</Label>
+                <Input value={bankNumber} onChange={(e) => setBankNumber(e.target.value)} placeholder="PK36…" />
+              </div>
             </div>
-            <div className="grid gap-2">
-              <Label>Account title</Label>
-              <Input value={bankTitle} onChange={(e) => setBankTitle(e.target.value)} placeholder="Account holder name" />
-            </div>
-            <div className="grid gap-2">
-              <Label>Account number / IBAN</Label>
-              <Input value={bankNumber} onChange={(e) => setBankNumber(e.target.value)} placeholder="PK36…" />
-            </div>
-          </div>
+          )}
 
           <div className="border-t border-border/50 pt-4 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-end gap-3 sm:justify-between">

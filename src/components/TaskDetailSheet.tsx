@@ -1,16 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { CheckSquare, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
+import { ArrowRight, CheckSquare, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { db } from "@/lib/db";
-import { uploadFile, deleteFile } from "@/lib/storage";
-import { taskAttachmentPath } from "@/lib/storagePaths";
+import { uploadFile, deleteFile, downloadFileBlob } from "@/lib/storage";
+import { extractStoragePath, taskAttachmentPath, uniqueFileName } from "@/lib/storagePaths";
 
-const STATUSES = ["To Do", "In Progress", "In Review", "Done"] as const;
+import { TASK_STAGES, STAGE_GUIDE, taskStage } from "@/lib/taskWorkflow";
 const PRIORITIES = ["Low", "Medium", "High", "Urgent"] as const;
 const DEBOUNCE_MS = 500;
 
@@ -52,6 +52,9 @@ export function TaskDetailSheet({
   const [newSubtask, setNewSubtask] = useState("");
   const [newComment, setNewComment] = useState("");
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"details" | "activity">("details");
+  const [changingStage, setChangingStage] = useState(false);
+  const stageBusy = useRef(false);
 
   // Optimistic local copy of the task being edited. Text fields update this
   // immediately and persist through a ~500ms debounce (B25); picker fields
@@ -104,6 +107,7 @@ export function TaskDetailSheet({
       db.taskAttachments.list(taskId),
       db.activity.listForEntity(taskId),
     ]);
+    if (taskIdRef.current !== taskId) return;
     const [sub, com, att, act] = results;
     if (sub.status === "fulfilled") setSubtasks(sub.value || []);
     if (com.status === "fulfilled") setComments(com.value || []);
@@ -117,6 +121,9 @@ export function TaskDetailSheet({
 
   useEffect(() => {
     if (task?.id) {
+      setMobilePane("details");
+      setNewComment("");
+      setNewSubtask("");
       setSubtasks([]);
       setComments([]);
       setAttachments([]);
@@ -145,12 +152,14 @@ export function TaskDetailSheet({
 
   /** Immediate save for picker/select fields, with revert + real error toast. */
   const saveFieldNow = async (field: string, value: any, activityAction?: string) => {
+    const taskId = task.id.toString();
     const previous = committedRef.current ? { ...committedRef.current } : { ...localTask };
     const next = { ...localTask, [field]: value };
     setLocalTask(next);
     onUpdate(next);
     try {
-      const saved: any = await db.tasks.update(task.id.toString(), { [field]: value });
+      const saved: any = await db.tasks.update(taskId, { [field]: value });
+      if (taskIdRef.current !== taskId) return false;
       const committed = { ...next, ...(saved && typeof saved === "object" ? saved : {}), [field]: value };
       committedRef.current = committed;
       setLocalTask(committed);
@@ -159,11 +168,14 @@ export function TaskDetailSheet({
         logActivity(activityAction, { [field]: value });
         refreshActivity();
       }
+      return true;
     } catch (err: any) {
+      if (taskIdRef.current !== taskId) return false;
       committedRef.current = previous;
       setLocalTask(previous);
       onUpdate(previous);
       toast.error(err?.message || `Failed to update ${field}`);
+      return false;
     }
   };
 
@@ -196,8 +208,18 @@ export function TaskDetailSheet({
     }, DEBOUNCE_MS);
   };
 
-  const handleMarkComplete = async () => {
-    await saveFieldNow("status", localTask.status === "Done" ? "To Do" : "Done", "Updated status");
+  const stage = taskStage(localTask.status);
+  const guide = stage ? STAGE_GUIDE[stage] : null;
+  const moveStage = async (next: string) => {
+    if (stageBusy.current || next === localTask.status) return;
+    stageBusy.current = true;
+    setChangingStage(true);
+    try {
+      if (await saveFieldNow("status", next, `Moved task to ${next}`)) toast.success(`Task moved to ${next}`);
+    } finally {
+      stageBusy.current = false;
+      setChangingStage(false);
+    }
   };
 
   // ── Subtasks ────────────────────────────────────────────────────────────
@@ -315,8 +337,8 @@ export function TaskDetailSheet({
     try {
       if (!userProfile?.id) throw new Error("Not authenticated");
       if (!workspaceId) throw new Error("No workspace selected");
-      const storagePath = taskAttachmentPath(workspaceId, task.id, file.name);
-      const { path, url } = await uploadFile(storagePath, file, { upsert: true, contentType: file.type || undefined });
+      const storagePath = taskAttachmentPath(workspaceId, task.id, uniqueFileName(file.name));
+      const { path, url } = await uploadFile(storagePath, file, { upsert: false, contentType: file.type || undefined });
       const created: any = await db.taskAttachments.create({
         task_id: task.id,
         workspace_id: workspaceId,
@@ -338,6 +360,22 @@ export function TaskDetailSheet({
       toast.error(err?.message || "Failed to upload attachment");
     } finally {
       setUploadingAttachment(false);
+    }
+  };
+
+  const handleDownloadAttachment = async (att: any) => {
+    try {
+      const path = att.storage_path || extractStoragePath(att.file_url);
+      if (!path) throw new Error("Attachment storage path is missing");
+      const file = await downloadFileBlob(path);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = att.file_name || "attachment";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch {
+      toast.error("Couldn't download this attachment. Please try again.");
     }
   };
 
@@ -365,22 +403,26 @@ export function TaskDetailSheet({
     "w-full bg-background border border-border rounded-md h-8 px-2 text-foreground focus:outline-none focus:border-primary";
 
   return (
-    <Sheet open={!!task} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full sm:max-w-4xl border-l border-border bg-background p-0 overflow-y-auto">
-        <div className="flex flex-col h-full md:flex-row">
-          <div className="flex-1 flex flex-col border-r border-border/50">
-            <div className="p-6 border-b border-border/50">
-              <div className="flex items-center justify-between mb-4">
+    <Sheet open={!!task} onOpenChange={(open) => {
+      if (!open && !stageBusy.current) {
+        taskIdRef.current = null;
+        onClose();
+      }
+    }}>
+      <SheetContent className="w-full max-w-none sm:w-[95vw] sm:max-w-4xl border-l border-border bg-background p-0 overflow-y-auto">
+        <SheetTitle className="sr-only">{localTask.title || "Task details"}</SheetTitle>
+        <SheetDescription className="sr-only">Edit the task, move it through review, or view its activity.</SheetDescription>
+        <div className="flex min-h-full flex-col md:h-full md:flex-row">
+          <div className="min-w-0 flex-1 flex flex-col md:border-r border-border/50">
+            <div className="border-b border-border/50 p-4 sm:p-6">
+              <div className="mb-3 flex items-center justify-between gap-2 pr-8">
                 <Badge variant="outline" className="bg-background border-border text-muted-foreground">
                   {localTask.projects?.name || localTask.project_name || "No Project"}
                 </Badge>
                 <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleMarkComplete}>
-                    <CheckSquare className={`w-4 h-4 ${localTask.status === "Done" ? "text-accent" : "text-muted-foreground"}`} />
-                  </Button>
-                  <DropdownMenu>
+                  <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8">
+                      <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Task options">
                         <MoreHorizontal className="w-4 h-4 text-muted-foreground" />
                       </Button>
                     </DropdownMenuTrigger>
@@ -412,17 +454,27 @@ export function TaskDetailSheet({
                 aria-label="Task title"
               />
 
-              <div className="grid grid-cols-2 gap-4 text-sm">
+              <section className="mb-4 rounded-xl border border-border bg-muted/35 p-3" aria-label="Task workflow">
+                <ol className="grid grid-cols-4 gap-1.5" aria-label="Workflow stages">
+                  {TASK_STAGES.map((item) => <li key={item} aria-current={stage === item ? "step" : undefined}
+                    className={`rounded-md px-1 py-2 text-center text-xs ${stage === item ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground"}`}>{item}</li>)}
+                </ol>
+                {guide && <p className="mt-2 text-xs text-muted-foreground">{guide.hint}</p>}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {guide && <Button size="sm" className="min-h-10 rounded-full" disabled={changingStage} onClick={() => void moveStage(guide.next)}>
+                    {changingStage ? "Saving…" : guide.action}<ArrowRight aria-hidden className="ml-1 h-4 w-4" />
+                  </Button>}
+                  {stage === "In Review" && <Button variant="outline" size="sm" className="min-h-10 rounded-full" disabled={changingStage} onClick={() => void moveStage("In Progress")}>Send back</Button>}
+                </div>
+              </section>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
                 <div className="space-y-1">
-                  <span className="text-muted-foreground text-xs font-medium">Status</span>
-                  <select
-                    className={selectClass}
-                    value={localTask.status || "To Do"}
-                    onChange={(e) => saveFieldNow("status", e.target.value, "Updated status")}
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
+                  <label htmlFor="task-detail-status" className="text-muted-foreground text-xs font-medium">Status</label>
+                  <select id="task-detail-status" className={selectClass} disabled={changingStage}
+                    value={stage || localTask.status} onChange={(e) => void moveStage(e.target.value)}>
+                    {!stage && <option value={localTask.status}>{localTask.status}</option>}
+                    {TASK_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
@@ -470,9 +522,13 @@ export function TaskDetailSheet({
                   ))}
                 </div>
               )}
+              <div className="mt-4 flex gap-2 md:hidden" aria-label="Task sections">
+                <Button variant={mobilePane === "details" ? "secondary" : "ghost"} size="sm" aria-pressed={mobilePane === "details"} onClick={() => setMobilePane("details")}>Details</Button>
+                <Button variant={mobilePane === "activity" ? "secondary" : "ghost"} size="sm" aria-pressed={mobilePane === "activity"} onClick={() => setMobilePane("activity")}>Activity & comments</Button>
+              </div>
             </div>
 
-            <div className="p-6 space-y-8 flex-1 overflow-y-auto">
+            <div className={`${mobilePane === "activity" ? "hidden md:block" : ""} p-4 sm:p-6 space-y-6 flex-1 md:overflow-y-auto`}>
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-foreground flex items-center justify-between">
                   <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 text-muted-foreground" /> Description</span>
@@ -565,9 +621,9 @@ export function TaskDetailSheet({
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     {attachments.map((att) => (
                       <div key={att.id} className="flex items-center justify-between p-2 rounded-md border border-border bg-background group">
-                        <a href={att.file_url} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline truncate mr-2">
+                        <button type="button" aria-label={`Download ${att.file_name}`} onClick={() => void handleDownloadAttachment(att)} className="text-sm text-primary hover:underline truncate mr-2">
                           {att.file_name}
-                        </a>
+                        </button>
                         <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive shrink-0" onClick={() => handleDeleteAttachment(att)}>
                           <Trash className="w-3 h-3" />
                         </Button>
@@ -582,7 +638,7 @@ export function TaskDetailSheet({
                   ) : (
                     <>
                       <Plus className="w-6 h-6 text-muted-foreground group-hover:text-foreground mb-2" />
-                      <p className="text-sm text-muted-foreground group-hover:text-foreground">Click to upload or drag and drop</p>
+                      <p className="text-sm text-muted-foreground group-hover:text-foreground">Choose a file to attach</p>
                     </>
                   )}
                 </label>
@@ -590,7 +646,7 @@ export function TaskDetailSheet({
             </div>
           </div>
 
-          <div className="w-full md:w-80 flex flex-col bg-muted/30">
+          <div className={`${mobilePane === "details" ? "hidden md:flex" : "flex"} w-full md:w-80 md:shrink-0 flex-col bg-muted/30`}>
             <div className="p-4 border-b border-border/50">
               <h3 className="text-sm font-medium text-foreground flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-muted-foreground" /> Activity & Comments
@@ -647,7 +703,7 @@ export function TaskDetailSheet({
                     className="min-h-[80px] bg-background border-border resize-none mb-2 focus:border-primary text-sm"
                   />
                   <div className="flex justify-end">
-                    <Button size="sm" onClick={handleAddComment}>Comment</Button>
+                    <Button size="sm" disabled={!newComment.trim()} onClick={handleAddComment}>Post comment</Button>
                   </div>
                 </div>
               </div>

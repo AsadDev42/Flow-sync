@@ -1,3 +1,4 @@
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { Suspense, useState, useEffect } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
@@ -242,13 +243,25 @@ export default function Layout() {
     return true;
   });
 
+  const commsPaths = new Set(["/channels", "/messages"]);
+  const operationsPaths = new Set(["/leave", "/payroll", "/time-tracker", "/reports", "/billing"]);
+  const toolsPaths = new Set(["/calendar", "/reminders", "/files", "/sops", "/video-recording", "/ai"]);
+  const navGroups = [
+    { title: "Work", items: filteredWorkspaceItems },
+    { title: "Conversations", items: filteredCollaborationItems.filter((item) => commsPaths.has(item.href)) },
+    { title: "Workspace tools", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => toolsPaths.has(item.href)) },
+    { title: "Operations", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => operationsPaths.has(item.href)) },
+    { title: "Administration", items: filteredSystemItems.filter((item) => !operationsPaths.has(item.href) && !toolsPaths.has(item.href)) },
+  ];
+
   const NavGroup = ({ title, items }: { title: string, items: any[] }) => (
-    <div className="mb-8">
-      <h4 className="px-4 text-[12px] font-bold text-foreground/70 tracking-widest uppercase mb-4">{title}</h4>
-      <div className="space-y-1.5 px-2">
+    <div className="mb-4">
+      <h4 className="mb-1.5 px-4 text-[11px] font-semibold text-muted-foreground tracking-wider uppercase">{title}</h4>
+      <div className="space-y-0.5 px-2">
         {items.map((item) => {
-          const isActive = location.pathname === item.href || 
-            (item.href.includes('?') && location.pathname === item.href.split('?')[0] && location.search === `?${item.href.split('?')[1]}`);
+          const [path, search] = item.href.split("?");
+          const onTeam = location.pathname === "/settings" && new URLSearchParams(location.search).get("tab") === "team";
+          const isActive = location.pathname === path && (search ? onTeam : path !== "/settings" || !onTeam);
           return (
             <Link
               key={item.href}
@@ -260,13 +273,13 @@ export default function Layout() {
                   setSelectedProjectId(null);
                 }
               }}
-              className={`group flex items-center gap-3 rounded-md px-3 py-2.5 text-[15px] transition-all relative ${
+              className={`group flex items-center gap-3 min-h-10 rounded-lg px-3 py-2 text-sm transition-colors relative ${
                 isActive 
-                  ? "active-nav-item bg-primary/10 text-primary font-bold shadow-sm" 
+                  ? "active-nav-item bg-primary/10 text-primary font-semibold"
                   : "text-foreground/70 font-semibold hover:bg-secondary/80 hover:text-foreground"
               }`}
             >
-              <item.icon className={`h-5 w-5 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
+              <item.icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
               <span className="flex-1">{item.title}</span>
               {item.title === 'Reminders' && remindersCount > 0 && (
                 <Badge variant="secondary" className="bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center">{remindersCount}</Badge>
@@ -376,17 +389,17 @@ export default function Layout() {
   );
 
   const NavigationSidebar = () => (
-    <div className="sidebar-container flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
+    <div className="sidebar-container min-w-0 flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
       <div className="h-16 flex items-center px-6 border-b border-border gap-3">
         {activeWorkspace?.logoUrl && (
           <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
         )}
         <h2 className="font-bold text-lg text-foreground truncate">{activeWorkspace?.name || 'Flow-sync'}</h2>
       </div>
-      <ScrollArea className="flex-1 py-6">
-        {filteredWorkspaceItems.length > 0 && <NavGroup title="WORKSPACE" items={filteredWorkspaceItems} />}
-        {filteredCollaborationItems.length > 0 && <NavGroup title="COLLABORATION" items={filteredCollaborationItems} />}
-        {filteredSystemItems.length > 0 && <NavGroup title="SYSTEM" items={filteredSystemItems} />}
+      <ScrollArea className="flex-1 py-4">
+        <nav aria-label="Workspace pages">
+          {navGroups.filter((group) => group.items.length > 0).map((group) => <NavGroup key={group.title} title={group.title} items={group.items} />)}
+        </nav>
       </ScrollArea>
     </div>
   );
@@ -443,7 +456,7 @@ export default function Layout() {
       {/* Mobile Sidebar */}
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Open workspace navigation" className="md:hidden absolute top-3 left-3 z-50">
+          <Button variant="ghost" size="icon" aria-label="Open workspace navigation" className="lg:hidden absolute top-3 left-3 z-50">
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
@@ -456,10 +469,10 @@ export default function Layout() {
       </Sheet>
 
       {/* Desktop Sidebar */}
-      <div className={`hidden md:flex h-full ${
+      <div className={`hidden lg:flex h-full shrink-0 ${
         activeWorkspace?.appearance?.sidebarLayout === 'Compact' ? 'w-[240px]' : 
         activeWorkspace?.appearance?.sidebarLayout === 'Expanded' ? 'w-[380px]' : 
-        'w-[320px]'
+        'w-[288px]'
       }`}>
         <WorkspaceRail />
         <NavigationSidebar />
@@ -467,7 +480,7 @@ export default function Layout() {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
-<header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 md:px-8 gap-1 sm:gap-3 bg-background border-b border-border shadow-sm z-40">
+<header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 lg:px-6 gap-1 sm:gap-2 bg-background border-b border-border shadow-sm z-40">
           <GlobalReminders />
           <GlobalAIAssistant />
           
@@ -491,17 +504,13 @@ export default function Layout() {
             }
           }} />
 
-          <Button variant="ghost" size="icon" onClick={() => navigate('/ai')} aria-label="Open AI Assistant" className="hidden sm:inline-flex text-muted-foreground hover:text-accent hover:bg-accent/10">
-            <Bot className="w-5 h-5" />
-          </Button>
-          
-          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="text-muted-foreground hover:text-accent hover:bg-accent/10">
+          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch color theme" className="text-muted-foreground hover:text-accent hover:bg-accent/10">
             {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
           </Button>
 
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative hover:text-accent hover:bg-accent/10">
+              <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-accent hover:bg-accent/10">
                 <Bell className="w-5 h-5 text-muted-foreground" />
                 {notifications.length > 0 && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-accent rounded-full border-2 border-background"></span>
@@ -552,16 +561,15 @@ export default function Layout() {
           
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <div className="relative cursor-pointer ml-2">
-                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary/20 to-secondary/20 flex items-center justify-center text-primary font-bold text-sm border border-primary/20 overflow-hidden">
-                  {userProfile?.avatarUrl ? (
-                    <img src={userProfile.avatarUrl} alt="Profile" className="w-full h-full object-cover" />
-                  ) : (
-                    userProfile?.name?.substring(0, 2).toUpperCase() || "ME"
-                  )}
-                </div>
+              <button type="button" aria-label="Account menu" className="relative ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Avatar className="h-8 w-8 border border-primary/20">
+                  <AvatarImage src={userProfile?.avatarUrl || undefined} alt="" />
+                  <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+                    {userProfile?.name?.substring(0, 2).toUpperCase() || "ME"}
+                  </AvatarFallback>
+                </Avatar>
                 <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-background rounded-full ${SHIFT_STATUSES.find(s => s.label === shiftStatus)?.dotClass || "bg-green-500"}`}></span>
-              </div>
+              </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
               <div className="flex items-center justify-start gap-2 p-2">
@@ -610,7 +618,7 @@ export default function Layout() {
                 navigate('/');
               }}>
                 <LogOut className="mr-2 h-4 w-4" />
-                <span>Log out</span>
+                <span>{isPagesDemo ? "Leave demo" : "Log out"}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

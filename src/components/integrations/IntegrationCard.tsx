@@ -44,13 +44,15 @@ function formatDate(value?: string | null): string {
 interface IntegrationCardProps {
   def: IntegrationDef;
   record: IntegrationRecord | null;
+  catalogueOnly?: boolean;
   onConnect?: (def: IntegrationDef) => void;
   onVerify?: (def: IntegrationDef) => void;
   onEdit?: (def: IntegrationDef) => void;
   onDisconnect?: (def: IntegrationDef) => void;
 }
 
-export default function IntegrationCard({ def, record, onConnect, onVerify, onEdit, onDisconnect }: IntegrationCardProps) {
+export default function IntegrationCard({ def, record: connectedRecord, catalogueOnly = false, onConnect, onVerify, onEdit, onDisconnect }: IntegrationCardProps) {
+  const record = catalogueOnly ? null : connectedRecord;
   const reduceMotion = useReducedMotion();
   const status = effectiveStatus(record);
   const Icon = PROVIDER_ICONS[def.id] ?? Plug;
@@ -59,8 +61,9 @@ export default function IntegrationCard({ def, record, onConnect, onVerify, onEd
     | undefined;
   const isConnected = status !== "not_connected";
 
-  const statusChip =
-    status === "verified" ? (
+  const statusChip = catalogueOnly ? (
+    <Badge variant="outline" className="text-xs text-muted-foreground">Preview only</Badge>
+  ) : status === "verified" ? (
       <Badge variant="outline" className="gap-1 text-xs font-medium bg-primary/10 border-primary/20 text-primary">
         <CheckCircle2 className="h-3 w-3" /> Verified
       </Badge>
@@ -96,12 +99,12 @@ export default function IntegrationCard({ def, record, onConnect, onVerify, onEd
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold text-foreground">{def.name}</h3>
               {statusChip}
-              {def.availability === "requires_live_backend" && (
+              {!catalogueOnly && def.availability === "requires_live_backend" && (
                 <Badge variant="outline" className="text-xs font-medium text-muted-foreground">
                   Needs live backend
                 </Badge>
               )}
-              {def.availability === "coming_soon" && (
+              {!catalogueOnly && def.availability === "coming_soon" && (
                 <Badge variant="secondary" className="text-xs font-medium">
                   Coming soon
                 </Badge>
@@ -141,13 +144,13 @@ export default function IntegrationCard({ def, record, onConnect, onVerify, onEd
           </p>
         )}
 
-        {!isConnected && def.availability === "requires_live_backend" && def.unavailableNote && (
+        {!catalogueOnly && !isConnected && def.availability === "requires_live_backend" && def.unavailableNote && (
           <div className="flex gap-2 rounded-lg border border-border bg-muted/50 p-3">
             <Info className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
             <p className="text-xs text-muted-foreground leading-relaxed">{def.unavailableNote}</p>
           </div>
         )}
-        {!isConnected && def.availability === "coming_soon" && def.unavailableNote && (
+        {!catalogueOnly && !isConnected && def.availability === "coming_soon" && def.unavailableNote && (
           <div className="flex gap-2 rounded-lg border border-border bg-muted/50 p-3">
             <Info className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
             <p className="text-xs text-muted-foreground leading-relaxed">{def.unavailableNote}</p>
@@ -155,7 +158,7 @@ export default function IntegrationCard({ def, record, onConnect, onVerify, onEd
         )}
 
         <div className="flex flex-wrap gap-2 mt-auto pt-1">
-          {!isConnected && def.availability === "connectable" && onConnect && (
+          {!catalogueOnly && !isConnected && def.availability === "connectable" && onConnect && (
             <Button size="sm" className="gap-1 text-xs" onClick={() => onConnect(def)}>
               <Plug className="w-3 h-3" /> Connect
             </Button>

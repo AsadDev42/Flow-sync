@@ -35,7 +35,7 @@ import { db } from "@/lib/db";
 import type { BillingCycle, BillingPlan } from "@/lib/billing";
 import PlanCard from "@/components/billing/PlanCard";
 
-const spring = { type: "spring" as const, stiffness: 320, damping: 28, duration: 0.24 };
+const easeOut = [0.2, 0.65, 0.3, 1] as const;
 
 // The public pricing section reads the SAME plan catalogue as /billing.
 
@@ -89,38 +89,56 @@ const FAQS = [
   },
 ];
 
+const PREVIEW_STAGES = [
+  { label: "To do", action: "Start work" },
+  { label: "In progress", action: "Send to review" },
+  { label: "In review", action: "Mark done" },
+  { label: "Done", action: "Reset preview" },
+];
+
 function HeroPreview() {
+  const reduceMotion = useReducedMotion();
+  const [stage, setStage] = useState(0);
+
   return (
-    <div className="mx-auto mt-16 max-w-4xl rounded-2xl border border-border bg-card text-left shadow-sm" aria-hidden="true">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
-        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
-        <span className="h-2.5 w-2.5 rounded-full bg-muted" />
-        <span className="ml-3 text-xs text-muted-foreground">Flow-sync workspace</span>
-      </div>
-      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[160px_1fr]">
-        <div className="hidden space-y-2 sm:block">
-          {["Channels", "Projects", "Calendar", "Payroll"].map((item) => (
-            <div key={item} className="rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
-              {item}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          {["To do", "In progress", "Done"].map((col, ci) => (
-            <div key={col} className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">{col}</p>
-              {[0, 1].map((ri) => (
-                <div key={ri} className="space-y-2 rounded-lg border border-border p-3">
-                  <div className={`h-2 rounded bg-muted ${ri === 0 ? "w-4/5" : "w-3/5"}`} />
-                  <div className={`h-2 rounded bg-muted ${ci === 2 ? "w-2/5" : "w-3/5"}`} />
-                </div>
-              ))}
-            </div>
-          ))}
+    <section aria-label="Sample task workflow" className="mx-auto mt-10 max-w-4xl overflow-hidden rounded-2xl border border-border bg-card text-left shadow-sm sm:mt-14">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:px-6">
+        <div className="flex items-center gap-2">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <Layout className="size-4" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-sm font-semibold">See a task move through review</p>
+            <p className="text-xs text-muted-foreground">Sample preview · No changes are saved</p>
+          </div>
         </div>
       </div>
-    </div>
+      <div className="p-4 sm:p-6">
+        <ol aria-label="Task stages" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+          {PREVIEW_STAGES.map((item, i) => (
+            <li key={item.label} aria-current={stage === i ? "step" : undefined}
+              className={`relative flex min-h-14 items-center gap-2 rounded-xl border p-2.5 sm:min-h-16 sm:px-3 ${stage === i ? "border-primary/30 text-foreground" : "border-transparent bg-muted/60 text-muted-foreground"}`}>
+              {stage === i && (
+                <motion.span aria-hidden="true" layoutId={reduceMotion ? undefined : "landing-task-stage"} className="pointer-events-none absolute inset-0 rounded-[inherit] bg-primary/10"
+                  transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 440, damping: 38, mass: 0.8 }} />
+              )}
+              <span aria-hidden="true" className={`relative grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${stage === i ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>{i + 1}</span>
+              <span className="relative text-xs font-medium sm:text-sm">{item.label}</span>
+            </li>
+          ))}
+        </ol>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div aria-live="polite" aria-atomic="true">
+            <p className="text-sm font-semibold">Review the launch brief</p>
+            <p className="text-xs text-muted-foreground">Status: {PREVIEW_STAGES[stage].label}</p>
+          </div>
+          <Button size="sm" className="min-h-11 rounded-full" onClick={() => setStage((current) => (current + 1) % PREVIEW_STAGES.length)}>
+            {PREVIEW_STAGES[stage].action}
+            {stage < PREVIEW_STAGES.length - 1 && <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />}
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -156,11 +174,10 @@ export default function Index() {
 
   const cycle: BillingCycle = isAnnual ? "annual" : "monthly";
 
-  const fadeUp = (delay = 0) => ({
-    initial: reduceMotion ? (false as const) : { opacity: 0, y: 16 },
-    whileInView: { opacity: 1, y: 0 },
-    viewport: { once: true },
-    transition: { ...spring, delay: reduceMotion ? 0 : delay },
+  const fadeUp = (delay = 0, eager = false) => ({
+    initial: reduceMotion ? (false as const) : { opacity: 0, y: 10 },
+    ...(eager ? { animate: { opacity: 1, y: 0 } } : { whileInView: { opacity: 1, y: 0 }, viewport: { once: true, amount: 0.14 } }),
+    transition: { duration: reduceMotion ? 0 : 0.32, ease: easeOut, delay: reduceMotion ? 0 : delay },
   });
 
   return (
@@ -191,10 +208,10 @@ export default function Index() {
         </div>
       </nav>
 
-      <main className="pb-16 pt-32">
+      <main className="pb-16 pt-24 sm:pt-32">
         {/* Hero */}
         <section className="container mx-auto px-4 text-center">
-          <motion.div {...fadeUp()} className="mx-auto max-w-4xl">
+          <motion.div {...fadeUp(0, true)} className="mx-auto max-w-4xl">
             {isPagesDemo && <p className="mb-4 text-sm font-medium text-primary">Interactive demo · Sample data stays in this browser</p>}
             <h1 className="mb-6 text-4xl sm:text-5xl font-bold leading-tight tracking-tight md:text-6xl">
               One Workspace. <br className="hidden sm:block" /> Every Workflow.
@@ -214,7 +231,7 @@ export default function Index() {
               </Button>
             </div>
           </motion.div>
-          <motion.div {...fadeUp(0.1)}>
+          <motion.div {...fadeUp(0.07, true)}>
             <HeroPreview />
           </motion.div>
         </section>
