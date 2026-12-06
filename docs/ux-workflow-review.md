@@ -12,7 +12,7 @@
 - **Tasks:** Project → task creation with project preselected → Start work → upload evidence/post a comment → Send to review → Review queue → download the same file after reload → Send back → review again → Done → board matches. Tasks are readable cards on phones/tablets and a table on wide screens.
 - **Channels:** find or create a channel → send a message → reload the same channel → check the report count → go back and find the channel. Direct messages do not appear in the channel list.
 - **Operations:** start/pause/resume/reload a timer → report/CSV; submit and cancel leave → pending balance refreshes; sample pay profile → monthly draft → review/finalise → payslip/reload. These tests use local sample data and do not send money.
-- **Integrations:** browse the catalogue without providing credentials, generating keys, registering/testing webhooks or calling provider APIs. In the public demo, payroll does not ask for bank/IBAN details. These UI protections are not production authorization.
+- **Integrations:** browse the catalogue without providing credentials, generating keys, registering/testing webhooks or calling provider APIs. The demo sign-in page does not accept account credentials, and demo payroll does not ask for bank/IBAN details. These UI protections are not production authorization.
 - **Production not verified:** real login, separate users and roles, server-side credentials, cross-device data, external integrations, email, and payment depend on [the launch checklist](launch-checklist.md). The Pages build remains a browser-local demo.
 
 ## Repeat locally

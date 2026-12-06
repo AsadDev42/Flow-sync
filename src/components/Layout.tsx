@@ -618,7 +618,7 @@ export default function Layout() {
                 navigate('/');
               }}>
                 <LogOut className="mr-2 h-4 w-4" />
-                <span>Log out</span>
+                <span>{isPagesDemo ? "Leave demo" : "Log out"}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
