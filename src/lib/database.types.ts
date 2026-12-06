@@ -131,6 +131,7 @@ export interface WorkspaceSettings {
 export interface Project {
   id: string;
   workspace_id: string;
+  client_id?: string | null;
   name: string;
   description?: string;
   status?: string;

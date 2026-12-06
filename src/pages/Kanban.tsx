@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -161,9 +162,14 @@ function ColumnBody({ columnId, children }: { columnId: string; children: React.
 export default function Kanban() {
   const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
+  const [params, setParams] = useSearchParams();
+  const linkedProjectId = params.get("project");
 
   const [projects, setProjects] = useState<any[]>([]);
-  const [projectId, setProjectId] = useState<string | null>(selectedProjectId);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const boardKey = `${workspaceId ?? ""}:${projectId ?? ""}`;
+  const currentBoard = useRef(boardKey);
+  currentBoard.current = boardKey;
   const [columns, setColumns] = useState<Column[]>([]);
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -203,20 +209,19 @@ export default function Kanban() {
   // ── Projects ──────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!workspaceId) return;
+    let stale = false;
     db.projects
       .list(workspaceId)
       .then((data: any[]) => {
+        if (stale) return;
         const list = data || [];
         setProjects(list);
-        setProjectId((prev) => {
-          if (prev && list.some((p) => p.id === prev)) return prev;
-          if (selectedProjectId && list.some((p) => p.id === selectedProjectId)) return selectedProjectId;
-          return list[0]?.id ?? null;
-        });
+        const chosen = [linkedProjectId, selectedProjectId].find((id) => id && list.some((p) => p.id === id));
+        setProjectId(chosen || list[0]?.id || null);
       })
-      .catch((e: any) => toast.error(e?.message || "Failed to load projects"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId]);
+      .catch((e: any) => { if (!stale) toast.error(e?.message || "Failed to load projects"); });
+    return () => { stale = true; };
+  }, [workspaceId, linkedProjectId, selectedProjectId]);
 
   // ── Board load — keyed on projectId so changing project refetches ─────────
   const loadBoard = useCallback(async () => {
@@ -236,7 +241,7 @@ export default function Kanban() {
         }
       }
       const normalized = (cols as any[]).map(normalizeColumn).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-      setColumns(normalized);
+      if (currentBoard.current !== boardKey) return;
       const data = (await db.tasks.list(projectId)) || [];
       const normalizedTasks = (data as any[]).map((t) => ({
         ...t,
@@ -244,15 +249,18 @@ export default function Kanban() {
         position: t.position ?? 0,
       })) as KanbanTask[];
       normalizedTasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      if (currentBoard.current !== boardKey) return;
+      setColumns(normalized);
       setTasks(normalizedTasks);
     } catch (e: any) {
+      if (currentBoard.current !== boardKey) return;
       toast.error(e?.message || "Failed to load board");
       setColumns([]);
       setTasks([]);
     } finally {
-      setLoading(false);
+      if (currentBoard.current === boardKey) setLoading(false);
     }
-  }, [workspaceId, projectId]);
+  }, [workspaceId, projectId, boardKey]);
 
   useEffect(() => {
     loadBoard();
@@ -268,16 +276,17 @@ export default function Kanban() {
         position: t.position ?? 0,
       })) as KanbanTask[];
       normalizedTasks.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      if (currentBoard.current !== boardKey) return;
       setTasks(normalizedTasks);
       // Also refresh columns in case the sheet renamed/moved via status.
       try {
         const cols = (await kanbanColumnsApi().list(projectId)) || [];
-        if (cols.length) setColumns(cols.map(normalizeColumn).sort((a: Column, b: Column) => (a.position ?? 0) - (b.position ?? 0)));
+        if (currentBoard.current === boardKey && cols.length) setColumns(cols.map(normalizeColumn).sort((a: Column, b: Column) => (a.position ?? 0) - (b.position ?? 0)));
       } catch { /* columns refresh is best-effort */ }
     } catch (e: any) {
-      toast.error(e?.message || "Failed to reload tasks");
+      if (currentBoard.current === boardKey) toast.error(e?.message || "Failed to reload tasks");
     }
-  }, [projectId]);
+  }, [projectId, boardKey]);
 
   // ── Grouping / filtering ──────────────────────────────────────────────────
   const assigneeFor = useCallback(
@@ -733,7 +742,8 @@ export default function Kanban() {
           <h1 className="text-3xl font-bold tracking-tight text-foreground">
             {selectedProject ? `${selectedProject.name} Tasks` : "Task Board"}
           </h1>
-          <p className="text-muted-foreground">Manage tasks across your workflow.</p>
+          <p className="text-muted-foreground">Move work through each stage of this project.</p>
+          {projectId && <Button size="sm" variant="ghost" asChild className="mt-1 rounded-full"><Link to={`/tasks?project=${encodeURIComponent(projectId)}`}>View task list</Link></Button>}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <select
@@ -742,6 +752,7 @@ export default function Kanban() {
               const id = e.target.value || null;
               setProjectId(id);
               setSelectedProjectId(id);
+              setParams(id ? { project: id } : {});
             }}
             className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             aria-label="Select project"

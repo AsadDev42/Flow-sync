@@ -128,6 +128,13 @@ export default function Tasks() {
     tags: "",
   });
 
+  const openTaskForm = (open: boolean) => {
+    if (open && projectFilter !== "All" && projects.some((project) => project.id === projectFilter)) {
+      setNewTask((draft) => ({ ...draft, project: projectFilter }));
+    }
+    setIsAddOpen(open);
+  };
+
   const handleAddTask = async () => {
     if (!newTask.title.trim()) {
       toast.error("Please enter a task title");
@@ -316,7 +323,7 @@ export default function Tasks() {
             <option value="newest">Newest First</option>
             <option value="oldest">Oldest First</option>
           </select>
-          <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+          <Dialog open={isAddOpen} onOpenChange={openTaskForm}>
             <DialogTrigger asChild>
               <Button className="bg-primary hover:bg-primary/90 text-primary-foreground">
                 <Plus className="w-4 h-4 mr-2" /> New Task
@@ -329,12 +336,12 @@ export default function Tasks() {
               </DialogHeader>
               <div className="grid grid-cols-2 gap-6 pt-4">
                 <div className="col-span-2 space-y-2">
-                  <Label>Task Title <span className="text-destructive">*</span></Label>
-                  <Input value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
+                  <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
+                  <Input id="task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="e.g. Update Homepage Hero Section" />
                 </div>
                 <div className="space-y-2">
-                  <Label>Project <span className="text-destructive">*</span></Label>
-                  <select value={newTask.project} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
+                  <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
+                  <select id="task-project" value={newTask.project} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
                     <option value="">Select a project...</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>

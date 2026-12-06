@@ -134,6 +134,14 @@ describe("Phase 4b — tasks", () => {
     expect(stored.position).toBe(7);
     expect(stored.tags).toEqual(["bug", "ui"]);
 
+    const completed = await db.tasks.update(task.id, { status: "Done" });
+    expect(completed.column_id).toBe(columns[3].id);
+    expect(completed.status).toBe("Done");
+
+    const reopened = await db.tasks.update(task.id, { status: "To Do" });
+    expect(reopened.column_id).toBe(todo.id);
+    expect(reopened.status).toBe("To Do");
+
     await db.tasks.delete(task.id);
     const afterDelete = await db.tasks.list(project.id);
     expect(afterDelete.some((t: any) => t.id === task.id)).toBe(false);

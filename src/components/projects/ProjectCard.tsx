@@ -37,6 +37,7 @@ export interface ProjectProgress {
 
 export interface ProjectCardProps {
   project: Project;
+  clientName?: string;
   progress: ProjectProgress;
   members: ProjectCardMember[];
   /** Stagger index for the mount animation. */
@@ -84,6 +85,7 @@ function formatDueDate(dueDate?: string) {
 
 export default function ProjectCard({
   project,
+  clientName,
   progress,
   members,
   index = 0,
@@ -131,6 +133,7 @@ export default function ProjectCard({
             <h3 className="truncate text-xl font-semibold text-foreground transition-colors group-hover:text-primary">
               {project.name}
             </h3>
+            {clientName && <p className="truncate text-xs text-muted-foreground">{clientName}</p>}
             {project.description ? (
               <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{project.description}</p>
             ) : null}

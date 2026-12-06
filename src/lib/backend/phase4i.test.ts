@@ -53,6 +53,23 @@ describe("Phase 4i — local demo responder (pure, data-grounded)", () => {
     expect(r.text).not.toContain("Future item");
   });
 
+  it("understands an ordinary personal task question without listing teammates’ tasks", () => {
+    const snap = emptySnap();
+    snap.tasks = [
+      task({ title: "My open task", assignee_id: ME }),
+      task({ title: "A teammate's task", assignee_id: "teammate" }),
+    ];
+    const result = answerQuestion("What tasks do I have?", snap, ME, NOW);
+    expect(result.text).toContain("My open task");
+    expect(result.text).not.toContain("A teammate's task");
+  });
+
+  it("routes a meeting time question to the calendar, not time tracking", () => {
+    const result = answerQuestion("What time is my next meeting?", emptySnap(), ME, NOW);
+    expect(result.text).toContain("No upcoming meetings");
+    expect(result.text).not.toContain("tracked");
+  });
+
   it("due today / due this week use real due dates (week ends Sunday)", () => {
     const snap = emptySnap();
     snap.tasks = [

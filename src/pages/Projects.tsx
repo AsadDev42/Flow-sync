@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Archive,
@@ -82,7 +82,10 @@ const PRIORITIES = ["Low", "Normal", "High", "Urgent"] as const;
 
 const EMPTY_PROGRESS: ProjectProgress = { total: 0, done: 0, percent: 0 };
 
+type ClientRecord = { id: string; name: string };
+
 interface ProjectFormState {
+  clientId: string;
   name: string;
   description: string;
   status: string;
@@ -92,6 +95,7 @@ interface ProjectFormState {
 }
 
 const EMPTY_FORM: ProjectFormState = {
+  clientId: "",
   name: "",
   description: "",
   status: "Planning",
@@ -128,8 +132,34 @@ const selectClassName =
 
 export default function Projects() {
   const navigate = useNavigate();
-  const { activeWorkspace, teamMembers, setSelectedProjectId } = useWorkspace();
+  const { activeWorkspace, teamMembers, userProfile, userRole, setSelectedProjectId } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
+  const canManageClients = userRole !== "Client";
+  const currentWorkspace = useRef(workspaceId);
+  currentWorkspace.current = workspaceId;
+  const [clientRecords, setClientRecords] = useState<ClientRecord[]>([]);
+  const [clientFilter, setClientFilter] = useState("");
+  const [myProjects, setMyProjects] = useState(false);
+  const [clientsReady, setClientsReady] = useState(false);
+  const [clientDialog, setClientDialog] = useState(false);
+  const [clientName, setClientName] = useState("");
+  const [savingClient, setSavingClient] = useState(false);
+  const clientNameById = useMemo(() => new Map(clientRecords.map((client) => [client.id, client.name])), [clientRecords]);
+
+  useEffect(() => {
+    let stale = false;
+    setClientsReady(false);
+    setClientRecords([]);
+    setClientFilter("");
+    setClientDialog(false);
+    if (!workspaceId || !canManageClients) return;
+    db.clients.list(workspaceId).then((records) => {
+      if (stale) return;
+      setClientRecords((records ?? []) as ClientRecord[]);
+      setClientsReady(true);
+    }).catch(() => { if (!stale) toast.error("Client records could not be loaded."); });
+    return () => { stale = true; };
+  }, [workspaceId, canManageClients]);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ProjectProgress>>({});
@@ -255,15 +285,40 @@ export default function Projects() {
 
   // ── Create / edit ─────────────────────────────────────────────────────────
 
-  const openCreate = () => {
+  const openCreate = (clientId = clientFilter) => {
     setEditingProject(null);
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, clientId });
     setFormOpen(true);
+  };
+
+  const saveClient = async () => {
+    const name = clientName.trim();
+    if (!name || !workspaceId || !clientsReady || !canManageClients) return;
+    if (clientRecords.some((client) => client.name.toLowerCase() === name.toLowerCase())) {
+      toast.error("A client with that name already exists.");
+      return;
+    }
+    setSavingClient(true);
+    try {
+      const created = (await db.clients.create({ workspace_id: workspaceId, name })) as ClientRecord | undefined;
+      if (!created?.id) throw new Error("Client was not returned");
+      if (currentWorkspace.current !== workspaceId) return;
+      setClientRecords((records) => [...records, created]);
+      setClientDialog(false);
+      setClientName("");
+      openCreate(created.id);
+      toast.success("Client added. Your new project form is ready.");
+    } catch {
+      toast.error("Could not add the client. Please try again.");
+    } finally {
+      setSavingClient(false);
+    }
   };
 
   const openEdit = (project: Project) => {
     setEditingProject(project);
     setForm({
+      clientId: project.client_id ?? "",
       name: project.name ?? "",
       description: project.description ?? "",
       status: project.status ?? "Planning",
@@ -300,6 +355,7 @@ export default function Projects() {
         status: form.status,
         priority: form.priority,
         due_date: form.dueDate || null,
+        ...(canManageClients && clientsReady ? { client_id: form.clientId || null } : {}),
       };
 
       if (editingProject) {
@@ -365,6 +421,7 @@ export default function Projects() {
         status: project.status ?? "Planning",
         priority: project.priority ?? "Normal",
         due_date: project.due_date ?? null,
+        ...(canManageClients && clientsReady ? { client_id: project.client_id ?? null } : {}),
         created_by: user.id,
       })) as Project;
       if (!copy?.id) throw new Error("Project copy was not returned by the server");
@@ -465,7 +522,10 @@ export default function Projects() {
         statusFilter === "All" ||
         statusFilter === "Archived" ||
         (p.status ?? "Planning") === statusFilter;
-      return matchesSearch && matchesStatus;
+      const matchesClient = !clientFilter || p.client_id === clientFilter;
+      const assignedToMe = !!userProfile?.id &&
+        (p.created_by === userProfile.id || p.project_members?.some((member) => member.user_id === userProfile.id));
+      return matchesSearch && matchesStatus && matchesClient && (!myProjects || assignedToMe);
     };
     const sortFn = (a: Project, b: Project) => {
       if (sortBy === "newest") return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
@@ -479,7 +539,7 @@ export default function Projects() {
       visibleProjects: filtered.filter((p) => p.is_archived !== true).sort(sortFn),
       archivedProjects: filtered.filter((p) => p.is_archived === true).sort(sortFn),
     };
-  }, [projects, searchQuery, statusFilter, sortBy]);
+  }, [projects, searchQuery, statusFilter, sortBy, clientFilter, myProjects, userProfile?.id]);
 
   const showArchivedSection =
     statusFilter === "All" || statusFilter === "Archived" ? archivedProjects.length > 0 : false;
@@ -517,6 +577,7 @@ export default function Projects() {
         <ProjectCard
           key={project.id}
           project={project}
+          clientName={project.client_id ? clientNameById.get(project.client_id) : undefined}
           index={offset + i}
           progress={progressMap[project.id] ?? EMPTY_PROGRESS}
           members={(project.project_members ?? []).map((m) => ({
@@ -537,15 +598,22 @@ export default function Projects() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="mb-2 text-4xl font-bold tracking-tight text-foreground">Projects</h1>
-          <p className="text-lg text-muted-foreground">Manage and track your team's initiatives.</p>
+          <h1 className="mb-2 text-3xl sm:text-4xl font-bold tracking-tight text-foreground">Projects</h1>
+          <p className="text-lg text-muted-foreground">Find your work, then open a project’s task list or board.</p>
         </div>
-        <Button onClick={openCreate} className="gap-2">
-          <Plus className="h-4 w-4" /> New Project
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageClients && clientsReady && <Button variant="outline" className="rounded-full" onClick={() => { setClientName(""); setClientDialog(true); }}>Add client</Button>}
+          <Button onClick={() => openCreate()} className="gap-2 rounded-full">
+            <Plus className="h-4 w-4" /> New Project
+          </Button>
+        </div>
       </div>
 
-      <div className="flex flex-col gap-4 sm:flex-row">
+      <div className="flex flex-wrap items-center gap-2" aria-label="Project views">
+        <Button size="sm" variant={myProjects ? "outline" : "default"} className="rounded-full" aria-pressed={!myProjects} onClick={() => setMyProjects(false)}>All projects</Button>
+        <Button size="sm" variant={myProjects ? "default" : "outline"} className="rounded-full" aria-pressed={myProjects} onClick={() => setMyProjects(true)}>My projects</Button>
+      </div>
+      <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
         <div className="relative max-w-xs flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -564,6 +632,10 @@ export default function Projects() {
           ))}
           <option value="Archived">Archived</option>
         </select>
+        {canManageClients && clientsReady && <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className={selectClassName} aria-label="Filter by client">
+          <option value="">All clients</option>
+          {clientRecords.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+        </select>}
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={selectClassName} aria-label="Sort projects">
           <option value="newest">Newest First</option>
           <option value="oldest">Oldest First</option>
@@ -593,7 +665,7 @@ export default function Projects() {
               ? "Create your first project to get started."
               : "Try adjusting your search or filters."}
           </p>
-          <Button onClick={openCreate}>Create Project</Button>
+          <Button onClick={() => openCreate()}>Create Project</Button>
         </div>
       ) : (
         statusFilter !== "Archived" && renderGrid(mainProjects)
@@ -608,6 +680,19 @@ export default function Projects() {
         </div>
       )}
       {statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects)}
+
+      <Dialog open={clientDialog} onOpenChange={(open) => { if (!savingClient) setClientDialog(open); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add a client</DialogTitle>
+            <DialogDescription>Create a workspace client record, then start a linked project.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveClient(); }}>
+            <div className="space-y-2"><Label htmlFor="client-name">Client name</Label><Input id="client-name" value={clientName} onChange={(e) => setClientName(e.target.value)} required maxLength={120} /></div>
+            <div className="flex justify-end"><Button className="rounded-full" disabled={savingClient || !clientName.trim()} type="submit">Save and start project</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Create / Edit dialog ─────────────────────────────────────────── */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -667,6 +752,13 @@ export default function Projects() {
               </select>
             </div>
 
+            {canManageClients && clientsReady && <div className="space-y-2">
+              <Label htmlFor="project-client">Client</Label>
+              <select id="project-client" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} className={`${selectClassName} w-full`}>
+                <option value="">No client</option>
+                {clientRecords.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+              </select>
+            </div>}
             <div className="space-y-2">
               <Label htmlFor="project-due">Due Date</Label>
               <Input
@@ -821,12 +913,9 @@ export default function Projects() {
                 </TabsContent>
 
                 <TabsContent value="tasks" className="space-y-4 pt-4">
-                  <Button variant="outline" size="sm" className="rounded-full" onClick={() => navigate(`/tasks?project=${encodeURIComponent(detailProject.id)}`)}>
-                    Open project task list
-                  </Button>
                   <div className="flex flex-wrap gap-2">
                     <Button asChild variant="outline" size="sm">
-                      <Link to="/tasks">
+                      <Link to={`/tasks?project=${encodeURIComponent(detailProject.id)}`}>
                         <ListTodo className="mr-2 h-4 w-4" /> Open in Tasks
                       </Link>
                     </Button>
@@ -836,7 +925,7 @@ export default function Projects() {
                       onClick={() => {
                         setSelectedProjectId(detailProject.id);
                         setDetailProject(null);
-                        navigate("/kanban");
+                        navigate(`/kanban?project=${encodeURIComponent(detailProject.id)}`);
                       }}
                     >
                       <KanbanSquare className="mr-2 h-4 w-4" /> Open Kanban Board
