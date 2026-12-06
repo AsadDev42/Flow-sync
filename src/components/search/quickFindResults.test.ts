@@ -32,6 +32,17 @@ describe("workspace Quick find", () => {
     expect(createQuickFindIndex(projects, [...tasks, { id: "q", title: "Assigned", project_id: "b", workspace_id: "ws", assignee_id: "u" }], memberScope).map(row => row.id)).toEqual(["a", "b", "m", "q"]);
   });
 
+  it("includes only eligible sample file names and exact workspace links", () => {
+    const files = [
+      { id: "f", name: "Launch notes", workspace_id: "ws", storage_path: "workspaces/ws/files/launch.txt" },
+      { id: "x", name: "Wrong workspace row", workspace_id: "ws2", storage_path: "workspaces/ws/files/other.txt" },
+      { id: "y", name: "Wrong workspace storage", workspace_id: "ws", storage_path: "workspaces/ws2/files/other.txt" },
+    ];
+    expect(createQuickFindIndex(projects, tasks, scope, files).filter(row => row.kind === "File").map(row => row.to))
+      .toEqual(["/files?file=f"]);
+    expect(createQuickFindIndex(projects, tasks, { ...scope, role: "Client" }, files).some(row => row.kind === "File")).toBe(false);
+  });
+
   it("requires a query, ranks exact first and caps the work shown", () => {
     const more = Array.from({ length: 10 }, (_, i) => ({ id: "e" + i, title: "Mobile " + i, project_id: "a" }));
     const index = createQuickFindIndex(projects, [...more, { id: "top", title: "Mobile", project_id: "a" }], scope);

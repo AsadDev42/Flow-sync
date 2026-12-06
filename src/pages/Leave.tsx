@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -37,6 +37,7 @@ import LeaveRequestRow from "@/components/leave/LeaveRequestRow";
 import ApplyLeaveDialog from "@/components/leave/ApplyLeaveDialog";
 import { LEAVE_COLORS, LEAVE_COLOR_KEYS, errMessage, type ReminderColorKey } from "@/components/leave/leaveUtils";
 import { canActOnLeaveRequest, leaveApprovalText } from "@/components/leave/leaveApprovalFlow";
+import { linkedLeaveRequest, parseLeaveRequestHandoff } from "@/lib/leaveRequestHandoff";
 import { resolveReminderColorKey } from "@/components/reminders/reminderUtils";
 
 const ADMIN_ROLES = ["Super Admin", "Owner", "Admin"];
@@ -207,6 +208,21 @@ function LeaveWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }:
     else next.set("tab", nextTab);
     return next;
   });
+  const hasExactRequest = searchParams.has("request");
+  const requestTarget = hasExactRequest ? parseLeaveRequestHandoff(`/leave?${searchParams.toString()}`) : null;
+  const focusedRequest = linkedLeaveRequest(requestTarget, {
+    workspaceId, actorId: myId, canReview: canSeeApprovals, isAdmin,
+  }, myRequests, allRequests);
+  const decisionLink = requestTarget?.tab === "approvals";
+  const canDecideFocused = Boolean(decisionLink && focusedRequest && canActOnLeaveRequest(focusedRequest, myId, isAdmin));
+  const linkedHeading = useRef<HTMLHeadingElement>(null);
+  const requestLinkQuery = hasExactRequest ? searchParams.toString() : "";
+  useEffect(() => {
+    if (requestLinkQuery && !loading && !loadError) linkedHeading.current?.focus();
+  }, [requestLinkQuery, loading, loadError]);
+  const exitRequest = () => {
+    setSearchParams(focusedRequest && decisionLink ? { tab: "approvals" } : {});
+  };
   const recentlyDecided = useMemo(
     () =>
       allRequests
@@ -517,6 +533,31 @@ function LeaveWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }:
             <Skeleton className="h-16 w-full" />
           </Card>
         </div>
+      ) : hasExactRequest ? (
+        <section aria-labelledby="linked-leave-heading" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="linked-leave-heading" tabIndex={-1} ref={linkedHeading} className="text-lg font-semibold text-foreground">
+              {focusedRequest ? (decisionLink ? (canDecideFocused ? "Leave request to review" : "Leave review details") : "Your leave request") : "Leave request unavailable"}
+            </h2>
+            <Button type="button" variant="outline" size="sm" onClick={exitRequest}>
+              {focusedRequest && decisionLink ? "Back to approvals" : "Back to leave"}
+            </Button>
+          </div>
+          {focusedRequest ? (
+            <LeaveRequestRow
+              request={focusedRequest}
+              colorKey={colorOf(focusedRequest.leave_type_id)}
+              showRequester={decisionLink}
+              approvalText={leaveApprovalText(focusedRequest, decisionLink ? myId : undefined)}
+              onCancel={decisionLink ? undefined : () => handleCancel(focusedRequest)}
+              cancelling={cancellingId === focusedRequest.id}
+              onApprove={canDecideFocused ? () => openDecision(focusedRequest, "approved") : undefined}
+              onReject={canDecideFocused ? () => openDecision(focusedRequest, "rejected") : undefined}
+            />
+          ) : (
+            <Card className="p-6 text-sm text-muted-foreground">This link doesn’t open for your account in the current workspace.</Card>
+          )}
+        </section>
       ) : noTypes && !isAdmin ? (
         <Card className="p-12 text-center">
           <CalendarOff className="w-10 h-10 text-muted-foreground mx-auto mb-3" />

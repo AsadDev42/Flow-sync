@@ -22,6 +22,8 @@ import { db } from "@/lib/db";
 import { copyToClipboard } from "@/lib/utils";
 import { DEFAULT_SOP_CATEGORIES } from "@/lib/sopContent";
 import { toast } from "sonner";
+import { backendMode } from "@/lib/backend";
+import { sopReviewStatus } from "@/lib/sopReview";
 import type { SopDocument } from "@/lib/database.types";
 import SopDocumentCard from "@/components/sops/SopDocumentCard";
 import SopEditorDialog, { type SopEditorValues } from "@/components/sops/SopEditorDialog";
@@ -44,6 +46,7 @@ function SopWorkspace() {
   const [documents, setDocuments] = useState<SopDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("All Documents");
   const [sort, setSort] = useState<SortKey>("recent");
@@ -92,6 +95,7 @@ function SopWorkspace() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = documents.filter((d) => {
+      if (reviewOnly && ["not-scheduled", "reviewed"].includes(sopReviewStatus(d))) return false;
       if (activeCategory !== "All Documents" && d.category !== activeCategory) return false;
       if (q && !d.title.toLowerCase().includes(q) && !(d.content ?? "").toLowerCase().includes(q)) return false;
       return true;
@@ -100,7 +104,7 @@ function SopWorkspace() {
     if (sort === "oldest")
       return [...filtered].sort((a, b) => (a.updated_at ?? a.created_at ?? "").localeCompare(b.updated_at ?? b.created_at ?? ""));
     return filtered; // "recent" — the repo already returns newest-updated first.
-  }, [documents, search, activeCategory, sort]);
+  }, [documents, search, activeCategory, sort, reviewOnly]);
 
   const handleShare = async (doc: SopDocument) => {
     if (doc.workspace_id !== workspaceId) return;
@@ -217,6 +221,8 @@ function SopWorkspace() {
             <SelectItem value="oldest">Oldest first</SelectItem>
           </SelectContent>
         </Select>
+        {backendMode === "local" && documents.length > 0 && <Button variant={reviewOnly ? "secondary" : "outline"}
+          size="sm" aria-pressed={reviewOnly} onClick={() => setReviewOnly(value => !value)}>Needs review</Button>}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-4 md:gap-8">
@@ -284,13 +290,14 @@ function SopWorkspace() {
           ) : visible.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground border border-dashed border-border rounded-xl">
               <p>No documents match these filters.</p>
-              <Button className="mt-3" size="sm" variant="outline" onClick={() => { setSearch(""); setActiveCategory("All Documents"); }}>Clear filters</Button>
+              <Button className="mt-3" size="sm" variant="outline" onClick={() => { setSearch(""); setActiveCategory("All Documents"); setReviewOnly(false); }}>Clear filters</Button>
             </div>
           ) : (
             visible.map((doc) => (
               <SopDocumentCard
                 key={doc.id}
                 doc={doc}
+                showReview={backendMode === "local"}
                 canEdit={canEdit}
                 onOpen={(d) => navigate(`/sops/${d.id}`)}
                 onEdit={openEdit}

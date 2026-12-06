@@ -1,3 +1,4 @@
+import { formatSopReviewDate, sopReviewLabels, sopReviewStatus } from "@/lib/sopReview";
 import { motion, useReducedMotion } from "framer-motion";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { formatSopDate, sopCategoryChipClass } from "./sopUtils";
 
 interface SopDocumentCardProps {
   doc: SopDocument;
+  showReview?: boolean;
   canEdit: boolean;
   onOpen: (doc: SopDocument) => void;
   onEdit: (doc: SopDocument) => void;
@@ -23,7 +25,7 @@ interface SopDocumentCardProps {
   onDelete: (doc: SopDocument) => void;
 }
 
-export default function SopDocumentCard({ doc, canEdit, onOpen, onEdit, onShare, onDelete }: SopDocumentCardProps) {
+export default function SopDocumentCard({ doc, showReview, canEdit, onOpen, onEdit, onShare, onDelete }: SopDocumentCardProps) {
   const reduceMotion = useReducedMotion();
   const excerpt = sopExcerpt(doc.content);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -66,6 +68,11 @@ export default function SopDocumentCard({ doc, canEdit, onOpen, onEdit, onShare,
               >
                 {doc.category}
               </span>
+            )}
+            {showReview && doc.review_owner_id && (
+              <p className="mt-1 text-xs text-muted-foreground">{sopReviewLabels[sopReviewStatus(doc)]}
+                {doc.review_due_on && <> · {formatSopReviewDate(doc.review_due_on)}</>}
+              </p>
             )}
             {excerpt && <p className="text-sm text-muted-foreground mt-1.5 line-clamp-2">{excerpt}</p>}
             <p className="text-xs text-muted-foreground mt-2">

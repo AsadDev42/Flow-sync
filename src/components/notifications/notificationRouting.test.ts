@@ -19,6 +19,16 @@ describe("notification destinations", () => {
     expect(notificationDestination({ type: "task", link: "/tasks?project=project_1&task=task-2\n" })).toBeNull();
   });
 
+  it("opens canonical scoped Leave notices, retaining compatibility with old ones", () => {
+    for (const tab of ["approvals", "my"]) {
+      const link = `/leave?tab=${tab}&request=leave-a1&workspace=ws_demo`;
+      expect(notificationDestination({ type: "leave", link })).toBe(link);
+      expect(notificationDestination({ type: "task", link })).toBeNull();
+    }
+    expect(notificationDestination({ type: "leave", link: "/leave?tab=approvals&request=leave-a1" })).toBeNull();
+    expect(notificationDestination({ type: "leave", link: "/leave?tab=approvals&request=leave-a1&workspace=ws_demo&request=other" })).toBeNull();
+  });
+
   it("does not open unrecognized, mismatched, or non-module destinations", () => {
     expect(notificationDestination({ type: "message", link: "/payroll" })).toBeNull();
     expect(notificationDestination({ type: "meeting", link: "https://example.com/calendar" })).toBeNull();

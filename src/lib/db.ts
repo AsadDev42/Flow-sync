@@ -1,5 +1,8 @@
+import { leaveRequestHandoffPath } from "./leaveRequestHandoff";
 import { backendMode, db as client } from './backend';
 import { isPagesDemo } from './appRouting';
+import { canPlanSopReview, isSopReviewDate, type SopReviewInput } from './sopReview';
+import { verifyWorkspaceRole } from './backend/workspaceMembership';
 import { resolveMentionedMembers } from './messageMentions';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
@@ -1215,6 +1218,48 @@ export const db = {
       const [doc] = await enrichSopAuthors([updated]);
       return doc ?? (updated as SopDocument);
     },
+    saveReview: async (id: string, workspaceId: string, expectedVersion: number, input: SopReviewInput): Promise<SopDocument> => {
+      if (backendMode !== 'local') throw new Error('SOP review is available in the local demo only');
+      if (!isSopReviewDate(input.dueOn) || input.dueOn < localDateKey(new Date())) {
+        throw new Error('Choose a valid review date from today onward');
+      }
+      if (input.intent === 'review' && input.dueOn === localDateKey(new Date())) {
+        throw new Error('Choose the next review date after today');
+      }
+      const user = await getCurrentUser();
+      if (!user?.id) throw new Error('An active workspace membership is required');
+      const { data: members, error: memberError } = await client.from('workspace_members')
+        .select('*').eq('workspace_id', workspaceId);
+      if (memberError) throw memberError;
+      const membership = verifyWorkspaceRole(members ?? [], workspaceId, user.id, true);
+      if (!membership) throw new Error('An active workspace membership is required');
+      const { data: current, error: findError } = await client.from('sop_documents')
+        .select('*').eq('id', id).eq('workspace_id', workspaceId).maybeSingle();
+      if (findError) throw findError;
+      if (!current) throw new Error('SOP not found');
+      if ((current.version ?? 1) !== expectedVersion) throw new Error('This SOP changed. Refresh before reviewing it.');
+
+      let patch: Record<string, unknown>;
+      if (input.intent === 'plan') {
+        if (!canPlanSopReview(membership.role)) throw new Error('This role cannot set a review plan');
+        if (!verifyWorkspaceRole(members ?? [], workspaceId, input.ownerId, true)) {
+          throw new Error('Choose an active workspace member');
+        }
+        patch = { review_owner_id: input.ownerId, review_due_on: input.dueOn };
+      } else {
+        if (current.review_owner_id !== user.id) throw new Error('Only the assigned owner can record this review');
+        patch = { reviewed_version: expectedVersion, reviewed_at: new Date().toISOString(), review_due_on: input.dueOn };
+      }
+      const write = client.from('sop_documents').update(patch)
+        .eq('id', id).eq('workspace_id', workspaceId);
+      if (current.version != null) write.eq('version', current.version);
+      if (input.intent === 'review') write.eq('review_owner_id', user.id);
+      const { data: result, error } = await write.select();
+      if (error) throw error;
+      if (!result?.[0]) throw new Error('This SOP changed. Refresh before reviewing it.');
+      const [doc] = await enrichSopAuthors([result[0]]);
+      return doc ?? result[0] as SopDocument;
+    },
     delete: async (id: string) => {
       const { error } = await client.from('sop_documents').delete().eq('id', id);
       if (error) throw error;
@@ -1617,7 +1662,7 @@ export const db = {
             workspace_id: data.workspace_id, user_id: approverId, type: 'leave',
             title: 'Leave request awaiting approval',
             content: `${requesterName} requested ${daysCount} day(s) of ${type.name} (${data.start_date} → ${data.end_date})`,
-            link: '/leave', is_read: false,
+            link: leaveRequestHandoffPath({ tab: 'approvals', requestId: result.id, workspaceId: data.workspace_id }), is_read: false,
           }]);
           if (notifyError) throw notifyError;
         }
@@ -1650,7 +1695,7 @@ export const db = {
           workspace_id: existing.workspace_id, user_id: existing.user_id, type: 'leave',
           title: decision === 'approved' ? 'Leave request approved' : 'Leave request rejected',
           content: `Your ${typeName} leave (${existing.start_date} → ${existing.end_date}) was ${decision}.${noteSuffix}`,
-          link: '/leave', is_read: false,
+          link: leaveRequestHandoffPath({ tab: 'my', requestId: existing.id, workspaceId: existing.workspace_id }), is_read: false,
         }]);
         if (notifyError) throw notifyError;
       } catch (e) { console.error('Failed to notify leave requester:', e); }
@@ -1682,7 +1727,7 @@ export const db = {
             workspace_id: existing.workspace_id, user_id: existing.approver_id, type: 'leave',
             title: 'Leave request cancelled',
             content: `${requesterName} cancelled their approved ${type?.name ?? 'leave'} (${existing.start_date} → ${existing.end_date}).`,
-            link: '/leave', is_read: false,
+            link: leaveRequestHandoffPath({ tab: 'approvals', requestId: existing.id, workspaceId: existing.workspace_id }), is_read: false,
           }]);
           if (notifyError) throw notifyError;
         }

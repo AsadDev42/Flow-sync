@@ -1,3 +1,4 @@
+import { getWorkspaceNavigation } from "./workspaceNavigation";
 import { WorkspaceQuickFind } from "@/components/search/WorkspaceQuickFind";
 import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
 import RouteBoundary from "./RouteBoundary";
@@ -7,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -16,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -39,35 +40,6 @@ function readThemePreference(): ThemePreference {
 }
 
 const WorkloadDemoDialog = lazy(() => import("./WorkloadDemoDialog"));
-
-const workspaceItems = [
-  { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { title: "Projects", href: "/projects", icon: FolderKanban },
-  { title: "Task Board", href: "/kanban", icon: CheckSquare },
-  { title: "Tasks", href: "/tasks", icon: ListTodo },
-];
-
-const collaborationItems = [
-  { title: "Channels", href: "/channels", icon: Hash },
-  { title: "Messages", href: "/messages", icon: MessageSquare },
-  { title: "Calendar", href: "/calendar", icon: Calendar },
-  { title: "Reminders", href: "/reminders", icon: BellRing },
-  { title: "Leave", href: "/leave", icon: CalendarOff },
-  { title: "Payroll", href: "/payroll", icon: Wallet },
-  { title: "SOPs", href: "/sops", icon: BookOpen },
-  { title: "Files", href: "/files", icon: FileText },
-  { title: "Video Recording", href: "/video-recording", icon: Video },
-];
-
-const systemItems = [
-  { title: "Time Tracker", href: "/time-tracker", icon: Timer },
-  { title: "Reports", href: "/reports", icon: BarChart2 },
-  { title: "AI Assistant", href: "/ai", icon: Bot },
-  { title: "Team", href: "/settings?tab=team", icon: Users },
-  { title: "Integrations", href: "/integrations", icon: Zap },
-  { title: "Billing", href: "/billing", icon: CreditCard },
-  { title: "Settings", href: "/settings", icon: Settings },
-];
 
 import { backendMode, db } from "@/lib/backend";
 import { db as repoDb } from "@/lib/db";
@@ -262,41 +234,11 @@ export default function Layout() {
     } catch { /* The in-memory preference still works. */ }
   };
 
-  const isClient = userRole === 'Client';
+  const navGroups = getWorkspaceNavigation(userRole);
 
-  const filteredWorkspaceItems = workspaceItems.filter(item => {
-    if (isClient) return ['Projects', 'Task Board'].includes(item.title);
-    return true;
-  });
-
-  const filteredCollaborationItems = collaborationItems.filter(item => {
-    if (isClient) return ['Messages', 'Calendar', 'Files'].includes(item.title);
-    return true;
-  });
-
-  const filteredSystemItems = systemItems.filter(item => {
-    if (isClient) return false;
-    return true;
-  });
-
-  const commsPaths = new Set(["/channels", "/messages"]);
-  const operationsPaths = new Set(["/leave", "/payroll", "/time-tracker", "/reports"]);
-  const knowledgePaths = new Set(["/files", "/sops", "/video-recording"]);
-  const toolsPaths = new Set(["/calendar", "/reminders", "/ai"]);
-  const adminRole = ["Super Admin", "Owner", "Admin"].includes(userRole);
-  const workItems = [...filteredWorkspaceItems].sort((a, b) => {
-    const order = userRole === "Member" ? ["/dashboard", "/tasks", "/projects", "/kanban"] : ["/dashboard", "/projects", "/tasks", "/kanban"];
-    return order.indexOf(a.href) - order.indexOf(b.href);
-  }).map((item) => userRole === "Member" && item.href === "/tasks" ? { ...item, href: "/tasks?scope=mine", title: "My Tasks" } : item);
-  const navGroups = [
-    { title: userRole === "Member" ? "My work" : "Work", items: workItems },
-    { title: "Chat", items: filteredCollaborationItems.filter((item) => commsPaths.has(item.href)) },
-    { title: "Knowledge & files", items: filteredCollaborationItems.filter((item) => knowledgePaths.has(item.href)) },
-    { title: "Daily tools", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => toolsPaths.has(item.href)) },
-    { title: "Operations", items: [...filteredCollaborationItems, ...filteredSystemItems].filter((item) => operationsPaths.has(item.href)) },
-    { title: adminRole ? "Administration" : "Settings & workspace", items: filteredSystemItems.filter((item) => !operationsPaths.has(item.href) && !toolsPaths.has(item.href)) },
-  ];
-
+  const navBadgeClass = (compact: boolean) => compact
+    ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
+    : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
   const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
     <div key={title} className={compact ? "mb-2 border-b border-border pb-2 last:border-0" : "mb-4"}>
       <h4 className={compact ? "sr-only" : "mb-1.5 px-4 text-[11px] font-semibold text-muted-foreground tracking-wider uppercase"}>{title}</h4>
@@ -312,10 +254,11 @@ export default function Layout() {
               key={item.href}
               to={item.href}
               aria-label={compact ? item.title : undefined}
+              aria-description={path === "/notifications" && notifications.length > 0 ? "Unread notifications" : undefined}
               aria-current={isActive ? "page" : undefined}
               onClick={() => {
                 setMobileNavOpen(false);
-                if (item.title === 'Projects') {
+                if (path === "/projects") {
                   setSelectedProjectId(null);
                 }
               }}
@@ -325,10 +268,13 @@ export default function Layout() {
                   : "text-foreground/70 font-semibold hover:bg-secondary/80 hover:text-foreground"
               }`}
             >
-              <item.icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
+              <item.icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
               {!compact && <span className="flex-1">{item.title}</span>}
-              {item.title === 'Reminders' && remindersCount > 0 && (
-                <Badge variant="secondary" className={compact ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground" : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center"}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
+              {path === "/reminders" && remindersCount > 0 && (
+                <Badge aria-hidden="true" variant="secondary" className={navBadgeClass(compact)}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
+              )}
+              {path === "/notifications" && notifications.length > 0 && (
+                <span aria-hidden="true" className={compact ? "absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" : "h-2 w-2 rounded-full bg-primary"} />
               )}
               {isActive && (
                 <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-full" />

@@ -40,7 +40,7 @@ def exercise(browser, base, width):
           const date = new Date(Date.now() + 5000).toISOString();
           db.messages.push({id: 'test-inbound-reply', channel_id: root.channel_id,
             user_id: 'usr_sarah_02', content: 'New feedback from another person',
-            message_type: 'text', parent_id: rootId, created_at: date});
+            message_type: 'text', parent_id: rootId, thread_only: true, created_at: date});
           localStorage.setItem(key, JSON.stringify(db));
           const values = Object.entries(localStorage).filter(([key]) => key.startsWith('flowsync:thread-follows:'));
           if (values.length !== 1 || JSON.stringify(values).includes(root.content)) throw Error('Unexpected stored content');

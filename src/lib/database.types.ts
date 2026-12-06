@@ -440,6 +440,10 @@ export interface SopDocument {
   updated_at?: string;
   version?: number;
   version_note?: string | null;
+  review_owner_id?: string | null;
+  review_due_on?: string | null;
+  reviewed_version?: number | null;
+  reviewed_at?: string | null;
   profiles?: Profile;
 }
 
