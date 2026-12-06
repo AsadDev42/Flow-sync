@@ -1,6 +1,6 @@
 import { canManageProjects, isProjectVisible } from "@/lib/projectVisibility";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Archive,
   CalendarDays,
@@ -10,6 +10,7 @@ import {
   FolderOpen,
   KanbanSquare,
   ListTodo,
+  Pencil,
   Loader2,
   Plus,
   Search,
@@ -55,6 +56,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import ProjectCard, { type ProjectProgress } from "@/components/projects/ProjectCard";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { isOverdueTask } from "@/lib/taskStatus";
 import { db } from "@/lib/db";
 import type { Project } from "@/lib/database.types";
 
@@ -91,6 +93,7 @@ interface ProjectFormState {
   description: string;
   status: string;
   priority: string;
+  startDate: string;
   dueDate: string;
   memberIds: string[];
 }
@@ -101,6 +104,7 @@ const EMPTY_FORM: ProjectFormState = {
   description: "",
   status: "Planning",
   priority: "Normal",
+  startDate: "",
   dueDate: "",
   memberIds: [],
 };
@@ -123,7 +127,7 @@ function isDoneStatus(status?: string | null) {
 
 function formatDate(value?: string | null) {
   if (!value) return "Not set";
-  const date = new Date(value);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00" : value);
   if (Number.isNaN(date.getTime())) return "Not set";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
@@ -133,6 +137,8 @@ const selectClassName =
 
 export default function Projects() {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const linkedProjectId = params.get("project");
   const { activeWorkspace, teamMembers, userProfile, userRole, setSelectedProjectId } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
   const projectManager = canManageProjects(userRole);
@@ -180,16 +186,29 @@ export default function Projects() {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [formMemberQuery, setFormMemberQuery] = useState("");
 
   // Delete confirmation
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Detail dialog
-  const [detailProject, setDetailProject] = useState<Project | null>(null);
+  const detailProject = linkedProjectId
+    ? projects.find((project) => project.id === linkedProjectId && project.workspace_id === workspaceId && isProjectVisible(userRole, userProfile?.id, project))
+    : undefined;
+  const openProjectId = detailProject?.id;
+  const detailKey = openProjectId ? JSON.stringify([workspaceId, userProfile?.id, userRole, openProjectId]) : null;
+  const currentDetailKey = useRef(detailKey);
+  currentDetailKey.current = detailKey;
+  const [loadedDetailKey, setLoadedDetailKey] = useState<string | null>(null);
+  const [taskLoadError, setTaskLoadError] = useState(false);
+  const [taskLimit, setTaskLimit] = useState(15);
+  const [taskQuery, setTaskQuery] = useState("");
+  const [memberLimit, setMemberLimit] = useState(15);
+  const [memberQuery, setMemberQuery] = useState("");
   const [detailTasks, setDetailTasks] = useState<any[]>([]);
   const [detailMembers, setDetailMembers] = useState<ProjectMemberRow[]>([]);
-  const [detailLoading, setDetailLoading] = useState(false);
+
   const [memberToAdd, setMemberToAdd] = useState("");
   const [memberBusy, setMemberBusy] = useState(false);
 
@@ -227,9 +246,10 @@ export default function Projects() {
   }, [loadProjects]);
 
   const refreshProjectMembers = useCallback(
-    async (projectId: string) => {
-      if (typeof projectsRepo.members?.list !== "function") return;
+    async (projectId: string, key: string | null) => {
+      if (!key || typeof projectsRepo.members?.list !== "function") return;
       const rows = await projectsRepo.members.list(projectId);
+      if (key !== currentDetailKey.current) return;
       setDetailMembers(rows ?? []);
       setProjects((prev) =>
         prev.map((p) =>
@@ -244,56 +264,62 @@ export default function Projects() {
             : p,
         ),
       );
-      setDetailProject((prev) =>
-        prev && prev.id === projectId
-          ? {
-              ...prev,
-              project_members: (rows ?? []).map((row) => ({
-                user_id: row.user_id,
-                profiles: row.profiles ?? undefined,
-              })) as Project["project_members"],
-            }
-          : prev,
-      );
     },
     [],
   );
 
-  const loadDetail = useCallback(
-    async (project: Project) => {
-      setDetailLoading(true);
-      setDetailTasks([]);
-      setDetailMembers((project.project_members as ProjectMemberRow[]) ?? []);
-      try {
-        const tasks = await db.tasks.list(project.id);
-        setDetailTasks(tasks ?? []);
-      } catch (e: any) {
-        console.error("Error fetching project tasks:", e);
-        toast.error(`Failed to load tasks: ${e?.message || "Unknown error"}`);
+  const loadDetail = useCallback(async (projectId: string, key: string) => {
+    setLoadedDetailKey(null);
+    setTaskLoadError(false);
+    try {
+      const [tasks, members] = await Promise.allSettled([
+        db.tasks.list(projectId),
+        refreshProjectMembers(projectId, key),
+      ]);
+      if (key !== currentDetailKey.current) return;
+      if (tasks.status === "fulfilled") setDetailTasks(tasks.value ?? []);
+      else {
+        setDetailTasks([]);
+        setTaskLoadError(true);
       }
-      try {
-        await refreshProjectMembers(project.id);
-      } catch (e: any) {
-        console.error("Error fetching project members:", e);
-        toast.error(`Failed to load members: ${e?.message || "Unknown error"}`);
-      } finally {
-        setDetailLoading(false);
-      }
-    },
-    [refreshProjectMembers],
-  );
+      if (members.status === "rejected") toast.error("Project membership could not be refreshed.");
+      setLoadedDetailKey(key);
+    } catch {
+      if (key !== currentDetailKey.current) return;
+      setTaskLoadError(true);
+      setLoadedDetailKey(key);
+    }
+  }, [refreshProjectMembers]);
 
-  const openDetail = (project: Project) => {
-    setDetailProject(project);
+  useEffect(() => {
+    setDetailTasks([]);
+    setDetailMembers([]);
+    setTaskQuery("");
+    setTaskLimit(15);
+    setMemberQuery("");
+    setMemberLimit(15);
     setMemberToAdd("");
-    loadDetail(project);
+    if (detailKey && openProjectId) void loadDetail(openProjectId, detailKey);
+  }, [detailKey, loadDetail, openProjectId]);
+
+  const updateProjectLink = (id?: string) => {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (id) next.set("project", id);
+      else next.delete("project");
+      return next;
+    }, { replace: !id });
   };
+  const openDetail = (project: Project) => updateProjectLink(project.id);
+  const closeDetail = () => updateProjectLink();
+  const detailLoading = !!detailKey && detailKey !== loadedDetailKey;
 
   // ── Create / edit ─────────────────────────────────────────────────────────
 
   const openCreate = (clientId = clientFilter) => {
     if (!projectManager) return;
     setEditingProject(null);
+    setFormMemberQuery("");
     setForm({ ...EMPTY_FORM, clientId });
     setFormOpen(true);
   };
@@ -325,12 +351,14 @@ export default function Projects() {
   const openEdit = (project: Project) => {
     if (!projectManager) return;
     setEditingProject(project);
+    setFormMemberQuery("");
     setForm({
       clientId: project.client_id ?? "",
       name: project.name ?? "",
       description: project.description ?? "",
       status: project.status ?? "Planning",
       priority: project.priority ?? "Normal",
+      startDate: project.start_date ? project.start_date.slice(0, 10) : "",
       dueDate: project.due_date ? project.due_date.slice(0, 10) : "",
       memberIds: (project.project_members ?? []).map((m) => m.user_id),
     });
@@ -356,6 +384,10 @@ export default function Projects() {
       toast.error("Project name is required");
       return;
     }
+    if (form.startDate && form.dueDate && form.dueDate < form.startDate) {
+      toast.error("The due date cannot be before the start date.");
+      return;
+    }
     const eligibleIds = new Set(eligibleProjectMembers.map((member) => member.id));
     const memberIds = form.memberIds.filter((memberId) => eligibleIds.has(memberId));
     setSaving(true);
@@ -365,6 +397,7 @@ export default function Projects() {
         description: form.description.trim() || null,
         status: form.status,
         priority: form.priority,
+        start_date: form.startDate || null,
         due_date: form.dueDate || null,
         ...(canManageClients && clientsReady ? { client_id: form.clientId || null } : {}),
       };
@@ -387,6 +420,7 @@ export default function Projects() {
           }
         }
         setProjects((prev) => prev.map((p) => (p.id === editingProject.id ? { ...p, ...updated } : p)));
+        if (detailProject?.id === editingProject.id) await refreshProjectMembers(editingProject.id, detailKey);
         toast.success("Project updated");
       } else {
         const { data: { user } } = await db.client.auth.getUser();
@@ -432,6 +466,7 @@ export default function Projects() {
         description: project.description ?? null,
         status: project.status ?? "Planning",
         priority: project.priority ?? "Normal",
+        start_date: project.start_date ?? null,
         due_date: project.due_date ?? null,
         ...(canManageClients && clientsReady ? { client_id: project.client_id ?? null } : {}),
         created_by: user.id,
@@ -459,9 +494,6 @@ export default function Projects() {
     try {
       const updated = await db.projects.update(project.id, { is_archived: !archived });
       setProjects((prev) => prev.map((p) => (p.id === project.id ? { ...p, ...updated } : p)));
-      if (detailProject?.id === project.id) {
-        setDetailProject((prev) => (prev ? { ...prev, ...updated } : prev));
-      }
       toast.success(archived ? "Project unarchived" : "Project archived");
     } catch (e: any) {
       console.error("Error archiving project:", e);
@@ -475,7 +507,7 @@ export default function Projects() {
     try {
       await db.projects.delete(projectToDelete.id);
       setProjects((prev) => prev.filter((p) => p.id !== projectToDelete.id));
-      if (detailProject?.id === projectToDelete.id) setDetailProject(null);
+      if (detailProject?.id === projectToDelete.id) closeDetail();
       setProjectToDelete(null);
       toast.success("Project deleted");
     } catch (e: any) {
@@ -494,7 +526,7 @@ export default function Projects() {
     try {
       await projectsRepo.members.add(detailProject.id, memberToAdd, workspaceId);
       setMemberToAdd("");
-      await refreshProjectMembers(detailProject.id);
+      await refreshProjectMembers(detailProject.id, detailKey);
       toast.success("Member added");
     } catch (e: any) {
       console.error("Error adding project member:", e);
@@ -513,7 +545,7 @@ export default function Projects() {
     setMemberBusy(true);
     try {
       await projectsRepo.members.remove(row.id);
-      await refreshProjectMembers(detailProject.id);
+      await refreshProjectMembers(detailProject.id, detailKey);
       toast.success("Member removed");
     } catch (e: any) {
       console.error("Error removing project member:", e);
@@ -563,31 +595,47 @@ export default function Projects() {
     statusFilter === "All" || statusFilter === "Archived" ? archivedProjects.length > 0 : false;
   const mainProjects = statusFilter === "Archived" ? archivedProjects : visibleProjects;
 
-  const detailProgress: ProjectProgress = detailProject
-    ? progressMap[detailProject.id] ??
-      (detailTasks.length > 0
-        ? {
-            total: detailTasks.length,
-            done: detailTasks.filter((t) => isDoneStatus(t.status)).length,
-            percent: Math.round(
-              (detailTasks.filter((t) => isDoneStatus(t.status)).length / detailTasks.length) * 100,
-            ),
-          }
-        : EMPTY_PROGRESS)
-    : EMPTY_PROGRESS;
-
-  const detailStatusCounts = useMemo(() => {
-    const counts = new Map<string, number>();
+  const taskCounts = useMemo(() => {
+    const byStatus = new Map<string, number>();
+    let done = 0;
+    let overdue = 0;
     for (const task of detailTasks) {
-      const key = task.status || "To Do";
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const status = task.status || "To Do";
+      byStatus.set(status, (byStatus.get(status) ?? 0) + 1);
+      if (isDoneStatus(status)) done++;
+      else if (isOverdueTask(task)) overdue++;
     }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    return { done, overdue, byStatus: [...byStatus.entries()].sort((a, b) => b[1] - a[1]) };
   }, [detailTasks]);
+  const detailProgress = detailLoading || taskLoadError
+    ? progressMap[openProjectId ?? ""] ?? EMPTY_PROGRESS
+    : {
+      total: detailTasks.length,
+      done: taskCounts.done,
+      percent: detailTasks.length ? Math.round(taskCounts.done / detailTasks.length * 100) : 0,
+    };
 
-  const addableMembers = teamMembers.filter(
-    (member) => member.status !== "Suspended" && member.status !== "Pending" && !detailMembers.some((row) => row.user_id === member.id),
-  );
+  const teamById = useMemo(() => new Map(teamMembers.map((member) => [member.id, member])), [teamMembers]);
+  const memberIds = useMemo(() => new Set(detailMembers.map((member) => member.user_id)), [detailMembers]);
+  const addableMembers = useMemo(() => eligibleProjectMembers.filter(
+    (member) => !memberIds.has(member.id) && (!memberQuery.trim() || member.name.toLowerCase().includes(memberQuery.trim().toLowerCase())),
+  ), [eligibleProjectMembers, memberIds, memberQuery]);
+  const matchingTasks = useMemo(() => {
+    const query = taskQuery.trim().toLowerCase();
+    return query ? detailTasks.filter((task) => [task.title, task.status, task.profiles?.name].some(
+      (value) => typeof value === "string" && value.toLowerCase().includes(query),
+    )) : detailTasks;
+  }, [detailTasks, taskQuery]);
+  const linkedClient = canBrowseClients && detailProject?.client_id ? clientNameById.get(detailProject.client_id) : undefined;
+  const creatorName = teamById.get(detailProject?.created_by ?? "")?.name;
+  const taskHref = "/tasks?project=" + encodeURIComponent(openProjectId ?? "");
+
+  const formMemberIds = new Set(form.memberIds);
+  const matchingFormMembers = formOpen ? eligibleProjectMembers.filter((member) =>
+    !formMemberQuery.trim() || [member.name, member.email].some(
+      (value) => value?.toLowerCase().includes(formMemberQuery.trim().toLowerCase()),
+    ),
+  ).sort((a, b) => Number(formMemberIds.has(b.id)) - Number(formMemberIds.has(a.id))) : [];
 
   const renderGrid = (list: Project[], offset = 0) => (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
@@ -793,6 +841,10 @@ export default function Projects() {
               </select>
             </div>}
             <div className="space-y-2">
+              <Label htmlFor="project-start">Start Date</Label>
+              <Input id="project-start" type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="project-due">Due Date</Label>
               <Input
                 id="project-due"
@@ -803,14 +855,16 @@ export default function Projects() {
             </div>
 
             <div className="col-span-2 space-y-2">
-              <Label>Assign Team Members</Label>
-              {teamMembers.length === 0 ? (
+              <Label htmlFor="project-member-search">Assign Team Members</Label>
+              <Input id="project-member-search" placeholder="Find team members by name or email" value={formMemberQuery} onChange={(e) => setFormMemberQuery(e.target.value)} />
+              <p className="text-xs text-muted-foreground">{form.memberIds.length} selected{matchingFormMembers.length > 50 ? " · Showing first 50 matches" : ""}</p>
+              {matchingFormMembers.length === 0 ? (
                 <p className="rounded-md border border-border p-3 text-sm text-muted-foreground">
-                  No team members in this workspace yet.
+                  No eligible team members match.
                 </p>
               ) : (
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-                  {eligibleProjectMembers.map((member) => (
+                  {matchingFormMembers.slice(0, 50).map((member) => (
                     <label
                       key={member.id}
                       htmlFor={`member-${member.id}`}
@@ -818,7 +872,7 @@ export default function Projects() {
                     >
                       <Checkbox
                         id={`member-${member.id}`}
-                        checked={form.memberIds.includes(member.id)}
+                        checked={formMemberIds.has(member.id)}
                         onCheckedChange={(checked) => toggleFormMember(member.id, checked === true)}
                       />
                       <Avatar className="h-7 w-7">
@@ -858,9 +912,16 @@ export default function Projects() {
         </DialogContent>
       </Dialog>
 
+      {linkedProjectId && !loading && !detailProject && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-4 text-sm">
+          <p>This project is unavailable in your current workspace or role.</p>
+          <Button variant="outline" size="sm" onClick={closeDetail}>Dismiss</Button>
+        </div>
+      )}
+
       {/* ── Detail dialog ────────────────────────────────────────────────── */}
-      <Dialog open={!!detailProject} onOpenChange={(open) => !open && setDetailProject(null)}>
-        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+      <Dialog open={!!detailProject && !formOpen} onOpenChange={(open) => !open && closeDetail()}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-2xl p-4 sm:p-6">
           {detailProject && (
             <>
               <DialogHeader>
@@ -868,26 +929,37 @@ export default function Projects() {
                   <Badge variant="outline">{detailProject.is_archived ? "Archived" : detailProject.status || "Planning"}</Badge>
                   <Badge variant="outline">{detailProject.priority || "Normal"} priority</Badge>
                 </div>
-                <DialogTitle className="text-2xl font-semibold">{detailProject.name}</DialogTitle>
-                <DialogDescription>
-                  Created {formatDate(detailProject.created_at)} · Due {formatDate(detailProject.due_date)}
+                <DialogTitle className="text-left text-2xl font-semibold [overflow-wrap:anywhere]">{detailProject.name}</DialogTitle>
+                <DialogDescription className="text-left">
+                  {linkedClient ? "Client project · " + linkedClient : detailProject.client_id ? "Client project" : "Internal project"}
                 </DialogDescription>
               </DialogHeader>
 
-              <Tabs defaultValue="overview" className="pt-2">
-                <TabsList>
+              <Tabs key={openProjectId} defaultValue="overview" className="pt-2">
+                <TabsList className="grid h-auto w-full grid-cols-3 sm:inline-grid sm:w-auto">
                   <TabsTrigger value="overview">Overview</TabsTrigger>
                   <TabsTrigger value="tasks">Tasks</TabsTrigger>
                   <TabsTrigger value="members">Members</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="overview" className="space-y-6 pt-4">
-                  <div>
-                    <h4 className="mb-2 text-sm font-medium text-foreground">Description</h4>
-                    <p className="text-sm text-muted-foreground">
-                      {detailProject.description || "No description provided for this project."}
+                  <section aria-labelledby="project-brief" className="rounded-xl border border-border bg-muted/30 p-4">
+                    <h4 id="project-brief" className="mb-2 text-sm font-semibold text-foreground">Project brief</h4>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                      {detailProject.description || "No project brief has been added yet."}
                     </p>
-                  </div>
+                    <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-3 text-sm sm:grid-cols-4">
+                      <div><dt className="text-xs text-muted-foreground">Created by</dt><dd className="mt-1 font-medium">{creatorName || "Not available"}</dd></div>
+                      <div><dt className="text-xs text-muted-foreground">Created</dt><dd className="mt-1 font-medium">{formatDate(detailProject.created_at)}</dd></div>
+                      <div><dt className="text-xs text-muted-foreground">Start date</dt><dd className="mt-1 font-medium">{formatDate(detailProject.start_date)}</dd></div>
+                      <div><dt className="text-xs text-muted-foreground">Last updated</dt><dd className="mt-1 font-medium">{formatDate(detailProject.updated_at)}</dd></div>
+                    </dl>
+                    {projectManager && (
+                      <Button variant="outline" size="sm" className="mt-4" onClick={() => openEdit(detailProject)}>
+                        <Pencil className="mr-2 h-4 w-4" aria-hidden="true" /> Edit project
+                      </Button>
+                    )}
+                  </section>
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                     <div className="rounded-lg border border-border p-3">
                       <p className="text-xs text-muted-foreground">Status</p>
@@ -909,7 +981,7 @@ export default function Projects() {
                       <p className="flex items-center gap-1 text-xs text-muted-foreground">
                         <Users className="h-3 w-3" /> Members
                       </p>
-                      <p className="mt-1 text-sm font-medium text-foreground">{detailMembers.length}</p>
+                      <p className="mt-1 text-sm font-medium text-foreground">{detailLoading ? "…" : (detailMembers.length || detailProject.project_members?.length || 0)}</p>
                     </div>
                   </div>
                   <div>
@@ -920,17 +992,20 @@ export default function Projects() {
                     <Progress value={detailProgress.percent} className="h-2" />
                     <p className="mt-2 text-xs text-muted-foreground">
                       {detailProgress.done} of {detailProgress.total} tasks done
+                      {!detailLoading && !taskLoadError && taskCounts.overdue > 0 && <span className="ml-2 font-medium text-destructive">· {taskCounts.overdue} overdue</span>}
                     </p>
                   </div>
                   <div>
                     <h4 className="mb-2 text-sm font-medium text-foreground">Tasks by status</h4>
                     {detailLoading ? (
                       <Skeleton className="h-16 w-full" />
-                    ) : detailStatusCounts.length === 0 ? (
+                    ) : taskLoadError ? (
+                      <p className="text-sm text-muted-foreground">Task status could not be loaded. Open the Tasks tab to retry.</p>
+                    ) : taskCounts.byStatus.length === 0 ? (
                       <p className="text-sm text-muted-foreground">No tasks in this project yet.</p>
                     ) : (
                       <div className="flex flex-wrap gap-2">
-                        {detailStatusCounts.map(([status, count]) => (
+                        {taskCounts.byStatus.map(([status, count]) => (
                           <Badge key={status} variant="secondary" className="gap-1.5">
                             {isDoneStatus(status) ? (
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
@@ -948,7 +1023,7 @@ export default function Projects() {
                 <TabsContent value="tasks" className="space-y-4 pt-4">
                   <div className="flex flex-wrap gap-2">
                     <Button asChild variant="outline" size="sm">
-                      <Link to={`/tasks?project=${encodeURIComponent(detailProject.id)}`}>
+                      <Link to={taskHref}>
                         <ListTodo className="mr-2 h-4 w-4" /> Open in Tasks
                       </Link>
                     </Button>
@@ -957,34 +1032,45 @@ export default function Projects() {
                       size="sm"
                       onClick={() => {
                         setSelectedProjectId(detailProject.id);
-                        setDetailProject(null);
                         navigate(`/kanban?project=${encodeURIComponent(detailProject.id)}`);
                       }}
                     >
                       <KanbanSquare className="mr-2 h-4 w-4" /> Open Kanban Board
                     </Button>
                   </div>
+                  <Input
+                    aria-label="Search this project's tasks"
+                    placeholder="Find a task by title, status or assignee"
+                    value={taskQuery}
+                    onChange={(event) => { setTaskQuery(event.target.value); setTaskLimit(15); }}
+                  />
                   {detailLoading ? (
                     <div className="space-y-2">
                       {[0, 1, 2].map((i) => (
                         <Skeleton key={i} className="h-12 w-full" />
                       ))}
                     </div>
-                  ) : detailTasks.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No tasks in this project yet.</p>
+                  ) : taskLoadError ? (
+                    <div className="space-y-2"><p role="status" className="text-sm text-destructive">Project tasks could not be loaded.</p>
+                      <Button size="sm" variant="outline" onClick={() => detailKey && openProjectId && loadDetail(openProjectId, detailKey)}>Retry</Button>
+                    </div>
+                  ) : matchingTasks.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">{taskQuery.trim() ? "No tasks match your search." : "No tasks in this project yet."}</p>
                   ) : (
                     <ul className="divide-y divide-border rounded-lg border border-border">
-                      {detailTasks.map((task) => (
-                        <li key={task.id} className="flex items-center gap-3 px-4 py-3">
+                      {matchingTasks.slice(0, taskLimit).map((task) => (
+                        <li key={task.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-3 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:items-center">
                           {isDoneStatus(task.status) ? (
                             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                           ) : (
                             <Circle className="h-4 w-4 shrink-0 text-muted-foreground" />
                           )}
-                          <span className="flex-1 truncate text-sm font-medium text-foreground">{task.title}</span>
-                          <Badge variant="outline">{task.status || "To Do"}</Badge>
-                          {task.priority && <Badge variant="secondary">{task.priority}</Badge>}
-                          <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+                          <Link to={taskHref + "&task=" + encodeURIComponent(task.id)} className="rounded-sm text-sm font-medium text-foreground hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]">{task.title}</Link>
+                          <div className="col-start-2 flex flex-wrap gap-1 sm:col-start-auto">
+                            <Badge variant="outline">{task.status || "To Do"}</Badge>
+                            {task.priority && <Badge variant="secondary">{task.priority}</Badge>}
+                          </div>
+                          <span className="col-start-2 flex items-center gap-1.5 text-xs text-muted-foreground sm:col-start-auto">
                             <Avatar className="h-5 w-5">
                               {task.profiles?.avatar_url ? (
                                 <AvatarImage src={task.profiles.avatar_url} alt={task.profiles?.name ?? "Assignee"} />
@@ -995,7 +1081,7 @@ export default function Projects() {
                             </Avatar>
                             {task.profiles?.name || "Unassigned"}
                           </span>
-                          <span className="hidden items-center gap-1 text-xs text-muted-foreground md:flex">
+                          <span className="col-start-2 flex items-center gap-1 text-xs text-muted-foreground sm:col-start-auto">
                             <Clock className="h-3.5 w-3.5" />
                             {task.due_date ? formatDate(task.due_date) : "No date"}
                           </span>
@@ -1003,10 +1089,20 @@ export default function Projects() {
                       ))}
                     </ul>
                   )}
+                  {matchingTasks.length > taskLimit && (
+                    <Button variant="outline" size="sm" onClick={() => setTaskLimit((count) => count + 15)}>Show more project tasks</Button>
+                  )}
                 </TabsContent>
 
                 <TabsContent value="members" className="space-y-4 pt-4">
-                  <div className="flex flex-col gap-2 sm:flex-row">
+                  {projectManager && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                    <Input
+                      aria-label="Find a member to add"
+                      placeholder="Find a team member"
+                      className="sm:max-w-[210px]"
+                      value={memberQuery}
+                      onChange={(event) => { setMemberQuery(event.target.value); setMemberToAdd(""); }}
+                    />
                     <Select value={memberToAdd} onValueChange={setMemberToAdd} disabled={!projectManager}>
                       <SelectTrigger className="sm:max-w-xs">
                         <SelectValue placeholder="Select a team member" />
@@ -1014,10 +1110,10 @@ export default function Projects() {
                       <SelectContent>
                         {addableMembers.length === 0 ? (
                           <SelectItem value="__none" disabled>
-                            All team members are already on this project
+                            No eligible members match
                           </SelectItem>
                         ) : (
-                          addableMembers.map((member) => (
+                          addableMembers.slice(0, 50).map((member) => (
                             <SelectItem key={member.id} value={member.id}>
                               {member.name}
                             </SelectItem>
@@ -1029,7 +1125,8 @@ export default function Projects() {
                       {memberBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
                       Add Member
                     </Button>
-                  </div>
+                    {addableMembers.length > 50 && <p className="w-full text-xs text-muted-foreground">Showing 50 eligible members. Search by name to find someone else.</p>}
+                  </div>}
                   {detailLoading ? (
                     <div className="space-y-2">
                       {[0, 1].map((i) => (
@@ -1040,8 +1137,8 @@ export default function Projects() {
                     <p className="text-sm text-muted-foreground">No members on this project yet.</p>
                   ) : (
                     <ul className="divide-y divide-border rounded-lg border border-border">
-                      {detailMembers.map((row) => {
-                        const teamMember = teamMembers.find((m) => m.id === row.user_id);
+                      {detailMembers.slice(0, memberLimit).map((row) => {
+                        const teamMember = teamById.get(row.user_id);
                         const name = row.profiles?.name || teamMember?.name || "Unknown member";
                         const avatarUrl = row.profiles?.avatar_url || teamMember?.avatarUrl;
                         return (
@@ -1056,18 +1153,21 @@ export default function Projects() {
                             {teamMember?.role && (
                               <span className="text-xs text-muted-foreground">{teamMember.role}</span>
                             )}
-                            <Button
+                            {projectManager && <Button
                               variant="ghost"
                               size="icon"
-                              disabled={!projectManager || memberBusy} onClick={() => handleRemoveDetailMember(row)}
+                              disabled={memberBusy} onClick={() => handleRemoveDetailMember(row)}
                               aria-label={`Remove ${name} from project`}
                             >
                               <X className="h-4 w-4" />
-                            </Button>
+                            </Button>}
                           </li>
                         );
                       })}
                     </ul>
+                  )}
+                  {detailMembers.length > memberLimit && (
+                    <Button variant="outline" size="sm" onClick={() => setMemberLimit((count) => count + 15)}>Show more project members</Button>
                   )}
                 </TabsContent>
               </Tabs>

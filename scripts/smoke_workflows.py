@@ -27,7 +27,11 @@ def exercise(page, base, width, iteration, screenshots):
     project = page.get_by_role("dialog", name="Create New Project")
     project.get_by_label("Project Name").fill("Sample workflow project")
     project.get_by_role("button", name="Create Project", exact=True).click()
-    page.get_by_role("heading", name="Sample workflow project", exact=True).click()
+    page.goto(base + "dashboard")
+    project_health = page.get_by_role("heading", name="Project Health", exact=True).locator("xpath=../..")
+    exact_link = project_health.get_by_role("link").filter(has_text="Sample workflow project")
+    exact_link.click()
+    assert "?project=" in page.url
     page.get_by_role("tab", name="Tasks", exact=True).click()
     page.get_by_role("link", name="Open in Tasks", exact=True).click()
     project_id = page.get_by_role("combobox", name="Filter by project").input_value()

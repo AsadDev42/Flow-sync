@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,10 +112,16 @@ function formatTimeOfDay(iso?: string | null): string {
 }
 
 export default function Reports() {
-  const navigate = useNavigate();
-  const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
+  const workspace = useWorkspace();
+  const [params] = useSearchParams();
+  const openToday = params.get('view') === 'today-log';
+  const reportKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, openToday]);
+  return <ReportsWorkspace key={reportKey} openToday={openToday} {...workspace} />;
+}
 
-  const [activeTab, setActiveTab] = useState<TabId>('my-time');
+function ReportsWorkspace({ activeWorkspace, userProfile, teamMembers, openToday }: ReturnType<typeof useWorkspace> & { openToday: boolean }) {
+  const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState<TabId>(openToday ? 'attendance' : 'my-time');
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,7 +139,7 @@ export default function Reports() {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
-  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(() => openToday ? localDateKey(new Date()) : null);
 
   // Team report generation state
   const [reportGenerated, setReportGenerated] = useState(false);
@@ -181,9 +187,10 @@ export default function Reports() {
       const from = new Date(`${customFrom}T00:00:00`);
       const toDay = new Date(`${customTo}T00:00:00`);
       if (Number.isNaN(from.getTime()) || Number.isNaN(toDay.getTime())) return weekRange(today);
-      const to = new Date(toDay);
-      to.setDate(to.getDate() + 1);
-      return from <= to ? { from, to } : { from: to, to: from };
+      const first = from <= toDay ? from : toDay;
+      const last = new Date(from <= toDay ? toDay : from);
+      last.setDate(last.getDate() + 1);
+      return { from: first, to: last };
     }
     return weekRange(today);
   }, [preset, customFrom, customTo]);
@@ -209,7 +216,7 @@ export default function Reports() {
 
   const rangeControl = (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center bg-card border border-border rounded-lg p-1">
+      <div className="flex flex-wrap items-center bg-card border border-border rounded-lg p-1">
         {([
           ['today', 'Today'],
           ['week', 'This Week'],
@@ -259,7 +266,7 @@ export default function Reports() {
         </Button>
       </div>
 
-      <div className="flex items-center bg-card border border-border rounded-lg p-1 self-start">
+      <div className="flex flex-wrap items-center bg-card border border-border rounded-lg p-1 self-start">
         <button onClick={() => setActiveTab('my-time')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
         <button onClick={() => setActiveTab('attendance')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
         <button onClick={() => setActiveTab('team-reports')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>
@@ -545,6 +552,13 @@ function AttendanceTab({
     teamMembers.find((m) => m.id === myId) ??
     teamMembers[0];
 
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberLimit, setMemberLimit] = useState(30);
+  const matchingMembers = teamMembers.filter((m) => m.name.toLocaleLowerCase().includes(memberSearch.trim().toLocaleLowerCase()));
+  const orderedMembers = !memberSearch.trim() && selectedMember
+    ? [selectedMember, ...matchingMembers.filter((member) => member.id !== selectedMember.id)]
+    : matchingMembers;
+
   const memberEntries = useMemo(
     () => (selectedMember ? entries.filter((e) => e.user_id === selectedMember.id) : []),
     [entries, selectedMember],
@@ -652,8 +666,10 @@ function AttendanceTab({
       <div className="flex flex-col lg:flex-row gap-6">
         <div className="w-full lg:w-64 bg-card border border-border rounded-xl p-4 flex flex-col shrink-0">
           <h3 className="font-semibold mb-4 text-foreground">Team Members</h3>
-          <div className="space-y-1 overflow-y-auto flex-1">
-            {teamMembers.map((member) => (
+          <Input className="mb-3" aria-label="Find a team member" placeholder="Find a member"
+            value={memberSearch} onChange={(e) => { setMemberSearch(e.target.value); setMemberLimit(30); }} />
+          <div className="space-y-1 max-h-64 lg:max-h-[32rem] overflow-y-auto">
+            {orderedMembers.slice(0, memberLimit).map((member) => (
               <button
                 key={member.id}
                 onClick={() => onSelectMember(member.id)}
@@ -668,6 +684,12 @@ function AttendanceTab({
                 </div>
               </button>
             ))}
+            {orderedMembers.length === 0 && <p className="p-2 text-sm text-muted-foreground">No members match.</p>}
+            {orderedMembers.length > memberLimit && (
+              <Button size="sm" variant="ghost" onClick={() => setMemberLimit((limit) => limit + 30)}>
+                Show more ({memberLimit} of {orderedMembers.length})
+              </Button>
+            )}
           </div>
         </div>
 
@@ -836,21 +858,32 @@ function TeamReportsTab({
   generated: boolean;
   onGenerate: () => void;
 }) {
+  const [memberQuery, setMemberQuery] = useState('');
+  const [memberLimit, setMemberLimit] = useState(30);
   const memberRows = useMemo(() => {
+    if (!generated) return [];
     const fromKey = localDateKey(range.from);
     const toKey = localDateKey(range.to);
+    const entriesByUser = new Map<string, TimeEntry[]>();
+    const logDatesByUser = new Map<string, Set<string>>();
+    for (const entry of entriesInRange) {
+      const existing = entriesByUser.get(entry.user_id);
+      if (existing) existing.push(entry);
+      else entriesByUser.set(entry.user_id, [entry]);
+    }
+    for (const log of logs) {
+      if (!(log.sod_submitted_at || log.eod_submitted_at) || log.date < fromKey || log.date >= toKey) continue;
+      const dates = logDatesByUser.get(log.user_id);
+      if (dates) dates.add(log.date);
+      else logDatesByUser.set(log.user_id, new Set([log.date]));
+    }
     return teamMembers
       .map((member) => {
-        const memberEntries = entriesInRange.filter((e) => e.user_id === member.id);
+        const memberEntries = entriesByUser.get(member.id) ?? [];
         const seconds = sumEntriesSeconds(memberEntries, now);
-        const presentDates = new Set<string>();
+        const presentDates = logDatesByUser.get(member.id) ?? new Set<string>();
         for (const [dateKey, secs] of dailySeconds(memberEntries, now).entries()) {
           if (secs > 0) presentDates.add(dateKey);
-        }
-        for (const log of logs) {
-          if (log.user_id !== member.id) continue;
-          if (!(log.sod_submitted_at || log.eod_submitted_at)) continue;
-          if (log.date >= fromKey && log.date < toKey) presentDates.add(log.date);
         }
         return {
           id: member.id,
@@ -861,7 +894,8 @@ function TeamReportsTab({
         };
       })
       .sort((a, b) => b.seconds - a.seconds);
-  }, [teamMembers, entriesInRange, logs, range, now]);
+  }, [teamMembers, entriesInRange, logs, range, now, generated]);
+  const matchingRows = memberRows.filter((row) => row.name.toLocaleLowerCase().includes(memberQuery.trim().toLocaleLowerCase()));
 
   const projectRows = useMemo(
     () => groupEntriesSeconds(entriesInRange, (e) => e.project_name ?? 'No project', now),
@@ -926,8 +960,12 @@ function TeamReportsTab({
           </div>
 
           <Card className="p-5">
-            <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">By Member</h3>
-            {memberRows.length === 0 ? (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase">By Member</h3>
+              <Input className="sm:max-w-56" aria-label="Find member in report" placeholder="Find a member"
+                value={memberQuery} onChange={(e) => { setMemberQuery(e.target.value); setMemberLimit(30); }} />
+            </div>
+            {matchingRows.length === 0 ? (
               <p className="text-sm text-muted-foreground">No team members found.</p>
             ) : (
               <div className="overflow-x-auto">
@@ -941,7 +979,7 @@ function TeamReportsTab({
                     </tr>
                   </thead>
                   <tbody>
-                    {memberRows.map((row) => (
+                    {matchingRows.slice(0, memberLimit).map((row) => (
                       <tr key={row.id} className="border-b border-border last:border-0">
                         <td className="py-2 pr-4 font-medium text-foreground">{row.name}</td>
                         <td className="py-2 pr-4 text-muted-foreground">{row.daysPresent}</td>
@@ -952,6 +990,11 @@ function TeamReportsTab({
                   </tbody>
                 </table>
               </div>
+            )}
+            {matchingRows.length > memberLimit && (
+              <Button className="mt-3" variant="outline" size="sm" onClick={() => setMemberLimit((limit) => limit + 30)}>
+                Show more ({memberLimit} of {matchingRows.length})
+              </Button>
             )}
           </Card>
 

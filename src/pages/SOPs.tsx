@@ -30,6 +30,11 @@ import { canEditSops, errMessage } from "@/components/sops/sopUtils";
 type SortKey = "recent" | "title" | "oldest";
 
 export default function SOPs() {
+  const workspace = useWorkspace();
+  return <SopWorkspace key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole])} />;
+}
+
+function SopWorkspace() {
   const navigate = useNavigate();
   const { activeWorkspace, userProfile, userRole } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
@@ -49,12 +54,12 @@ export default function SOPs() {
   const [deleting, setDeleting] = useState(false);
 
   const fetchDocs = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId) { setDocuments([]); setLoading(false); return; }
     setLoading(true);
     setLoadError(null);
     try {
       const data = await db.sops.list(workspaceId);
-      setDocuments((data ?? []) as SopDocument[]);
+      setDocuments((data ?? []).filter(doc => doc.workspace_id === workspaceId));
     } catch (err) {
       console.error(err);
       setLoadError(errMessage(err));
@@ -98,8 +103,13 @@ export default function SOPs() {
   }, [documents, search, activeCategory, sort]);
 
   const handleShare = async (doc: SopDocument) => {
-    await copyToClipboard(appUrl(`/sops/${doc.id}`));
-    toast.success("Document link copied");
+    if (doc.workspace_id !== workspaceId) return;
+    try {
+      await copyToClipboard(appUrl(`/sops/${encodeURIComponent(doc.id)}`));
+      toast.success("Workspace link copied", { description: "Opening this link still requires access to the document’s workspace." });
+    } catch {
+      toast.error("Couldn’t copy the workspace link.");
+    }
   };
 
   const openCreate = () => {
@@ -113,7 +123,7 @@ export default function SOPs() {
   };
 
   const handleSave = async (values: SopEditorValues) => {
-    if (!workspaceId) throw new Error("No active workspace");
+    if (!canEdit || !workspaceId || (editingDoc && editingDoc.workspace_id !== workspaceId)) throw new Error("This document isn’t editable in the current workspace");
     try {
       if (editingDoc) {
         await db.sops.update(editingDoc.id, {
@@ -142,7 +152,7 @@ export default function SOPs() {
   };
 
   const handleDelete = async () => {
-    if (!docToDelete) return;
+    if (!canEdit || !docToDelete || docToDelete.workspace_id !== workspaceId) return;
     setDeleting(true);
     try {
       await db.sops.delete(docToDelete.id);

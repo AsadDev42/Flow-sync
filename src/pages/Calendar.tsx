@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import { effectiveStatus } from "@/lib/integrations";
 import type { IntegrationRecord } from "@/lib/database.types";
 import { occurrenceStarts } from "@/lib/recurrence";
 import { copyToClipboard } from "@/lib/utils";
+import { parseCalendarLinkDate, reminderPath } from "@/components/reminders/reminderLinks";
 
 type EventType = "Meeting" | "Event" | "Deadline" | "Milestone" | "Task" | "Reminder";
 type ReminderOffset = "5m" | "15m" | "30m" | "1h" | "none";
@@ -221,10 +222,19 @@ const emptyEventForm = (): Partial<CalendarEvent> => ({
 });
 
 export default function Calendar() {
+  const { activeWorkspace, userProfile } = useWorkspace();
+  return <CalendarWorkspace key={`${activeWorkspace?.id ?? ""}:${userProfile?.id ?? ""}`} />;
+}
+
+function CalendarWorkspace() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const requestedDay = params.get('date');
+  const requestedReminder = params.get('reminder');
+  const requestedEvent = params.get('event');
   const reduceMotion = useReducedMotion();
   const { activeWorkspace, teamMembers, userProfile, userRole } = useWorkspace();
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => parseCalendarLinkDate(requestedDay) ?? new Date());
   const [view, setView] = useState<"Month" | "Week" | "Day" | "Agenda">("Month");
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>('default');
 
@@ -246,6 +256,30 @@ export default function Calendar() {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [newEvent, setNewEvent] = useState<Partial<CalendarEvent>>(emptyEventForm());
+
+  const openedCalendarLink = useRef<string | null>(null);
+  useEffect(() => {
+    openedCalendarLink.current = null;
+    setIsDetailsOpen(false);
+    const date = parseCalendarLinkDate(requestedDay);
+    if (date) {
+      setCurrentDate(date);
+      setView('Month');
+    }
+  }, [requestedDay, requestedReminder, requestedEvent]);
+
+  useEffect(() => {
+    const id = requestedReminder || requestedEvent;
+    const source = requestedReminder ? 'reminder' : 'event';
+    const key = `${source}:${id}`;
+    if (!id || openedCalendarLink.current === key) return;
+    const linked = events.find(event => event.source === source && event.id === id);
+    if (!linked) return;
+    openedCalendarLink.current = key;
+    setCurrentDate(linked.date);
+    setSelectedEvent(linked);
+    setIsDetailsOpen(true);
+  }, [events, requestedReminder, requestedEvent]);
 
   useEffect(() => {
     const fetchEvents = async () => {
@@ -584,7 +618,7 @@ export default function Calendar() {
   const handleEdit = (e: CalendarEvent) => {
     if (e.source === 'reminder') {
       // No second reminder editor — reminders are edited on their own page.
-      navigate('/reminders');
+      navigate(reminderPath(e.id));
       return;
     }
     // Editing an occurrence edits the base event (the series).
@@ -684,9 +718,9 @@ export default function Calendar() {
 
   /** Shared action menu for event cards, agenda rows and occurrences. */
   const renderActionMenu = (event: CalendarEvent, occurrenceDate?: Date) => (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${event.title}`} className="h-8 w-8 text-muted-foreground">
           <MoreHorizontal className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>
@@ -696,7 +730,7 @@ export default function Calendar() {
         </DropdownMenuItem>
         {event.source === 'reminder' ? (
           <>
-            <DropdownMenuItem onClick={() => navigate('/reminders')}>
+            <DropdownMenuItem onClick={() => navigate(reminderPath(event.id))}>
               <ArrowRight className="w-4 h-4 mr-2" /> Open in Reminders
             </DropdownMenuItem>
             {event.status !== 'Completed' && (
@@ -1177,7 +1211,7 @@ export default function Calendar() {
                 <Plus className="w-4 h-4" /> Create
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[500px]">
+            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px]">
               <DialogHeader>
                 <DialogTitle>{newEvent.id ? 'Edit Event' : 'Create New Event'}</DialogTitle>
               </DialogHeader>
@@ -1393,8 +1427,8 @@ export default function Calendar() {
           {view !== "Agenda" && (
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => setCurrentDate(new Date())}>Today</Button>
-              <Button variant="outline" size="icon" onClick={prev}><ChevronLeft className="w-4 h-4" /></Button>
-              <Button variant="outline" size="icon" onClick={next}><ChevronRight className="w-4 h-4" /></Button>
+              <Button variant="outline" size="icon" aria-label={`Previous ${view.toLowerCase()}`} onClick={prev}><ChevronLeft className="w-4 h-4" /></Button>
+              <Button variant="outline" size="icon" aria-label={`Next ${view.toLowerCase()}`} onClick={next}><ChevronRight className="w-4 h-4" /></Button>
             </div>
           )}
         </div>
@@ -1472,7 +1506,7 @@ export default function Calendar() {
 
       {/* Event Details Modal */}
       <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px]">
           {selectedEvent && (
             <>
               <DialogHeader>
@@ -1590,7 +1624,7 @@ export default function Calendar() {
               <div className="flex flex-wrap gap-2 justify-end border-t border-border/50 pt-4">
                 {selectedEvent.source === 'reminder' ? (
                   <>
-                    <Button variant="outline" onClick={() => navigate('/reminders')}>
+                    <Button variant="outline" onClick={() => navigate(reminderPath(selectedEvent.id))}>
                       <ArrowRight className="w-4 h-4 mr-2" /> Open in Reminders
                     </Button>
                     {selectedEvent.status !== 'Completed' && (
@@ -1634,7 +1668,7 @@ export default function Calendar() {
       {/* Leave Details Modal — read-only: approved leave is managed on the
           Leave page, never edited/deleted/duplicated from the calendar. */}
       <Dialog open={isLeaveDetailsOpen} onOpenChange={setIsLeaveDetailsOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px]">
           {selectedLeave && (
             <>
               <DialogHeader>

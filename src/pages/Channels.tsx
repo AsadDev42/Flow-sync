@@ -1,3 +1,6 @@
+import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
+import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
+import type { SavedMessage } from "@/components/chat/later";
 import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useSearchParams } from "react-router-dom";
@@ -76,6 +79,8 @@ export default function Channels() {
     setMessageSearchOpen(false);
     setMessageSearch("");
   }, [activeChat?.id]);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const later = useChatLater(activeWorkspace?.id ?? "", currentUser?.id === userProfile?.id ? currentUser?.id ?? "" : "", "channel");
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -365,7 +370,7 @@ export default function Channels() {
       if (target) target.scrollIntoView({ block: "center" });
       else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeChat, activeMessages, channelParam, messageParam, messageQuery]);
+  }, [activeChat, activeMessages, channelParam, messageParam, messageQuery, showChannel, activeTab]);
 
   const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
     if (!content.trim() && type === 'text' && attachments.length === 0) return;
@@ -562,11 +567,11 @@ export default function Channels() {
 
   const emojis = ["👍", "❤️", "🔥", "🎉", "👏", "👀", "✅"];
   const openChannel = (channel: any) => {
-    if (!channel?.id) return;
+    if (!channel?.id) return false;
     if (activeChat?.id !== channel.id) {
       if (recordingState !== "idle") {
         toast.info("Finish or cancel your recording before switching channels.");
-        return;
+        return false;
       }
       activeChannelId.current = channel.id;
       setActiveChat(channel);
@@ -580,11 +585,25 @@ export default function Channels() {
     setShowChannel(true);
     setUnreadCounts((prev) => ({ ...prev, [channel.id]: 0 }));
     setParams({ channel: channel.id });
+    return true;
   };
 
-  const visibleChannels = useMemo(() => channels.filter((channel) =>
-    !channel.is_archived && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-  ), [channels, searchQuery]);
+  const isUnreadChannel = (channel: any) => !channel.is_archived && channel.id !== activeChat?.id && (unreadCounts[channel.id] || 0) > 0;
+  const visibleChannels = channels.filter((channel) => !channel.is_archived &&
+    (!unreadOnly || isUnreadChannel(channel)) && channel.name.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const openSaved = async (row: SavedMessage) => {
+    const workspaceId = activeWorkspace?.id;
+    const channel = channels.find((item) => item.id === row.conversationId && !item.is_archived);
+    if (!workspaceId || !channel || !await canOpenSavedMessage(workspaceId, currentUser?.id, "channel", row)) {
+      toast.error("This saved message is no longer available to you.");
+      return false;
+    }
+    if (currentWorkspaceId.current !== workspaceId || !openChannel(channel)) return false;
+    setMessageSearch("");
+    setMessageSearchOpen(false);
+    setParams({ channel: row.conversationId, msg: row.messageId });
+    return true;
+  };
 
   return (
     <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
@@ -599,6 +618,7 @@ export default function Channels() {
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input placeholder="Search channels..." aria-label="Find a channel" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
             </div>
+            <ChatFocus unreadOnly={unreadOnly} onFilter={(value) => { setUnreadOnly(value); setChannelLimit(40); }} unread={channels.filter(isUnreadChannel).length} later={later} lookup={(id) => channels.find((channel) => channel.id === id && !channel.is_archived)?.name} openMessage={openSaved} />
           </div>
 
           <ScrollArea className="flex-1">
@@ -640,7 +660,7 @@ export default function Channels() {
                       </Button>
                     </div>
                   )}
-                  {!loading && !!searchQuery.trim() && !visibleChannels.length && <p className="px-3 py-2 text-sm text-muted-foreground">No matching channels.</p>}
+                  {!loading && (!!searchQuery.trim() || unreadOnly) && !visibleChannels.length && <p className="px-3 py-2 text-sm text-muted-foreground">{searchQuery.trim() ? "No matching channels." : "You’re caught up on channels."}</p>}
                   {visibleChannels.slice(0, channelLimit).map((channel) => {
                     const unread = activeChat?.id === channel.id ? 0 : (unreadCounts[channel.id] || 0);
                     return (
@@ -661,7 +681,7 @@ export default function Channels() {
                     );
                   })}
                   {visibleChannels.length > channelLimit && <Button variant="ghost" className="w-full rounded-lg" onClick={() => setChannelLimit((limit) => limit + 40)}>Show more channels ({visibleChannels.length - channelLimit})</Button>}
-                  {channels.some((c: any) => c.is_archived) && (
+                  {!unreadOnly && channels.some((c: any) => c.is_archived) && (
                     <div className="pt-3">
                       <p className="px-3 pb-1 text-[11px] font-[600] text-muted-foreground uppercase tracking-[0.08em]">Archived</p>
                       {channels.filter((c: any) => c.is_archived).filter((c: any) => !searchQuery.trim() || c.name.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((channel: any) => (
@@ -781,7 +801,7 @@ export default function Channels() {
                   {messageQuery && messageMatches.length > messageLimit && <Button variant="outline" size="sm" onClick={() => setMessageLimit((limit) => limit + 60)}>Show more matches</Button>}
                   {messageQuery && !shownMessages.length && <p className="p-4 text-sm text-muted-foreground">No matching messages in this channel.</p>}
                   {shownMessages.map((msg) => (
-                    <motion.div key={msg.id} id={`channel-message-${msg.id}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="flex gap-4 group relative items-start">
+                    <motion.div key={msg.id} id={`channel-message-${msg.id}`} data-linked-message={channelParam === activeChat.id && messageParam === msg.id ? "true" : undefined} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="group relative flex items-start gap-4 rounded-lg data-[linked-message=true]:ring-2 data-[linked-message=true]:ring-primary/70">
                       <Avatar className="h-10 w-10 shrink-0 shadow-sm mt-1">
                         {msg.isMe && userProfile?.avatarUrl ? (
                           <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
@@ -864,6 +884,9 @@ export default function Channels() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
                             <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/channels?${new URLSearchParams({ channel: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
+                              {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
+                            </DropdownMenuItem>}
                             {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
                               setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "channel", scope: activeChat.is_private === false && activeChat.is_direct === false ? "shared" : "personal" });
                             }}>Create task</DropdownMenuItem>}

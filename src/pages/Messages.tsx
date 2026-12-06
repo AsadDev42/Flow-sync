@@ -1,3 +1,6 @@
+import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
+import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
+import type { SavedMessage } from "@/components/chat/later";
 import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useSearchParams } from "react-router-dom";
@@ -49,7 +52,7 @@ function ResolvedAnchor({ value, className, children }: { value?: string | null;
 
 export default function Messages() {
   const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const linkedChatId = searchParams.get("chat");
   const linkedMessageId = searchParams.get("msg");
   const [dms, setDms] = useState<any[]>([]);
@@ -70,6 +73,8 @@ export default function Messages() {
   const [isCreateDmOpen, setIsCreateDmOpen] = useState(false);
   const [newDmName, setNewDmName] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const later = useChatLater(activeWorkspace?.id ?? "", currentUser?.id === userProfile?.id ? currentUser?.id ?? "" : "", "dm");
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [workspaceTasks, setWorkspaceTasks] = useState<any[]>([]);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -310,7 +315,7 @@ export default function Messages() {
       ? document.getElementById(`dm-${linkedMessageId}`) : null;
     if (linkedMessage) linkedMessage.scrollIntoView({ block: "center" });
     else scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [activeChat, messages, linkedChatId, linkedMessageId, threadSearch]);
+  }, [activeChat, messages, linkedChatId, linkedMessageId, threadSearch, showConversation, activeTab]);
 
   const handleSendMessage = async (content: string = newMessage, type: string = 'text', fileUrl?: string, replyContext?: any, filePath?: string) => {
     if (!content.trim() && type === 'text' && attachments.length === 0) return;
@@ -587,7 +592,7 @@ export default function Messages() {
     if (currentChatId.current !== conversation.id) {
       if (recordingState !== "idle" || videoState !== "idle") {
         toast.info("Finish or cancel your recording before switching conversations.");
-        return;
+        return false;
       }
       currentChatId.current = conversation.id;
       setMessages([]);
@@ -604,9 +609,25 @@ export default function Messages() {
       setUnreadCounts((prev) => ({ ...prev, [conversation.id]: 0 }));
     }
     setShowConversation(true);
+    return true;
   };
 
-  const visibleDms = dms.filter((dm) => dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const isUnreadDm = (dm: any) => dm.id !== activeChat?.id && (unreadCounts[dm.id] || 0) > 0;
+  const visibleDms = dms.filter((dm) => (!unreadOnly || isUnreadDm(dm)) && dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+  const openSaved = async (row: SavedMessage) => {
+    const workspaceId = activeWorkspace?.id;
+    const conversation = dms.find((dm) => dm.id === row.conversationId);
+    if (!workspaceId || !conversation || !await canOpenSavedMessage(workspaceId, currentUser?.id, "dm", row)) {
+      toast.error("This saved message is no longer available to you.");
+      return false;
+    }
+    if (currentWorkspaceId.current !== workspaceId || !openConversation(conversation)) return false;
+    setActiveTab("chat");
+    setThreadSearch("");
+    setThreadSearchOpen(false);
+    setSearchParams({ chat: row.conversationId, msg: row.messageId });
+    return true;
+  };
   const query = threadSearch.trim().toLowerCase();
   const visibleMessages = query
     ? messages.filter((message) => message.content.toLowerCase().includes(query))
@@ -624,6 +645,7 @@ export default function Messages() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-border/50 h-9 text-sm text-foreground rounded-xl" />
           </div>
+          <ChatFocus unreadOnly={unreadOnly} onFilter={setUnreadOnly} unread={dms.filter(isUnreadDm).length} later={later} lookup={(id) => dms.find((dm) => dm.id === id)?.displayName} openMessage={openSaved} />
         </div>
 
         <ScrollArea className="flex-1">
@@ -661,7 +683,7 @@ export default function Messages() {
               <div className="space-y-0.5">
                 {loading ? <p className="px-2 py-4 text-sm text-muted-foreground">Loading conversations…</p> :
                   listError ? <Button variant="outline" size="sm" onClick={loadDms}>Retry loading conversations</Button> :
-                  !visibleDms.length ? <p className="px-2 py-4 text-sm text-muted-foreground">{searchQuery.trim() ? "No matching conversations." : "No conversations yet. Start a direct message above."}</p> :
+                  !visibleDms.length ? <p className="px-2 py-4 text-sm text-muted-foreground">{searchQuery.trim() ? "No matching conversations." : unreadOnly ? "You’re caught up on direct messages." : "No conversations yet. Start a direct message above."}</p> :
                   visibleDms.map((dm) => {
                   const unread = activeChat?.id === dm.id ? 0 : (unreadCounts[dm.id] || 0);
                   const presence = presenceFor(dm);
@@ -669,7 +691,7 @@ export default function Messages() {
                   <button
                     key={dm.id}
                     aria-current={activeChat?.id === dm.id ? "true" : undefined}
-                    onClick={() => openConversation(dm)}
+                    onClick={() => { if (openConversation(dm)) setSearchParams({ chat: dm.id }); }}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
                   >
                     <span className="flex items-center">
@@ -698,7 +720,7 @@ export default function Messages() {
           <div className="flex flex-col border-b border-border/50 bg-card">
             <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-2">
-                <Button variant="ghost" size="icon" aria-label="Back to conversations" className="shrink-0 rounded-full xl:hidden" onClick={() => setShowConversation(false)}><ArrowLeft className="h-4 w-4" /></Button>
+                <Button variant="ghost" size="icon" aria-label="Back to conversations" className="shrink-0 rounded-full xl:hidden" onClick={() => { setShowConversation(false); setSearchParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
                 <div className="min-w-0">
                   <h2 className="truncate text-base font-bold sm:text-lg">{activeChat.displayName || activeChat.name}</h2>
                   <p className="text-xs text-muted-foreground">{presenceFor(activeChat).status}</p>
@@ -733,7 +755,7 @@ export default function Messages() {
                 </div>
               )}
               {visibleMessages.map((msg) => (
-                <motion.div key={msg.id} id={`dm-${msg.id}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="group relative flex items-start gap-2 sm:gap-4">
+                <motion.div key={msg.id} id={`dm-${msg.id}`} data-linked-message={linkedChatId === activeChat.id && linkedMessageId === msg.id ? "true" : undefined} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30, duration: 0.25 }} className="group relative flex items-start gap-2 rounded-lg data-[linked-message=true]:ring-2 data-[linked-message=true]:ring-primary/70 sm:gap-4">
                   <Avatar className="mt-1 h-8 w-8 shrink-0 sm:h-10 sm:w-10">
                     {msg.isMe && userProfile?.avatarUrl ? (
                       <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
@@ -817,6 +839,9 @@ export default function Messages() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="rounded-xl">
                         <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                        {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
+                          {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
+                        </DropdownMenuItem>}
                         {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
                           setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "dm", scope: "personal" });
                         }}>Create task</DropdownMenuItem>}

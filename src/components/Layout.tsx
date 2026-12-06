@@ -4,7 +4,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen } from "lucide-react";
+import { Database, LayoutDashboard, FolderKanban, CheckSquare, ListTodo, Users, MessageSquare, Video, FileText, Calendar, CalendarOff, Wallet, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer, BookOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -21,6 +21,8 @@ import { Label } from "@/components/ui/label";
 import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
+
+const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
 
 const WorkloadDemoDialog = lazy(() => import("./WorkloadDemoDialog"));
 
@@ -73,6 +75,12 @@ export default function Layout() {
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(() => {
+    try { return localStorage.getItem(SIDEBAR_PREFERENCE) === "true"; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(SIDEBAR_PREFERENCE, String(desktopNavCollapsed)); } catch { /* In-memory preference still works. */ }
+  }, [desktopNavCollapsed]);
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
@@ -263,9 +271,9 @@ export default function Layout() {
     { title: adminRole ? "Administration" : "Settings & workspace", items: filteredSystemItems.filter((item) => !operationsPaths.has(item.href) && !toolsPaths.has(item.href)) },
   ];
 
-  const NavGroup = ({ title, items }: { title: string, items: any[] }) => (
-    <div className="mb-4">
-      <h4 className="mb-1.5 px-4 text-[11px] font-semibold text-muted-foreground tracking-wider uppercase">{title}</h4>
+  const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
+    <div key={title} className={compact ? "mb-2 border-b border-border pb-2 last:border-0" : "mb-4"}>
+      <h4 className={compact ? "sr-only" : "mb-1.5 px-4 text-[11px] font-semibold text-muted-foreground tracking-wider uppercase"}>{title}</h4>
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
           const [path, search] = item.href.split("?");
@@ -273,10 +281,11 @@ export default function Layout() {
           const onTeam = location.pathname === "/settings" && currentParams.get("tab") === "team";
           const queryMatches = !search || [...new URLSearchParams(search)].every(([key, value]) => currentParams.get(key) === value);
           const isActive = location.pathname === path && queryMatches && (path !== "/settings" || !!search || !onTeam);
-          return (
+          const link = (
             <Link
               key={item.href}
               to={item.href}
+              aria-label={compact ? item.title : undefined}
               aria-current={isActive ? "page" : undefined}
               onClick={() => {
                 setMobileNavOpen(false);
@@ -284,22 +293,28 @@ export default function Layout() {
                   setSelectedProjectId(null);
                 }
               }}
-              className={`group flex items-center gap-3 min-h-10 rounded-lg px-3 py-2 text-sm transition-colors relative ${
+              className={`group flex items-center min-h-10 rounded-lg py-2 text-sm transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${compact ? "justify-center px-1" : "gap-3 px-3"} ${
                 isActive 
                   ? "active-nav-item bg-primary/10 text-primary font-semibold"
                   : "text-foreground/70 font-semibold hover:bg-secondary/80 hover:text-foreground"
               }`}
             >
               <item.icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
-              <span className="flex-1">{item.title}</span>
+              {!compact && <span className="flex-1">{item.title}</span>}
               {item.title === 'Reminders' && remindersCount > 0 && (
-                <Badge variant="secondary" className="bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center">{remindersCount}</Badge>
+                <Badge variant="secondary" className={compact ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground" : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center"}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
               )}
               {isActive && (
                 <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-full" />
               )}
             </Link>
           );
+          return compact ? (
+            <Tooltip key={item.href}>
+              <TooltipTrigger asChild>{link}</TooltipTrigger>
+              <TooltipContent side="right">{item.title}</TooltipContent>
+            </Tooltip>
+          ) : link;
         })}
       </div>
     </div>
@@ -335,7 +350,7 @@ export default function Layout() {
   };
 
   const WorkspaceRail = () => (
-    <div className="sidebar-container w-[72px] flex flex-col items-center py-4 bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border h-full">
+    <div className="sidebar-container w-[72px] shrink-0 flex flex-col items-center py-4 bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border h-full">
       <TooltipProvider delayDuration={0}>
         <div className="space-y-4 flex-1 flex flex-col items-center w-full">
           {workspaces.map((ws) => (
@@ -343,6 +358,8 @@ export default function Layout() {
               <TooltipTrigger asChild>
                 <button 
                   onClick={() => handleWorkspaceSwitch(ws)}
+                  aria-label={`Switch to ${ws.name}`}
+                  aria-pressed={activeWorkspace?.id === ws.id}
                   className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-sm transition-all overflow-hidden ${activeWorkspace?.id === ws.id ? "bg-primary text-primary-foreground shadow-lg ring-2 ring-offset-2 ring-offset-background" : "bg-slate-300 dark:bg-slate-800 hover:bg-slate-400 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"}`}
                 >
                   {ws.logoUrl ? (
@@ -362,6 +379,7 @@ export default function Layout() {
             <TooltipTrigger asChild>
               <button 
                 onClick={() => setIsCreateWorkspaceOpen(true)}
+                aria-label="Add workspace"
                 className="w-12 h-12 rounded-2xl border-2 border-dashed border-border flex items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
               >
                 <Plus className="w-5 h-5" />
@@ -399,27 +417,28 @@ export default function Layout() {
     </div>
   );
 
-  const NavigationSidebar = () => (
+  const renderNavigationSidebar = (compact = false) => (
     <div className="sidebar-container min-w-0 flex-1 flex flex-col h-full bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border">
-      <div className="h-16 flex items-center px-6 border-b border-border gap-3">
+      <div className={`h-16 shrink-0 flex items-center border-b border-border gap-3 ${compact ? "justify-center px-2" : "px-6"}`}>
         {activeWorkspace?.logoUrl && (
           <img src={activeWorkspace.logoUrl} alt="Logo" className="w-6 h-6 rounded object-cover bg-white shrink-0" />
         )}
-        <div className="min-w-0">
+        <div className={compact ? "sr-only" : "min-w-0"}>
           <h2 className="truncate text-sm font-bold text-foreground" title={activeWorkspace?.name}>{activeWorkspace?.name || "FlowSync"}</h2>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</p>
         </div>
+        {compact && !activeWorkspace?.logoUrl && <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">{activeWorkspace?.initials || "FS"}</span>}
       </div>
-      <ScrollArea className="flex-1 py-4">
-        <nav aria-label="Workspace pages">
-          {navGroups.filter((group) => group.items.length > 0).map((group) => <NavGroup key={group.title} title={group.title} items={group.items} />)}
+      <ScrollArea className="min-h-0 flex-1 py-4">
+        <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
+          {navGroups.filter((group) => group.items.length > 0).map((group) => renderNavGroup(group, compact))}
         </nav>
       </ScrollArea>
-      <div className="space-y-0.5 border-t border-border p-2">
-        {isPagesDemo && backendMode === "local" && <Button variant="ghost" className="w-full justify-start gap-2 text-muted-foreground" onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
-          <Database aria-hidden className="h-4 w-4" /> Scale demo
+      <div className="shrink-0 space-y-0.5 border-t border-border p-2">
+        {isPagesDemo && backendMode === "local" && <Button variant="ghost" aria-label={compact ? "Scale demo" : undefined} title={compact ? "Scale demo" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`} onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
+          <Database aria-hidden className="h-4 w-4" /> {!compact && "Scale demo"}
         </Button>}
-        <RoleGuideDialog role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
+        <RoleGuideDialog compact={compact} role={userRole} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
       </div>
     </div>
   );
@@ -484,23 +503,37 @@ export default function Layout() {
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
           <WorkspaceRail />
-          <NavigationSidebar />
+          {renderNavigationSidebar()}
         </SheetContent>
       </Sheet>
 
       {/* Desktop Sidebar */}
-      <div className={`hidden lg:flex h-full shrink-0 ${
+      <div id="desktop-workspace-sidebar" className={`hidden lg:flex h-full shrink-0 ${
+        desktopNavCollapsed ? "w-[128px]" :
         activeWorkspace?.appearance?.sidebarLayout === 'Compact' ? 'w-[240px]' : 
         activeWorkspace?.appearance?.sidebarLayout === 'Expanded' ? 'w-[380px]' : 
         'w-[288px]'
       }`}>
         <WorkspaceRail />
-        <NavigationSidebar />
+        {renderNavigationSidebar(desktopNavCollapsed)}
       </div>
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
 <header className="header-container h-16 shrink-0 flex items-center justify-end pl-14 pr-3 lg:px-6 gap-1 sm:gap-2 bg-background border-b border-border shadow-sm z-40">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!desktopNavCollapsed}
+            aria-controls="desktop-workspace-sidebar"
+            title={desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
+            className="mr-auto hidden shrink-0 text-muted-foreground lg:inline-flex"
+          >
+            {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
+          </Button>
           <GlobalReminders />
           <GlobalAIAssistant />
           

@@ -1,3 +1,4 @@
+import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
 import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
@@ -14,7 +15,7 @@ import {
   TrendingUp, Check, ChevronUp, ChevronDown
 } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 
@@ -59,7 +60,7 @@ async function loadMyRecentMessages(workspaceId: string) {
     const idList = (channels ?? []).map((channel: any) => channel.id).filter(Boolean);
     if (!idList.length) return [];
     const { data, error } = await client.from('messages')
-      .select('id, content, created_at, profiles:user_id(name, avatar_url)')
+      .select('id, channel_id, content, created_at, profiles:user_id(name, avatar_url)')
       .in('channel_id', idList)
       .order('created_at', { ascending: false }).limit(5);
     return error ? [] : data ?? [];
@@ -142,7 +143,15 @@ const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
   return layout.sort((a, b) => a.order - b.order);
 };
 
+const widgetLinkFocus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+const widgetRecord = (path: string, params: Record<string, string>) => `${path}?${new URLSearchParams(params)}`;
+
 export default function Dashboard() {
+  const { activeWorkspace, userProfile, userRole } = useWorkspace();
+  return <WorkspaceDashboard key={JSON.stringify([activeWorkspace?.id, userProfile?.id, userRole])} />;
+}
+
+function WorkspaceDashboard() {
   const navigate = useNavigate();
   const reducedMotion = useReducedMotion();
   const { activeWorkspace, userProfile, userRole } = useWorkspace();
@@ -205,7 +214,7 @@ export default function Dashboard() {
       setLoading(true);
       try {
         const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes, workspaceTasksRes, leaveAll, meetingsData, timeEntries] = await Promise.all([
-          client.from('projects').select('*').eq('workspace_id', workspaceId),
+          client.from('projects').select('*, project_members(user_id)').eq('workspace_id', workspaceId),
           client.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
           client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
           userRole === 'Client' ? [] : loadMyRecentMessages(workspaceId),
@@ -238,13 +247,16 @@ export default function Dashboard() {
           .filter((e: any) => !e.end_time)
           .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || userProfile.name || 'My timer' }));
 
+        const visibleProjects = (projectsRes.data || []).filter((project: any) => isProjectVisible(userRole, userId, project));
+        const projectIds = new Set(visibleProjects.map((project) => project.id));
+        const visibleTasks = (tasksRes.data || []).filter((task: any) => userRole !== "Client" || projectIds.has(task.project_id));
         setData({
-          projects: projectsRes.data || [],
+          projects: visibleProjects,
           activity: activityRes.data || [],
           files: filesRes.data || [],
           messages: messagesRes,
           team: teamRes.data || [],
-          tasks: tasksRes.data || [],
+          tasks: visibleTasks,
           meetings: meetingsData || [],
           reminders: remindersRes.data || [],
           leavePending,
@@ -259,7 +271,7 @@ export default function Dashboard() {
           capacityTasks,
           kpis: {
             completedTasks: allTasks.filter(isDoneTask).length,
-            activeProjects: projectsRes.data?.filter(p => p.status === 'Active').length || 0,
+            activeProjects: visibleProjects.filter((project) => project.status === 'Active').length,
             // Presence lives on profiles.status (the shift-status field), NOT on
             // workspace_members.status (membership lifecycle) — same fix as the
             // Messages presence dot in Phase 5. Online + Working count as online,
@@ -439,7 +451,7 @@ export default function Dashboard() {
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         </div>
       ) : (
-        <div className="grid grid-cols-12 gap-6">
+        <div className="grid grid-cols-12 gap-4 sm:gap-6">
           <AnimatePresence>
             {visibleWidgets.map((widget, visibleIndex) => (
               <motion.div
@@ -449,7 +461,7 @@ export default function Dashboard() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={reducedMotion ? undefined : { opacity: 0 }}
                 transition={{ duration: reducedMotion ? 0 : 0.18 }}
-                className={`${getColSpan(widget.size)} relative group`}
+                className={`${getColSpan(widget.size)} relative group min-w-0`}
                 draggable={isEditMode}
                 onDragStartCapture={(e: any) => handleDragStart(e, widget.id)}
                 onDragEndCapture={handleDragEnd}
@@ -549,7 +561,7 @@ function AIWidget({ data, workspaceId }: { data: any, workspaceId?: string }) {
           <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
           {assistantMode() === 'local-demo' && <p className="text-xs text-muted-foreground mt-1">From live workspace data (demo assistant)</p>}
         </div>
-        <Button variant="ghost" size="icon" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
+        <Button variant="ghost" size="icon" aria-label="Refresh workspace summary" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
           <Activity className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </Button>
       </div>
@@ -571,7 +583,7 @@ function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate:
         {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No active projects.</div> : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {projects.slice(0, 6).map((item) => (
-              <div key={item.id} className="p-4 rounded-xl bg-background/50 border border-border/50 hover:border-primary/50 transition-colors cursor-pointer group" onClick={() => navigate('/projects')}>
+              <Link key={item.id} to={widgetRecord("/projects", { project: item.id })} className={`block min-w-0 rounded-xl border border-border/50 bg-background/50 p-4 transition-colors hover:border-primary/50 group ${widgetLinkFocus}`}>
                 <div className="flex items-start justify-between mb-3">
                   <div className="p-2 rounded-lg bg-primary/10"><AlertCircle className="w-4 h-4 text-primary" /></div>
                   <Badge variant="outline" className="text-[10px] uppercase">{item.status}</Badge>
@@ -580,7 +592,7 @@ function ActionCenterWidget({ projects, navigate }: { projects: any[], navigate:
                 <div className="w-full h-1.5 bg-muted rounded-full mt-3 overflow-hidden">
                   <div className="h-full bg-primary" style={{ width: `${item.progress || 0}%` }} />
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         )}
@@ -611,15 +623,15 @@ function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border/50">
           {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">All caught up!</div> : tasks.slice(0, 10).map((task) => (
-            <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/tasks?scope=mine')}>
-              <div className="flex items-center gap-3">
-                <Button variant="outline" size="icon" className="w-6 h-6 rounded-md border-border text-transparent hover:text-primary hover:border-primary shrink-0" onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
-                <div>
-                  <h4 className="font-medium text-sm text-foreground group-hover:text-primary transition-colors">{task.title}</h4>
+            <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group">
+              <div className="flex min-w-0 w-full items-start gap-3">
+                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0 rounded-md border-border text-muted-foreground hover:text-primary hover:border-primary" aria-label={`Complete ${task.title}`} onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
+                <Link to={widgetRecord("/tasks", { scope: "mine", task: task.id })} className={`min-w-0 flex-1 rounded-md py-1.5 ${widgetLinkFocus}`}>
+                  <h4 className="font-medium text-sm text-foreground hover:text-primary break-words transition-colors">{task.title}</h4>
                   <div className="flex items-center gap-2 mt-1">
                     <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${task.priority === 'High' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{task.priority || 'Medium'}</span>
                   </div>
-                </div>
+                </Link>
               </div>
             </div>
           ))}
@@ -639,14 +651,14 @@ function ScheduleWidget({ meetings, navigate }: { meetings: any[], navigate: any
       </div>
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
-          {upcoming.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No upcoming meetings.</div> : upcoming.map((event, i) => (
-            <div key={i} className="flex items-start gap-4 group cursor-pointer" onClick={() => navigate('/calendar')}>
+          {upcoming.length === 0 ? <div className="py-8 text-center text-sm text-muted-foreground">No upcoming meetings.</div> : upcoming.map((event) => (
+            <Link key={event.id} to={widgetRecord("/calendar", { event: event.id })} className={`flex min-w-0 items-start gap-4 rounded-xl group ${widgetLinkFocus}`}>
               <div className="w-5 h-5 rounded-full border-[3px] border-background shrink-0 bg-primary mt-1" />
-              <div className="flex-1 p-3 rounded-xl border bg-background/50 border-border/50 transition-colors">
+              <div className="min-w-0 flex-1 p-3 rounded-xl border bg-background/50 border-border/50 transition-colors">
                 <p className="text-[11px] font-bold tracking-wider uppercase mb-1 text-primary">{new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-                <p className="text-sm font-semibold text-foreground leading-tight">{event.title}</p>
+                <p className="text-sm font-semibold text-foreground leading-tight break-words">{event.title}</p>
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </ScrollArea>
@@ -663,17 +675,17 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
       </div>
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
-          {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No projects.</div> : projects.slice(0, 5).map((project, i) => (
-            <div key={i} className="p-4 rounded-xl bg-background/50 border border-border/50 hover:border-primary/30 transition-colors cursor-pointer" onClick={() => navigate('/projects')}>
-              <div className="flex items-center justify-between mb-2">
+          {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No projects.</div> : projects.slice(0, 5).map((project) => (
+            <Link key={project.id} to={widgetRecord("/projects", { project: project.id })} className={`block min-w-0 rounded-xl border border-border/50 bg-background/50 p-4 transition-colors hover:border-primary/30 ${widgetLinkFocus}`}>
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <h3 className="font-semibold text-sm text-foreground truncate">{project.name}</h3>
-                <Badge variant="outline" className="text-[10px]">{project.status || 'Active'}</Badge>
+                <Badge variant="outline" className="shrink-0 text-[10px]">{project.status || 'Active'}</Badge>
               </div>
               <div className="flex items-center gap-3">
                 <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden"><div className="h-full bg-primary" style={{ width: `${project.progress || 0}%` }} /></div>
                 <span className="text-xs font-medium text-muted-foreground">{project.progress || 0}%</span>
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       </ScrollArea>
@@ -740,12 +752,12 @@ function RecentFilesWidget({ files, navigate }: { files: any[], navigate: any })
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><FileText className="w-4 h-4" /> Recent Files</h2><Button variant="ghost" size="sm" onClick={() => navigate('/files')} className="text-xs h-8">All Files</Button></div>
       <ScrollArea className="flex-1 p-3">
-        <div className="grid grid-cols-2 gap-3">
-          {files.length === 0 ? <div className="col-span-2 text-center py-8 text-sm text-muted-foreground">No files.</div> : files.map((file, i) => (
-            <div key={i} className="p-3 rounded-xl bg-background/50 border border-border/50 hover:border-primary/30 transition-colors cursor-pointer flex items-center gap-3" onClick={() => navigate('/files')}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {files.length === 0 ? <div className="col-span-full text-center py-8 text-sm text-muted-foreground">No files.</div> : files.map((file) => (
+            <Link key={file.id} to={widgetRecord("/files", { file: file.id })} className={`flex min-w-0 items-center gap-3 rounded-xl border border-border/50 bg-background/50 p-3 transition-colors hover:border-primary/30 ${widgetLinkFocus}`}>
               <div className="p-2 bg-primary/10 text-primary rounded-lg shrink-0"><FileText className="w-4 h-4" /></div>
               <div className="min-w-0 flex-1"><p className="text-xs font-medium truncate">{file.name}</p><p className="text-[10px] text-muted-foreground mt-0.5">{(file.size / 1024 / 1024).toFixed(1)} MB</p></div>
-            </div>
+            </Link>
           ))}
         </div>
       </ScrollArea>
@@ -759,11 +771,11 @@ function RecentMessagesWidget({ messages, navigate }: { messages: any[], navigat
       <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><MessageSquare className="w-4 h-4" /> Recent Messages</h2><Button variant="ghost" size="sm" onClick={() => navigate('/messages')} className="text-xs h-8">Open Chat</Button></div>
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border/50">
-          {messages.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No messages.</div> : messages.map((msg, i) => (
-            <div key={i} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer" onClick={() => navigate('/messages')}>
+          {messages.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No messages.</div> : messages.map((msg) => (
+            <Link key={msg.id} to={msg.channel_id ? widgetRecord("/messages", { chat: msg.channel_id, msg: msg.id }) : "/messages"} className={`block p-4 transition-colors hover:bg-muted/50 ${widgetLinkFocus}`}>
               <div className="flex items-center gap-3 mb-1"><Avatar className="w-6 h-6"><AvatarImage src={msg.profiles?.avatar_url} /><AvatarFallback className="text-[10px]">{msg.profiles?.name?.substring(0,2).toUpperCase()}</AvatarFallback></Avatar><span className="text-xs font-semibold">{msg.profiles?.name || 'User'}</span></div>
-              <p className="text-sm text-muted-foreground line-clamp-2 pl-9">{msg.content}</p>
-            </div>
+              <p className="text-sm text-muted-foreground line-clamp-2 break-words pl-9">{msg.content}</p>
+            </Link>
           ))}
         </div>
       </ScrollArea>
@@ -900,19 +912,19 @@ function RemindersWidget({ reminders, navigate, setReminders }: { reminders: any
           {reminders.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground">No upcoming reminders.</div>
           ) : reminders.map((reminder) => (
-            <div key={reminder.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group cursor-pointer" onClick={() => navigate('/reminders')}>
-              <div className="flex items-center gap-3">
-                <Button variant="outline" size="icon" className="w-6 h-6 rounded-md border-border text-transparent hover:text-primary hover:border-primary shrink-0" onClick={(e) => handleComplete(e, reminder)}>
+            <div key={reminder.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group">
+              <div className="flex min-w-0 w-full items-start gap-3">
+                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0 rounded-md border-border text-muted-foreground hover:text-primary hover:border-primary" aria-label={`Complete ${reminder.title}`} onClick={(e) => handleComplete(e, reminder)}>
                   <Check className="w-4 h-4" />
                 </Button>
-                <div>
-                  <h4 className="font-medium text-sm text-foreground group-hover:text-primary transition-colors">{reminder.title}</h4>
+                <Link to={widgetRecord("/reminders", { reminder: reminder.id })} className={`min-w-0 flex-1 rounded-md py-1.5 ${widgetLinkFocus}`}>
+                  <h4 className="font-medium text-sm text-foreground hover:text-primary break-words transition-colors">{reminder.title}</h4>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary">
                       {new Date(reminder.due_date).toLocaleDateString()}
                     </span>
                   </div>
-                </div>
+                </Link>
               </div>
             </div>
           ))}

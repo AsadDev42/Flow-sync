@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Square, Play, Pause, X, Download, MonitorUp, Monitor, Camera } from "lucide-react";
-import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 
 export interface ScreenRecordingFile {
@@ -29,6 +28,7 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
   const [isOpen, setIsOpen] = useState(false);
   const [source, setSource] = useState<CaptureSource>("screen");
   const [showSourcePicker, setShowSourcePicker] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -71,21 +71,22 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
   };
 
   const startRecording = async (chosenSource: CaptureSource) => {
+    setCaptureError(null);
     try {
       if (!navigator.mediaDevices) {
-        toast.error("Recording is only available in a supported browser.");
+        setCaptureError("Recording is only available in a supported browser.");
         return;
       }
       let stream: MediaStream;
       if (chosenSource === "camera") {
         if (!navigator.mediaDevices.getUserMedia) {
-          toast.error("Camera recording is not available in this browser.");
+          setCaptureError("Camera recording is not available in this browser.");
           return;
         }
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       } else {
         if (!navigator.mediaDevices.getDisplayMedia) {
-          toast.error("Screen recording is only available in a deployed application or supported browser.");
+          setCaptureError("Screen recording is only available in a deployed application or supported browser.");
           return;
         }
         stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
@@ -148,9 +149,9 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
       console.error("Error starting recording:", err);
       stopTracks();
       if (err.name === "NotAllowedError" || err.message?.includes("Permission denied")) {
-        toast.error("Recording permission was denied. Please allow access and try again.");
+        setCaptureError("Recording permission was denied. Please allow access and try again.");
       } else {
-        toast.error("Recording is only available in a supported browser.");
+        setCaptureError("Recording is only available in a supported browser.");
       }
     }
   };
@@ -206,6 +207,7 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
   };
 
   const openPicker = () => {
+    setCaptureError(null);
     setIsOpen(true);
     setShowSourcePicker(true);
   };
@@ -249,6 +251,12 @@ export default function ScreenRecorder({ onSave, customTrigger }: ScreenRecorder
           </Button>
         </div>
       </div>
+
+      {showSourcePicker && captureError ? (
+        <p role="alert" className="rounded-md bg-destructive/10 p-2.5 text-sm text-destructive">
+          {captureError}
+        </p>
+      ) : null}
 
       {showSourcePicker && !isRecording && !recordingUrl ? (
         <div className="flex gap-2">

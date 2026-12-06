@@ -41,13 +41,13 @@ const GUIDE: Record<UserRole, { heading: string; description: string; steps: str
   },
 };
 
-export default function RoleGuideDialog({ role, onPreviewRole }: { role: UserRole; onPreviewRole?: (role: UserRole) => void }) {
+export default function RoleGuideDialog({ role, onPreviewRole, compact = false }: { role: UserRole; compact?: boolean; onPreviewRole?: (role: UserRole) => void }) {
   const guide = GUIDE[role] ?? GUIDE.Member;
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="ghost" className="w-full justify-start gap-2 text-muted-foreground">
-          <CircleHelp aria-hidden className="h-4 w-4" /> Workspace guide
+        <Button variant="ghost" aria-label={compact ? "Workspace guide" : undefined} title={compact ? "Workspace guide" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`}>
+          <CircleHelp aria-hidden className="h-4 w-4" /> {!compact && "Workspace guide"}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto">

@@ -120,6 +120,9 @@ describe("Phase 4h — sops repo (local backend)", () => {
     expect(got?.id).toBe(doc.id);
     expect(got?.title).toBe("Refund SOP");
     expect(got?.profiles?.name).toBe("Sarah Khan");
+    expect((await db.sops.getById(doc.id, ws))?.id).toBe(doc.id);
+    expect(await db.sops.getById(doc.id, uniq("ws_other"))).toBeNull();
+    expect(await db.sops.getById(doc.id, "")).toBeNull();
     expect(await db.sops.getById("sop_missing_id")).toBeNull();
   });
 

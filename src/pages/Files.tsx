@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { appUrl } from "@/lib/appRouting";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { copyToClipboard } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
@@ -25,10 +26,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { uploadFile, getDisplayUrl, resolveDisplayUrl, downloadFileBlob } from "@/lib/storage";
+import { uploadFile, resolveDisplayUrl, downloadFileBlob } from "@/lib/storage";
 import { workspaceFilePath, uniqueFileName } from "@/lib/storagePaths";
 import { useDisplayUrl } from "@/hooks/useDisplayUrl";
 import FileCard, { FileActions, type FileNode } from "@/components/files/FileCard";
+import { workspaceFileReference } from "./workspaceFileReference";
 import { getFileIcon, isPreviewable } from "@/components/files/fileIcon";
 
 type SortKey = "name" | "date" | "size" | "type";
@@ -59,6 +61,11 @@ function collectDescendantIds(items: FileNode[], rootId: string): Set<string> {
 }
 
 export default function Files() {
+  const workspace = useWorkspace();
+  return <WorkspaceFiles key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole])} />;
+}
+
+function WorkspaceFiles() {
   const { activeWorkspace } = useWorkspace();
   const [items, setItems] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,7 +92,21 @@ export default function Files() {
   const [itemToDelete, setItemToDelete] = useState<FileNode | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const [previewItem, setPreviewItem] = useState<FileNode | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedFileId = searchParams.get("file");
+  const previewItem = linkedFileId && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(linkedFileId)
+    ? items.find(item => item.type === "file" && item.id === linkedFileId) ?? null : null;
+
+  const setPreviewItem = (file: FileNode | null) => setSearchParams(params => {
+    if (file) params.set("file", file.id);
+    else params.delete("file");
+    return params;
+  }, { replace: !file });
+
+  const linkedFolderId = previewItem?.parentId ?? null;
+  useEffect(() => {
+    if (previewItem) setCurrentFolderId(linkedFolderId);
+  }, [previewItem, linkedFolderId]);
 
   const fetchData = useCallback(async () => {
     if (!activeWorkspace?.id) {
@@ -116,7 +137,7 @@ export default function Files() {
         }
       }
 
-      const folders: FileNode[] = (foldersRes || []).map((f: any) => ({
+      const folders: FileNode[] = (foldersRes || []).filter(f => f.workspace_id === activeWorkspace.id).map((f: any) => ({
         id: f.id,
         name: f.name,
         type: "folder" as const,
@@ -129,7 +150,7 @@ export default function Files() {
         parentId: f.parent_id ?? null,
       }));
 
-      const files: FileNode[] = (filesRes || []).map((f: any) => ({
+      const files: FileNode[] = (filesRes || []).filter(f => f.workspace_id === activeWorkspace.id).map((f: any) => ({
         id: f.id,
         name: f.name,
         type: "file" as const,
@@ -140,8 +161,7 @@ export default function Files() {
         rawDate: new Date(f.created_at),
         owner: profilesMap[f.uploaded_by]?.name || (f.uploaded_by === user?.id ? "You" : "Team Member"),
         ownerAvatar: profilesMap[f.uploaded_by]?.avatar_url,
-        url: f.file_url,
-        storagePath: f.storage_path ?? null,
+        storagePath: workspaceFileReference(activeWorkspace.id, f.storage_path, f.file_url),
         parentId: f.folder_id ?? null,
       }));
 
@@ -345,6 +365,7 @@ export default function Files() {
       a.href = displayUrl;
       a.download = file.name;
       a.target = "_blank";
+      a.rel = "noopener noreferrer";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -355,14 +376,11 @@ export default function Files() {
 
   const copyLink = async (file: FileNode) => {
     try {
-      const link = file.storagePath
-        ? await getDisplayUrl(file.storagePath)
-        : await resolveDisplayUrl(file.url);
-      if (!link) { toast.error("No link available for this file"); return; }
-      await copyToClipboard(link);
-      toast.success("Link copied");
-    } catch (error: any) {
-      toast.error("Failed to copy link: " + (error.message || "Unknown error"));
+      const query = new URLSearchParams({ file: file.id });
+      await copyToClipboard(appUrl(`/files?${query}`));
+      toast.success("Workspace file link copied", { description: "The recipient must have access to the file’s workspace." });
+    } catch {
+      toast.error("Couldn’t copy the file link.");
     }
   };
 
@@ -469,7 +487,7 @@ export default function Files() {
               className="pl-9 w-56 bg-background border-border"
             />
             {searchQuery && (
-              <button onClick={() => setSearchQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+              <button type="button" aria-label="Clear file search" onClick={() => setSearchQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
@@ -490,13 +508,13 @@ export default function Files() {
 
           <div className="flex border border-border rounded-md overflow-hidden bg-background">
             <button
-              onClick={() => setViewMode("grid")}
+              type="button" aria-label="Grid view" aria-pressed={viewMode === "grid"} onClick={() => setViewMode("grid")}
               className={`p-2 ${viewMode === "grid" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <Grid3X3 className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setViewMode("list")}
+              type="button" aria-label="List view" aria-pressed={viewMode === "list"} onClick={() => setViewMode("list")}
               className={`p-2 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <List className="w-4 h-4" />
@@ -729,6 +747,9 @@ export default function Files() {
         </AlertDialogContent>
       </AlertDialog>
 
+      {!loading && linkedFileId && !previewItem && (
+        <p role="status" className="text-sm text-muted-foreground">This file isn’t available in the current workspace.</p>
+      )}
       <Dialog open={!!previewItem} onOpenChange={(open) => !open && setPreviewItem(null)}>
         <DialogContent className="max-w-4xl w-full">
           <DialogHeader>
@@ -759,7 +780,7 @@ function FilePreview({ item, onDownload }: { item: FileNode; onDownload: () => v
       ) : displayUrl && isVideo ? (
         <video src={displayUrl} controls className="max-w-full max-h-[65vh] rounded" />
       ) : displayUrl && isPdf ? (
-        <iframe src={displayUrl} className="w-full h-[65vh] rounded border border-border" title={item.name} />
+        <iframe sandbox="" referrerPolicy="no-referrer" src={displayUrl} className="w-full h-[65vh] rounded border border-border" title={item.name} />
       ) : (
         <div className="text-center">
           <File className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
@@ -847,7 +868,7 @@ function FolderActions({ folder, allFolders, onRename, onDelete, onMove }: Omit<
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0">
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${folder.name}`} className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0">
           <MoreHorizontal className="w-4 h-4" />
         </Button>
       </DropdownMenuTrigger>
