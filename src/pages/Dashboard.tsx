@@ -2,6 +2,7 @@ import { openAssignmentsByMember, projectsNeedingAttention } from "@/components/
 import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
 import StartHereGuide from "@/components/dashboard/StartHereGuide";
+import WorkspaceTaskSummary from "@/components/dashboard/WorkspaceTaskSummary";
 import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -11,7 +12,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { 
   AlertCircle, Clock, CheckCircle2, Video, FileText, MessageSquare, 
-  Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, AlertTriangle,
+  Users, CheckSquare, Calendar as CalendarIcon, Activity, AlertTriangle,
   PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing, CalendarOff,
   FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
   TrendingUp, Check, ChevronUp, ChevronDown
@@ -24,7 +25,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
 import { backendMode, db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
-import { askAssistant, assistantMode } from "@/lib/aiAssistant";
 import { dayRange, entryElapsedSeconds, filterEntriesByRange, formatHM, formatHMS, sumEntriesSeconds, weekRange } from "@/lib/time";
 
 // Widget Definitions
@@ -40,7 +40,7 @@ interface WidgetConfig {
 
 const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize; allowedRoles: UserRole[] }> = {
   kpis: { title: "Executive Overview", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin'] },
-  ai: { title: "AI Workspace Summary", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
+  ai: { title: "My task summary", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
   action_center: { title: "Projects needing attention", defaultSize: "xl", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
   my_work: { title: "Assigned tasks", defaultSize: "lg", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
   schedule: { title: "Schedule", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead', 'Member', 'Client'] },
@@ -366,7 +366,7 @@ function WorkspaceDashboard() {
   const renderWidgetContent = (id: WidgetId) => {
     switch(id) {
       case 'kpis': return <KPIWidget data={data.kpis} />;
-      case 'ai': return <AIWidget workspaceId={activeWorkspace?.id} />;
+      case 'ai': return activeWorkspace?.id && userProfile?.id ? <WorkspaceTaskSummary workspaceId={activeWorkspace.id} userId={userProfile.id} /> : null;
       case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} />;
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
@@ -538,43 +538,6 @@ function KPIWidget({ data }: { data: any }) {
         </Card>
       ))}
     </div>
-  );
-}
-
-function AIWidget({ workspaceId }: { workspaceId?: string }) {
-  const [insight, setInsight] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const generate = async () => {
-    if (!workspaceId) return;
-    setLoading(true);
-    try {
-      const { data: { user } } = await client.auth.getUser();
-      const res = await askAssistant('What needs my attention today?', { workspaceId, userId: user?.id ?? '' });
-      setInsight(res.text);
-    } catch(e) {
-      setInsight("Could not load the summary. Try refreshing.");
-    }
-    setLoading(false);
-  };
-  useEffect(() => {
-    if (workspaceId && !insight && !loading) generate();
-  }, [workspaceId]);
-  return (
-    <Card className="p-6 glass-panel rounded-2xl h-full flex flex-col relative overflow-hidden border-primary/20 bg-gradient-to-br from-background to-primary/5">
-      <div className="absolute top-0 right-0 p-6 opacity-10 pointer-events-none"><Bot className="w-32 h-32" /></div>
-      <div className="flex items-center justify-between mb-4 relative z-10">
-        <div>
-          <h2 className="text-sm font-bold tracking-wider text-primary uppercase flex items-center gap-2"><Bot className="w-4 h-4" /> AI Workspace Summary</h2>
-          {assistantMode() === 'local-demo' && <p className="text-xs text-muted-foreground mt-1">Sample summary based on this workspace</p>}
-        </div>
-        <Button variant="ghost" size="icon" aria-label="Refresh workspace summary" onClick={generate} disabled={loading} className="h-8 w-8 text-primary">
-          <Activity className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </Button>
-      </div>
-      <div className="flex-1 flex items-center relative z-10">
-        {loading ? <div className="space-y-2 w-full"><div className="h-4 bg-primary/10 rounded animate-pulse w-3/4"></div><div className="h-4 bg-primary/10 rounded animate-pulse w-full"></div></div> : <p className="text-sm text-foreground/90 font-medium leading-relaxed whitespace-pre-wrap">{insight || "Refresh to summarize this workspace."}</p>}
-      </div>
-    </Card>
   );
 }
 

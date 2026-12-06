@@ -54,26 +54,56 @@ export interface WorkspaceSnapshot {
   myEntries: TimeEntry[];
   meetings: CalendarEvent[];
   myReminders: Reminder[];
+  unavailable: readonly SnapshotSource[];
 }
 
-/** Fetches the snapshot through the real repositories; any single source
- *  failing degrades to an empty list instead of failing the whole answer. */
+type SnapshotData = Omit<WorkspaceSnapshot, 'unavailable'>;
+type SnapshotSource = keyof SnapshotData;
+const sourceLabels: Record<SnapshotSource, string> = {
+  tasks: 'Tasks',
+  projects: 'Projects',
+  approvedLeave: 'Approved leave',
+  myLeave: 'Your leave requests',
+  myBalances: 'Your leave balances',
+  pendingApprovalsForMe: 'Leave approvals',
+  myEntries: 'Your time entries',
+  meetings: 'Calendar',
+  myReminders: 'Your reminders',
+};
+
+function unavailableMessage(source: SnapshotSource): string {
+  return `Couldn’t load ${sourceLabels[source]} right now. Try again to check this source.`;
+}
+
+/** Keep a failed source distinct from a successfully loaded, empty list. */
 export async function buildWorkspaceSnapshot(workspaceId: string, userId: string): Promise<WorkspaceSnapshot> {
-  const safe = <T,>(p: Promise<T>, fallback: T): Promise<T> => p.catch(() => fallback);
+  const unavailable = new Set<SnapshotSource>();
+  const load = async <K extends SnapshotSource>(source: K, read: () => Promise<SnapshotData[K]>, personal = false): Promise<SnapshotData[K]> => {
+    try {
+      if (workspaceId.trim() && (!personal || userId.trim())) {
+        const rows = await read();
+        if (Array.isArray(rows)) return rows;
+      }
+    } catch {
+      // Never echo repository errors or use a failed result as a verified zero.
+    }
+    unavailable.add(source);
+    return [] as SnapshotData[K];
+  };
   const year = new Date().getFullYear();
   const [tasks, projects, approvedLeave, myLeave, myBalances, pendingApprovalsForMe, myEntries, meetings, myReminders] =
     await Promise.all([
-      safe(db.tasks.listWorkspaceTasks(workspaceId), [] as Task[]),
-      safe(db.projects.list(workspaceId), [] as Project[]),
-      safe(db.leaveRequests.list(workspaceId, { status: 'approved' }), [] as LeaveRequest[]),
-      safe(db.leaveRequests.list(workspaceId, { userId }), [] as LeaveRequest[]),
-      safe(db.leaveBalances.forUser(workspaceId, userId, year), [] as LeaveBalanceSummary[]),
-      safe(db.leaveRequests.list(workspaceId, { approverId: userId, status: 'pending' }), [] as LeaveRequest[]),
-      safe(db.timeEntries.list(workspaceId, userId), [] as TimeEntry[]),
-      safe(db.calendar.list(workspaceId), [] as CalendarEvent[]),
-      safe(db.reminders.list(workspaceId, userId), [] as Reminder[]),
+      load('tasks', () => db.tasks.listWorkspaceTasks(workspaceId)),
+      load('projects', () => db.projects.list(workspaceId)),
+      load('approvedLeave', () => db.leaveRequests.list(workspaceId, { status: 'approved' })),
+      load('myLeave', () => db.leaveRequests.list(workspaceId, { userId }), true),
+      load('myBalances', () => db.leaveBalances.forUser(workspaceId, userId, year), true),
+      load('pendingApprovalsForMe', () => db.leaveRequests.list(workspaceId, { approverId: userId, status: 'pending' }), true),
+      load('myEntries', () => db.timeEntries.list(workspaceId, userId), true),
+      load('meetings', () => db.calendar.list(workspaceId)),
+      load('myReminders', () => db.reminders.list(workspaceId, userId), true),
     ]);
-  return { tasks, projects, approvedLeave, myLeave, myBalances, pendingApprovalsForMe, myEntries, meetings, myReminders };
+  return { tasks, projects, approvedLeave, myLeave, myBalances, pendingApprovalsForMe, myEntries, meetings, myReminders, unavailable: [...unavailable] };
 }
 
 // ── Pure answer logic (unit-tested in phase4i.test.ts) ─────────────────────
@@ -182,6 +212,7 @@ export function answerQuestion(
   const q = question.trim().toLowerCase();
   const todayKey = localDateKey(now);
   const reply = (text: string, action?: AssistantAction): AssistantReply => ({ text, action, source: 'local-data' });
+  const unavailable = (source: SnapshotSource) => snap.unavailable.includes(source);
 
   // ── Action commands (proposed, never executed without confirmation) ──
   const taskCmd = q.match(/^(?:please\s+)?(?:create|add|make|new)\s+(?:a\s+)?task\b[:\s]*(.+)$/);
@@ -230,32 +261,47 @@ export function answerQuestion(
 
   // ── Daily summary / attention ──
   if (/summar|attention|brief|what.*(happening|going on).*today|how does today look/.test(q) && !/meeting/.test(q)) {
-    const lines: string[] = ['Here\'s what needs attention today, from live workspace data:'];
-    lines.push(overdue.length
-      ? `\nOverdue tasks (${overdue.length}):\n${bulletList(overdue.slice(0, 5), taskLine)}`
-      : '\nNo overdue tasks — nice.');
-    lines.push(dueToday.length
-      ? `\nDue today (${dueToday.length}):\n${bulletList(dueToday, taskLine)}`
-      : 'Nothing is due today.');
-    const todaysMeetings = snap.meetings.filter((m) => dateKeyOf(m.start_time) === todayKey);
-    lines.push(todaysMeetings.length
-      ? `\nMeetings today (${todaysMeetings.length}):\n${bulletList(todaysMeetings, (m) => `${m.title} — ${fmtTime(m.start_time)}`)}`
-      : 'No meetings on the calendar today.');
+    const usedSources: SnapshotSource[] = ['tasks', 'meetings', 'approvedLeave', 'pendingApprovalsForMe', 'myEntries'];
+    const missing = usedSources.filter(unavailable);
+    const lines: string[] = [missing.length === usedSources.length
+      ? 'I couldn’t build today’s summary.'
+      : missing.length ? 'Today’s summary is incomplete. Here’s what I could check:'
+        : 'Today’s summary, based on workspace records:'];
+    if (!unavailable('tasks')) {
+      lines.push(overdue.length
+        ? `\nOverdue tasks (${overdue.length}):\n${bulletList(overdue.slice(0, 5), taskLine)}`
+        : '\nNo overdue tasks found.');
+      lines.push(dueToday.length
+        ? `\nDue today (${dueToday.length}):\n${bulletList(dueToday, taskLine)}`
+        : 'No open tasks are due today.');
+    }
+    if (!unavailable('meetings')) {
+      const todaysMeetings = snap.meetings.filter((m) => dateKeyOf(m.start_time) === todayKey);
+      lines.push(todaysMeetings.length
+        ? `\nMeetings today (${todaysMeetings.length}):\n${bulletList(todaysMeetings, (m) => `${m.title} — ${fmtTime(m.start_time)}`)}`
+        : 'No meetings on the calendar today.');
+    }
     const onLeaveToday = snap.approvedLeave.filter((r) => r.start_date <= todayKey && r.end_date >= todayKey);
-    if (onLeaveToday.length) {
+    if (!unavailable('approvedLeave') && onLeaveToday.length) {
       lines.push(`\nOn leave today (${onLeaveToday.length}):\n${bulletList(onLeaveToday, leaveLine)}`);
     }
-    if (snap.pendingApprovalsForMe.length) {
+    if (!unavailable('pendingApprovalsForMe') && snap.pendingApprovalsForMe.length) {
       lines.push(`\nLeave requests waiting for your decision: ${snap.pendingApprovalsForMe.length}.`);
     }
-    const todayRange = dayRange(now);
-    const todaySeconds = sumEntriesSeconds(filterEntriesByRange(snap.myEntries, todayRange.from, todayRange.to), now);
-    lines.push(`\nTime you've tracked today: ${formatHM(todaySeconds)}.`);
+    if (!unavailable('myEntries')) {
+      const todayRange = dayRange(now);
+      const todaySeconds = sumEntriesSeconds(filterEntriesByRange(snap.myEntries, todayRange.from, todayRange.to), now);
+      lines.push(`\nTime you've tracked today: ${formatHM(todaySeconds)}.`);
+    }
+    if (missing.length) {
+      lines.push(`\nCouldn’t load: ${missing.map(source => sourceLabels[source]).join(', ')}. Try again for a complete summary.`);
+    }
     return reply(lines.join('\n'));
   }
 
   // ── Leave ──
   if (/leave balance|how much leave|leave do i have|remaining leave|leave left/.test(q)) {
+    if (unavailable('myBalances')) return reply(unavailableMessage('myBalances'));
     if (snap.myBalances.length === 0) {
       return reply('No leave types are set up for this workspace yet, so there\'s no balance to report. An admin can set up leave policies under Leave → Policies.');
     }
@@ -265,6 +311,7 @@ export function answerQuestion(
     return reply(`Your leave balance for ${now.getFullYear()}:\n${lines.join('\n')}`);
   }
   if (/my leave|leave requests? (did|have)|my requests/.test(q)) {
+    if (unavailable('myLeave')) return reply(unavailableMessage('myLeave'));
     if (snap.myLeave.length === 0) return reply('You have no leave requests on record in this workspace.');
     const pending = snap.myLeave.filter((r) => r.status === 'pending');
     const upcoming = snap.myLeave.filter((r) => r.status === 'approved' && r.end_date >= todayKey);
@@ -275,6 +322,7 @@ export function answerQuestion(
     return reply(lines.join('\n'));
   }
   if (/on leave|who.*leave|leave today|leave this week|team.*leave/.test(q)) {
+    if (unavailable('approvedLeave')) return reply(unavailableMessage('approvedLeave'));
     const thisWeek = /week/.test(q);
     const rangeEnd = thisWeek ? weekEndKey : todayKey;
     const rows = snap.approvedLeave.filter((r) => r.start_date <= rangeEnd && r.end_date >= todayKey);
@@ -284,12 +332,14 @@ export function answerQuestion(
     return reply(`${thisWeek ? 'On leave this week' : 'On leave today'} (${rows.length}):\n${bulletList(rows, leaveLine)}`);
   }
   if (/leave/.test(q) && /approv|pending/.test(q)) {
+    if (unavailable('pendingApprovalsForMe')) return reply(unavailableMessage('pendingApprovalsForMe'));
     if (snap.pendingApprovalsForMe.length === 0) return reply('No leave requests are waiting for your approval.');
     return reply(`Leave requests waiting for your decision (${snap.pendingApprovalsForMe.length}):\n${bulletList(snap.pendingApprovalsForMe, leaveLine)}`);
   }
 
   // ── Time ──
   if (/time track|time (?:did i|have i) track|time entries|hours|tracked|timesheet|worked/.test(q)) {
+    if (unavailable('myEntries')) return reply(unavailableMessage('myEntries'));
     const isWeek = /week/.test(q);
     const isMonth = /month/.test(q);
     const range = isWeek ? weekRange(now) : isMonth
@@ -305,6 +355,7 @@ export function answerQuestion(
 
   // ── Meetings ──
   if (/meeting|calendar|agenda|schedule/.test(q)) {
+    if (unavailable('meetings')) return reply(unavailableMessage('meetings'));
     const upcoming = snap.meetings
       .filter((m) => new Date(m.start_time).getTime() >= now.getTime() - 60 * 60 * 1000)
       .sort((a, b) => a.start_time.localeCompare(b.start_time));
@@ -321,21 +372,25 @@ export function answerQuestion(
 
   // ── Tasks ──
   if (/overdue|past due|late tasks?/.test(q)) {
+    if (unavailable('tasks')) return reply(unavailableMessage('tasks'));
     return reply(overdue.length === 0
-      ? 'No overdue tasks. Everything open is due today or later.'
+      ? 'No overdue tasks found.'
       : `Overdue tasks (${overdue.length}):\n${bulletList(overdue, taskLine)}`);
   }
   if (/due today/.test(q)) {
+    if (unavailable('tasks')) return reply(unavailableMessage('tasks'));
     return reply(dueToday.length === 0
       ? 'No tasks are due today.'
       : `Due today (${dueToday.length}):\n${bulletList(dueToday, taskLine)}`);
   }
   if (/due this week|due.*week|this week.*due/.test(q)) {
+    if (unavailable('tasks')) return reply(unavailableMessage('tasks'));
     return reply(dueThisWeek.length === 0
       ? 'No tasks are due this week.'
       : `Due this week (${dueThisWeek.length}):\n${bulletList(dueThisWeek, taskLine)}`);
   }
   if (/my tasks|assigned to me|do i have to do|\btasks? (?:do i have|are mine)\b/.test(q)) {
+    if (unavailable('tasks')) return reply(unavailableMessage('tasks'));
     return reply(myTasks.length === 0
       ? 'No open tasks are assigned to you right now.'
       : `Your open tasks (${myTasks.length}):\n${bulletList(myTasks, taskLine)}`);
@@ -343,6 +398,7 @@ export function answerQuestion(
 
   // ── Projects ──
   if (/project/.test(q)) {
+    if (unavailable('projects')) return reply(unavailableMessage('projects'));
     const active = snap.projects.filter((p) => !p.is_archived);
     if (/delay|late|risk|behind/.test(q)) {
       const pastDue = active.filter((p) => {
@@ -359,6 +415,7 @@ export function answerQuestion(
 
   // ── Reminders ──
   if (/reminder/.test(q)) {
+    if (unavailable('myReminders')) return reply(unavailableMessage('myReminders'));
     const open = snap.myReminders
       .filter((r) => r.status !== 'Completed')
       .sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -368,6 +425,7 @@ export function answerQuestion(
 
   // ── Generic tasks overview (kept after the specific intents) ──
   if (/task|to ?do/.test(q)) {
+    if (unavailable('tasks')) return reply(unavailableMessage('tasks'));
     if (snap.tasks.length === 0) return reply('There are no tasks in this workspace yet.');
     const byStatus = new Map<string, number>();
     for (const t of snap.tasks) {
