@@ -31,6 +31,8 @@ interface LeaveRequestRowProps {
   colorKey?: string | null;
   /** Show the requester's name (approvals / team views). */
   showRequester?: boolean;
+  /** Plain-language explanation of the stored routing, when relevant to this view. */
+  approvalText?: string | null;
   /** Show Cancel (owner view). Rendered only when the request is cancellable. */
   onCancel?: () => void;
   cancelling?: boolean;
@@ -43,6 +45,7 @@ export default function LeaveRequestRow({
   request,
   colorKey,
   showRequester = false,
+  approvalText,
   onCancel,
   cancelling = false,
   onApprove,
@@ -80,7 +83,7 @@ export default function LeaveRequestRow({
         {showRequester && request.user_name && (
           <p className="text-sm text-foreground mt-0.5">{request.user_name}</p>
         )}
-        <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1.5">
+        <p className="text-xs text-muted-foreground mt-1 flex flex-wrap items-center gap-1.5">
           <CalendarDays className="w-3.5 h-3.5 shrink-0" />
           {formatLeaveRange(request.start_date, request.end_date)}
           <span aria-hidden>·</span>
@@ -92,10 +95,11 @@ export default function LeaveRequestRow({
             </>
           )}
         </p>
+        {approvalText && <p className="mt-1.5 text-xs font-medium text-foreground">{approvalText}</p>}
         {request.reason && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{request.reason}</p>}
         {request.status !== "pending" && request.decision_note && (
           <p className="text-xs text-muted-foreground mt-1">
-            {request.approver_name ? `${request.approver_name}: ` : "Decision note: "}
+            {request.approver_name && request.decided_by === request.approver_id ? `${request.approver_name}: ` : "Decision note: "}
             <span className="text-foreground">{request.decision_note}</span>
             {request.decided_at && <> · {formatLeaveDate(request.decided_at.slice(0, 10))}</>}
           </p>

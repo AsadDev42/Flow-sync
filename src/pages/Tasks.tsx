@@ -1,7 +1,8 @@
+import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { taskStage } from "@/lib/taskWorkflow";
 import { isOverdueTask as isOverdue } from "@/lib/taskStatus";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -61,7 +62,7 @@ function formatDueDate(dueDate: any): string {
 
 export default function Tasks() {
   const reduceMotion = useReducedMotion();
-  const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
+  const { activeWorkspace, userProfile, userRole, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const scope = params.get("scope") || "all";
   const projectFilter = params.get("project") || "All";
@@ -78,7 +79,30 @@ export default function Tasks() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<any>(null);
-  const [selectedTask, setSelectedTask] = useState<any>(null);
+  const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<string | null>(null);
+  const activeWorkspaceId = activeWorkspace?.id;
+  const workspaceRef = useRef(activeWorkspaceId);
+  workspaceRef.current = activeWorkspaceId;
+  const linkedTaskId = params.get("task");
+  const selectedTask = loadedWorkspaceId === activeWorkspaceId && linkedTaskId
+    ? tasks.find((task) => task.id === linkedTaskId && (projectFilter === "All" || projectFilter === task.project_id))
+    : null;
+
+  function openTask(task: any) {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("task", task.id);
+      return next;
+    }, { replace: true });
+  }
+
+  function closeTask() {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("task");
+      return next;
+    }, { replace: true });
+  }
 
   // Filtering and sorting
   const [searchQuery, setSearchQuery] = useState("");
@@ -102,16 +126,21 @@ export default function Tasks() {
         db.tasks.listWorkspaceTasks(activeWorkspace.id),
         db.projects.list(activeWorkspace.id),
       ]);
-      setTasks(taskData || []);
-      setProjects(projectData || []);
+      if (workspaceRef.current !== activeWorkspace.id) return;
+      const visibleProjects = (projectData ?? []).filter((item: any) => isProjectVisible(userRole, userProfile?.id, item));
+      const visibleIds = new Set(visibleProjects.map((item: any) => item.id));
+      setTasks((taskData ?? []).filter((item: any) => userRole !== "Client" || visibleIds.has(item.project_id)));
+      setProjects(visibleProjects);
+      setLoadedWorkspaceId(activeWorkspace.id);
     } catch (err: any) {
+      if (workspaceRef.current !== activeWorkspace.id) return;
       const message = err?.message || "Failed to load tasks";
       setLoadError(message);
       toast.error(message);
     } finally {
-      setLoading(false);
+      if (workspaceRef.current === activeWorkspace.id) setLoading(false);
     }
-  }, [activeWorkspace?.id]);
+  }, [activeWorkspace?.id, userRole, userProfile?.id]);
 
   useEffect(() => {
     loadTasks();
@@ -230,7 +259,7 @@ export default function Tasks() {
     const target = taskToDelete;
     const previous = tasks;
     setTasks((prev) => prev.filter((t) => t.id !== target.id));
-    if (selectedTask?.id === target.id) setSelectedTask(null);
+    if (selectedTask?.id === target.id) closeTask();
     setTaskToDelete(null);
     try {
       await db.tasks.delete(target.id.toString());
@@ -484,7 +513,7 @@ export default function Tasks() {
                       <CheckSquare className="w-3 h-3" />
                     </Button>
                     <div className="min-w-0">
-                      <button type="button" onClick={() => setSelectedTask(task)} className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
+                      <button type="button" onClick={() => openTask(task)} className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
                         {task.title}
                       </button>
                       <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -529,10 +558,10 @@ export default function Tasks() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-48">
-                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); setSelectedTask(task); }}>
+                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openTask(task); }}>
                           <ArrowRight className="w-4 h-4 mr-2" /> Open Task
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); setSelectedTask(task); }}>
+                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openTask(task); }}>
                           <Pencil className="w-4 h-4 mr-2" /> Edit Task
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleToggleDone(task); }}>
@@ -554,13 +583,12 @@ export default function Tasks() {
 
       <TaskDetailSheet
         task={selectedTask}
-        onClose={() => setSelectedTask(null)}
+        onClose={closeTask}
         onUpdate={(updatedTask: any) => {
-          setSelectedTask(updatedTask);
           setTasks((prev) => prev.map((t) => (t.id === updatedTask.id ? { ...t, ...updatedTask } : t)));
         }}
         onDelete={(task: any) => {
-          setSelectedTask(null);
+          closeTask();
           setTaskToDelete(task);
         }}
         onDuplicate={handleDuplicate}

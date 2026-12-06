@@ -1,3 +1,4 @@
+import { canManageProjects, isProjectVisible } from "@/lib/projectVisibility";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -134,7 +135,10 @@ export default function Projects() {
   const navigate = useNavigate();
   const { activeWorkspace, teamMembers, userProfile, userRole, setSelectedProjectId } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
-  const canManageClients = userRole !== "Client";
+  const projectManager = canManageProjects(userRole);
+  const canManageClients = projectManager;
+  const canBrowseClients = userRole !== "Client";
+  const eligibleProjectMembers = teamMembers.filter((member) => member.status !== "Suspended" && member.status !== "Pending");
   const currentWorkspace = useRef(workspaceId);
   currentWorkspace.current = workspaceId;
   const [clientRecords, setClientRecords] = useState<ClientRecord[]>([]);
@@ -152,14 +156,14 @@ export default function Projects() {
     setClientRecords([]);
     setClientFilter("");
     setClientDialog(false);
-    if (!workspaceId || !canManageClients) return;
+    if (!workspaceId || !canBrowseClients) return;
     db.clients.list(workspaceId).then((records) => {
       if (stale) return;
       setClientRecords((records ?? []) as ClientRecord[]);
       setClientsReady(true);
     }).catch(() => { if (!stale) toast.error("Client records could not be loaded."); });
     return () => { stale = true; };
-  }, [workspaceId, canManageClients]);
+  }, [workspaceId, canBrowseClients]);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ProjectProgress>>({});
@@ -197,7 +201,7 @@ export default function Projects() {
     setLoading(true);
     try {
       const data = await db.projects.list(workspaceId);
-      setProjects((data as Project[]) ?? []);
+      setProjects(((data as Project[]) ?? []).filter((project) => isProjectVisible(userRole, userProfile?.id, project)));
     } catch (e: any) {
       console.error("Error fetching projects:", e);
       toast.error(`Failed to load projects: ${e?.message || "Unknown error"}`);
@@ -214,7 +218,7 @@ export default function Projects() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, userRole, userProfile?.id]);
 
   useEffect(() => {
     loadProjects();
@@ -286,6 +290,7 @@ export default function Projects() {
   // ── Create / edit ─────────────────────────────────────────────────────────
 
   const openCreate = (clientId = clientFilter) => {
+    if (!projectManager) return;
     setEditingProject(null);
     setForm({ ...EMPTY_FORM, clientId });
     setFormOpen(true);
@@ -316,6 +321,7 @@ export default function Projects() {
   };
 
   const openEdit = (project: Project) => {
+    if (!projectManager) return;
     setEditingProject(project);
     setForm({
       clientId: project.client_id ?? "",
@@ -339,6 +345,7 @@ export default function Projects() {
   };
 
   const handleSaveProject = async () => {
+    if (!projectManager) return;
     if (!workspaceId) {
       toast.error("No active workspace");
       return;
@@ -347,6 +354,8 @@ export default function Projects() {
       toast.error("Project name is required");
       return;
     }
+    const eligibleIds = new Set(eligibleProjectMembers.map((member) => member.id));
+    const memberIds = form.memberIds.filter((memberId) => eligibleIds.has(memberId));
     setSaving(true);
     try {
       const payload = {
@@ -364,13 +373,13 @@ export default function Projects() {
         if (typeof projectsRepo.members?.list === "function") {
           const currentRows = await projectsRepo.members.list(editingProject.id);
           const currentIds = new Set((currentRows ?? []).map((row) => row.user_id));
-          for (const userId of form.memberIds) {
+          for (const userId of memberIds) {
             if (!currentIds.has(userId)) {
               await projectsRepo.members.add(editingProject.id, userId, workspaceId);
             }
           }
           for (const row of currentRows ?? []) {
-            if (!form.memberIds.includes(row.user_id) && row.id) {
+            if (!memberIds.includes(row.user_id) && row.id) {
               await projectsRepo.members.remove(row.id);
             }
           }
@@ -387,7 +396,7 @@ export default function Projects() {
         })) as Project;
         if (!created?.id) throw new Error("Project was not returned by the server");
         // Add the selected members against the REAL returned project id.
-        for (const userId of form.memberIds) {
+        for (const userId of memberIds) {
           await projectsRepo.members.add(created.id, userId, workspaceId);
         }
         toast.success("Project created");
@@ -407,6 +416,7 @@ export default function Projects() {
   // ── Duplicate / archive / delete ──────────────────────────────────────────
 
   const handleDuplicate = async (project: Project) => {
+    if (!projectManager) return;
     if (!workspaceId) {
       toast.error("No active workspace");
       return;
@@ -442,6 +452,7 @@ export default function Projects() {
   };
 
   const handleArchiveToggle = async (project: Project) => {
+    if (!projectManager) return;
     const archived = project.is_archived === true;
     try {
       const updated = await db.projects.update(project.id, { is_archived: !archived });
@@ -457,7 +468,7 @@ export default function Projects() {
   };
 
   const handleDelete = async () => {
-    if (!projectToDelete) return;
+    if (!projectManager || !projectToDelete) return;
     setDeleting(true);
     try {
       await db.projects.delete(projectToDelete.id);
@@ -476,7 +487,7 @@ export default function Projects() {
   // ── Detail members ────────────────────────────────────────────────────────
 
   const handleAddDetailMember = async () => {
-    if (!detailProject || !memberToAdd) return;
+    if (!projectManager || !detailProject || !memberToAdd || !teamMembers.some((member) => member.id === memberToAdd && member.status !== "Suspended" && member.status !== "Pending")) return;
     setMemberBusy(true);
     try {
       await projectsRepo.members.add(detailProject.id, memberToAdd, workspaceId);
@@ -492,7 +503,7 @@ export default function Projects() {
   };
 
   const handleRemoveDetailMember = async (row: ProjectMemberRow) => {
-    if (!detailProject) return;
+    if (!projectManager || !detailProject) return;
     if (!row.id) {
       toast.error("This member cannot be removed yet — reload the project and try again");
       return;
@@ -568,7 +579,7 @@ export default function Projects() {
   }, [detailTasks]);
 
   const addableMembers = teamMembers.filter(
-    (member) => !detailMembers.some((row) => row.user_id === member.id),
+    (member) => member.status !== "Suspended" && member.status !== "Pending" && !detailMembers.some((row) => row.user_id === member.id),
   );
 
   const renderGrid = (list: Project[], offset = 0) => (
@@ -577,6 +588,7 @@ export default function Projects() {
         <ProjectCard
           key={project.id}
           project={project}
+          managementAvailable={projectManager}
           clientName={project.client_id ? clientNameById.get(project.client_id) : undefined}
           index={offset + i}
           progress={progressMap[project.id] ?? EMPTY_PROGRESS}
@@ -603,12 +615,15 @@ export default function Projects() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManageClients && clientsReady && <Button variant="outline" className="rounded-full" onClick={() => { setClientName(""); setClientDialog(true); }}>Add client</Button>}
-          <Button onClick={() => openCreate()} className="gap-2 rounded-full">
+          <Button onClick={() => openCreate()} disabled={!projectManager} className="gap-2 rounded-full" aria-describedby={projectManager ? undefined : "project-access-note"}>
             <Plus className="h-4 w-4" /> New Project
           </Button>
         </div>
       </div>
 
+      {!projectManager && <p id="project-access-note" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+        {userRole === "Client" ? "You see projects explicitly shared with you. A manager or admin can add you to a project." : "Managers and admins create projects and manage project membership. You can work on tasks in existing projects."}
+      </p>}
       <div className="flex flex-wrap items-center gap-2" aria-label="Project views">
         <Button size="sm" variant={myProjects ? "outline" : "default"} className="rounded-full" aria-pressed={!myProjects} onClick={() => setMyProjects(false)}>All projects</Button>
         <Button size="sm" variant={myProjects ? "default" : "outline"} className="rounded-full" aria-pressed={myProjects} onClick={() => setMyProjects(true)}>My projects</Button>
@@ -632,7 +647,7 @@ export default function Projects() {
           ))}
           <option value="Archived">Archived</option>
         </select>
-        {canManageClients && clientsReady && <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className={selectClassName} aria-label="Filter by client">
+        {canBrowseClients && clientsReady && <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className={selectClassName} aria-label="Filter by client">
           <option value="">All clients</option>
           {clientRecords.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
         </select>}
@@ -665,7 +680,7 @@ export default function Projects() {
               ? "Create your first project to get started."
               : "Try adjusting your search or filters."}
           </p>
-          <Button onClick={() => openCreate()}>Create Project</Button>
+          <Button onClick={() => openCreate()} disabled={!projectManager}>Create Project</Button>
         </div>
       ) : (
         statusFilter !== "Archived" && renderGrid(mainProjects)
@@ -695,7 +710,7 @@ export default function Projects() {
       </Dialog>
 
       {/* ── Create / Edit dialog ─────────────────────────────────────────── */}
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+      <Dialog open={formOpen && projectManager} onOpenChange={setFormOpen}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-xl font-semibold">
@@ -777,7 +792,7 @@ export default function Projects() {
                 </p>
               ) : (
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-                  {teamMembers.map((member) => (
+                  {eligibleProjectMembers.map((member) => (
                     <label
                       key={member.id}
                       htmlFor={`member-${member.id}`}
@@ -974,7 +989,7 @@ export default function Projects() {
 
                 <TabsContent value="members" className="space-y-4 pt-4">
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <Select value={memberToAdd} onValueChange={setMemberToAdd}>
+                    <Select value={memberToAdd} onValueChange={setMemberToAdd} disabled={!projectManager}>
                       <SelectTrigger className="sm:max-w-xs">
                         <SelectValue placeholder="Select a team member" />
                       </SelectTrigger>
@@ -992,7 +1007,7 @@ export default function Projects() {
                         )}
                       </SelectContent>
                     </Select>
-                    <Button onClick={handleAddDetailMember} disabled={!memberToAdd || memberBusy} className="gap-2">
+                    <Button onClick={handleAddDetailMember} disabled={!projectManager || !memberToAdd || memberBusy} className="gap-2">
                       {memberBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
                       Add Member
                     </Button>
@@ -1026,8 +1041,7 @@ export default function Projects() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              disabled={memberBusy}
-                              onClick={() => handleRemoveDetailMember(row)}
+                              disabled={!projectManager || memberBusy} onClick={() => handleRemoveDetailMember(row)}
                               aria-label={`Remove ${name} from project`}
                             >
                               <X className="h-4 w-4" />

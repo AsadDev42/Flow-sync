@@ -7,6 +7,7 @@ const environment = vi.hoisted(() => ({ backendMode: "local", isPagesDemo: true 
 
 vi.mock("@/lib/backend", () => ({ get backendMode() { return environment.backendMode; } }));
 vi.mock("@/lib/appRouting", () => ({ get isPagesDemo() { return environment.isPagesDemo; } }));
+vi.mock("@/components/integrations/McpSnapshotCard", () => ({ default: () => null }));
 vi.mock("@/lib/db", () => { throw new Error("Integration catalogue must not import credential-management repositories"); });
 
 beforeEach(() => {

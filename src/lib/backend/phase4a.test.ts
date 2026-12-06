@@ -100,6 +100,7 @@ describe("Phase 4a — mention notification generation", () => {
       workspace_id: WS,
       name: "mention-test",
       is_direct: false,
+      is_private: false,
     });
 
     await db.messages.create({
@@ -131,6 +132,44 @@ describe("Phase 4a — mention notification generation", () => {
       (n) => n.type === "mention"
     );
     expect(sarahNotifs).toHaveLength(1);
+  });
+
+  it.each([
+    [true, "/messages"],
+    [false, "/channels"],
+  ])("confines restricted conversation notifications to members and omits previews (direct=%s)", async (isDirect, destination) => {
+    const channel = await db.channels.create({
+      workspace_id: WS, name: "Restricted sample", is_private: true, is_direct: isDirect,
+    });
+    const eligible = "usr_ali_03";
+    const other = "usr_zain_04";
+    await new LocalQueryBuilder("channel_members").insert([
+      { channel_id: channel.id, user_id: ME, workspace_id: WS },
+      { channel_id: channel.id, user_id: eligible, workspace_id: WS },
+      { channel_id: channel.id, user_id: other, workspace_id: "ws_elsewhere", notification_pref: "all" },
+    ]);
+    await db.messages.create({
+      channel_id: channel.id, workspace_id: WS, user_id: ME,
+      content: "Sample note for @Ali Raza",
+    });
+    const inbox = await rows("notifications", "workspace_id", WS);
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]).toMatchObject({ type: "mention", user_id: eligible, link: destination });
+    expect(inbox[0].content).toBe(isDirect ? "Open Messages to view this update." : "Open Channels to view this update.");
+    expect(inbox[0].title).toBe("You were mentioned");
+  });
+
+  it("does not generate notifications without a known conversation and authorized sender membership", async () => {
+    const channel = await db.channels.create({
+      workspace_id: WS, name: "Members only sample", is_private: true, is_direct: false,
+    });
+    await new LocalQueryBuilder("channel_members").insert([
+      { channel_id: channel.id, user_id: SARAH, workspace_id: WS, notification_pref: "all" },
+    ]);
+    await db.messages.create({
+      channel_id: channel.id, workspace_id: WS, user_id: ME, content: "Sample update",
+    });
+    expect(await rows("notifications", "workspace_id", WS)).toHaveLength(0);
   });
 });
 
@@ -211,16 +250,29 @@ describe("Phase 4a — notifications round-trip", () => {
       link: "/channels",
     });
 
-    await db.notifications.markRead(first.id);
+    const fromAnotherWorkspace = await db.notifications.create({
+      workspace_id: "ws_other", user_id: ME, type: "message", title: "Different workspace",
+    });
+    const forAnotherUser = await db.notifications.create({
+      workspace_id: WS, user_id: SARAH, type: "message", title: "Different recipient",
+    });
+    expect(await db.notifications.markRead(fromAnotherWorkspace.id, WS, ME)).toBeUndefined();
+    expect(await db.notifications.markRead(forAnotherUser.id, WS, ME)).toBeUndefined();
+    await db.notifications.delete(fromAnotherWorkspace.id, WS, ME);
+    await db.notifications.delete(forAnotherUser.id, WS, ME);
+    await expect(db.notifications.list(WS, SARAH)).rejects.toThrow("Sign in");
+    await db.notifications.markRead(first.id, WS, ME);
     let mine = await rows("notifications", "user_id", ME);
     expect(mine.find((n) => n.id === first.id)?.is_read).toBe(true);
     expect(mine.find((n) => n.id === second.id)?.is_read).toBeFalsy();
 
     await db.notifications.markAllRead(WS, ME);
     mine = await rows("notifications", "user_id", ME);
-    expect(mine.every((n) => n.is_read)).toBe(true);
+    expect(mine.filter((n) => n.workspace_id === WS).every((n) => n.is_read)).toBe(true);
+    expect(mine.find((n) => n.id === fromAnotherWorkspace.id)?.is_read).toBeFalsy();
+    expect((await rows("notifications", "user_id", SARAH)).some((n) => n.id === forAnotherUser.id)).toBe(true);
 
-    await db.notifications.delete(first.id);
+    await db.notifications.delete(first.id, WS, ME);
     mine = await rows("notifications", "user_id", ME);
     expect(mine.some((n) => n.id === first.id)).toBe(false);
     expect(mine.some((n) => n.id === second.id)).toBe(true);

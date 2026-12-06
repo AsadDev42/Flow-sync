@@ -1,3 +1,4 @@
+import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -160,7 +161,7 @@ function ColumnBody({ columnId, children }: { columnId: string; children: React.
 }
 
 export default function Kanban() {
-  const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile } = useWorkspace();
+  const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile, userRole } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
   const [params, setParams] = useSearchParams();
   const linkedProjectId = params.get("project");
@@ -214,14 +215,14 @@ export default function Kanban() {
       .list(workspaceId)
       .then((data: any[]) => {
         if (stale) return;
-        const list = data || [];
+        const list = (data || []).filter((item) => isProjectVisible(userRole, userProfile?.id, item));
         setProjects(list);
         const chosen = [linkedProjectId, selectedProjectId].find((id) => id && list.some((p) => p.id === id));
         setProjectId(chosen || list[0]?.id || null);
       })
       .catch((e: any) => { if (!stale) toast.error(e?.message || "Failed to load projects"); });
     return () => { stale = true; };
-  }, [workspaceId, linkedProjectId, selectedProjectId]);
+  }, [workspaceId, linkedProjectId, selectedProjectId, userRole, userProfile?.id]);
 
   // ── Board load — keyed on projectId so changing project refetches ─────────
   const loadBoard = useCallback(async () => {

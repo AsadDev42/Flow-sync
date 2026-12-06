@@ -1,3 +1,5 @@
+import { MessageTaskDialog } from "@/components/MessageTaskDialog";
+import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
 import { useState, useRef, useEffect } from "react";
@@ -62,6 +64,7 @@ export default function Messages() {
   const [threadError, setThreadError] = useState(false);
   const [messages, setMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [taskSource, setTaskSource] = useState<MessageTaskSource | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isCreateDmOpen, setIsCreateDmOpen] = useState(false);
@@ -808,12 +811,15 @@ export default function Messages() {
                       </PopoverContent>
                     </Popover>
                     <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
-                    <DropdownMenu>
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
+                        <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="rounded-xl">
                         <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                        {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
+                          setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "dm", scope: "personal" });
+                        }}>Create task</DropdownMenuItem>}
                         <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                           {msg.is_pinned ? "Unpin Message" : "Pin Message"}
                         </DropdownMenuItem>
@@ -1117,6 +1123,7 @@ export default function Messages() {
         </div>
       )}
       
+      {taskSource && <MessageTaskDialog key={taskSource.messageId} source={taskSource} onClose={() => setTaskSource(null)} />}
       <AlertDialog open={!!messageToDelete} onOpenChange={(open) => !open && setMessageToDelete(null)}>
         <AlertDialogContent className="glass text-foreground">
           <AlertDialogHeader>

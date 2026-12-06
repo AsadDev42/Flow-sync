@@ -1,3 +1,4 @@
+import RoleHome from "@/components/dashboard/RoleHome";
 import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -7,18 +8,18 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { 
   AlertCircle, Clock, CheckCircle2, Video, FileText, MessageSquare, 
-  Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, MoreHorizontal, AlertTriangle,
+  Users, CheckSquare, Calendar as CalendarIcon, Bot, Activity, AlertTriangle,
   PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing, CalendarOff,
   FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
-  TrendingUp, Check, ArrowRight
+  TrendingUp, Check, ChevronUp, ChevronDown
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Link, useNavigate } from "react-router-dom";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel, DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
 
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
-import { db as client } from "@/lib/backend";
+import { backendMode, db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
 import { askAssistant, assistantMode } from "@/lib/aiAssistant";
 import { dayRange, entryElapsedSeconds, filterEntriesByRange, formatHM, formatHMS, sumEntriesSeconds, weekRange } from "@/lib/time";
@@ -51,49 +52,82 @@ const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize
   leave_approvals: { title: "Leave Approvals", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
 };
 
+async function loadMyRecentMessages(workspaceId: string) {
+  try {
+    // This widget leads to Messages, so preview only DMs the user belongs to.
+    const channels = await db.channels.listDirect(workspaceId);
+    const idList = (channels ?? []).map((channel: any) => channel.id).filter(Boolean);
+    if (!idList.length) return [];
+    const { data, error } = await client.from('messages')
+      .select('id, content, created_at, profiles:user_id(name, avatar_url)')
+      .in('channel_id', idList)
+      .order('created_at', { ascending: false }).limit(5);
+    return error ? [] : data ?? [];
+  } catch {
+    return [];
+  }
+}
+
 const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
-  const isExec = ['Super Admin', 'Owner'].includes(role);
-  const isManager = ['Manager', 'Team Lead'].includes(role);
-  const isClient = role === 'Client';
-  
   const layout: WidgetConfig[] = [];
   let order = 0;
 
   const add = (id: WidgetId, size?: WidgetSize) => {
+    // Roles must still be allowed by the widget registry after a reset.
+    if (!WIDGET_REGISTRY[id].allowedRoles.includes(role)) return;
     layout.push({ id, visible: true, size: size || WIDGET_REGISTRY[id].defaultSize, order: order++ });
   };
 
-  if (isExec) {
+  if (role === 'Super Admin') {
+    add('db_health', 'xl');
     add('kpis', 'xl');
+    add('project_health', 'lg');
+    add('team_capacity', 'md');
+    add('recent_activity', 'xl');
+    add('leave_approvals', 'md');
     add('ai', 'xl');
     add('action_center', 'xl');
-    add('project_health', 'lg');
-    add('team_capacity', 'md');
     add('my_work', 'lg');
     add('schedule', 'md');
     add('reminders', 'md');
+  } else if (role === 'Owner') {
+    add('kpis', 'xl');
+    add('project_health', 'lg');
+    add('team_capacity', 'md');
+    add('action_center', 'xl');
     add('leave_approvals', 'md');
     add('recent_activity', 'xl');
-    if (role === 'Super Admin') add('db_health', 'xl');
-  } else if (isManager) {
-    add('action_center', 'xl');
+    add('ai', 'xl');
     add('my_work', 'lg');
     add('schedule', 'md');
     add('reminders', 'md');
+  } else if (role === 'Admin') {
     add('leave_approvals', 'md');
-    add('project_health', 'lg');
     add('team_capacity', 'md');
-    add('recent_activity', 'xl');
-  } else if (isClient) {
-    add('action_center', 'xl');
+    add('recent_activity', 'md');
+    add('project_health', 'lg');
+    add('schedule', 'md');
+    add('kpis', 'xl');
     add('my_work', 'lg');
+    add('reminders', 'md');
+  } else if (role === 'Manager' || role === 'Team Lead') {
+    add('project_health', 'lg');
+    add('leave_approvals', 'md');
+    add('team_capacity', 'md');
+    add('schedule', 'md');
+    add('my_work', 'lg');
+    add('reminders', 'md');
+    add('action_center', 'xl');
+    add('recent_activity', 'xl');
+  } else if (role === 'Client') {
+    add('action_center', 'xl');
     add('schedule', 'md');
     add('recent_files', 'xl');
   } else {
     add('my_work', 'lg');
+    add('time_tracker', 'md');
     add('schedule', 'md');
     add('reminders', 'md');
-    add('time_tracker', 'md');
     add('recent_messages', 'md');
     add('recent_files', 'md');
     add('recent_activity', 'md');
@@ -110,6 +144,7 @@ const getDefaultLayout = (role: UserRole): WidgetConfig[] => {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const reducedMotion = useReducedMotion();
   const { activeWorkspace, userProfile, userRole } = useWorkspace();
   const [layout, setLayout] = useState<WidgetConfig[]>([]);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -126,6 +161,7 @@ export default function Dashboard() {
     capacityTasks: [] as any[],
     reminders: [] as any[],
     leavePending: [] as any[],
+    known: { ownTasks: false, workspaceTasks: false, projects: false, approvals: false },
     kpis: { completedTasks: 0, activeProjects: 0, onlineTeam: 0, hoursTracked: 0 }
   });
   const [loading, setLoading] = useState(true);
@@ -160,65 +196,69 @@ export default function Dashboard() {
   useEffect(() => {
     if (!activeWorkspace || !userProfile?.id) return;
 
+    let cancelled = false;
     const fetchData = async () => {
+      const workspaceId = activeWorkspace.id;
+      const userId = userProfile.id;
+      const isAdminRole = ['Super Admin', 'Owner', 'Admin'].includes(userRole);
+      const seesWorkspaceWork = isAdminRole || ['Manager', 'Team Lead'].includes(userRole);
       setLoading(true);
       try {
-        const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes] = await Promise.all([
-          client.from('projects').select('*').eq('workspace_id', activeWorkspace.id).limit(10),
+        const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes, workspaceTasksRes, leaveAll, meetingsData, timeEntries] = await Promise.all([
+          client.from('projects').select('*').eq('workspace_id', workspaceId),
           client.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
           client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
-          client.from('messages').select('*, profiles(name, avatar_url)').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+          userRole === 'Client' ? [] : loadMyRecentMessages(workspaceId),
           client.from('workspace_members').select('*, profiles(name, avatar_url, status)').eq('workspace_id', activeWorkspace.id),
           client.from('tasks').select('*').eq('workspace_id', activeWorkspace.id).eq('assignee_id', userProfile.id),
-          client.from('reminders').select('*').eq('workspace_id', activeWorkspace.id).eq('user_id', userProfile.id).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)
+          client.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5),
+          seesWorkspaceWork ? client.from('tasks').select('id, assignee_id, status, is_archived').eq('workspace_id', workspaceId) : null,
+          isAdminRole
+            ? db.leaveRequests.list(workspaceId, { status: 'pending' }).catch(() => null)
+            : db.leaveRequests.list(workspaceId, { status: 'pending', approverId: userId }).catch(() => null),
+          db.calendar.list(workspaceId).catch(() => []),
+          db.timeEntries.list(workspaceId, userId).catch(() => []),
         ]);
-        
-        // Leave approvals (Phase 4f): pending requests awaiting ME —
-        // assigned to me, or (for admins) every pending request.
-        const isAdminRole = ['Super Admin', 'Owner', 'Admin'].includes(userRole);
-        const leaveAll = await db.leaveRequests.list(activeWorkspace.id, { status: 'pending' }).catch(() => [] as any[]);
-        const leavePending = (leaveAll || []).filter((r: any) => r.approver_id === userProfile.id || (isAdminRole && r.user_id !== userProfile.id));
+        if (cancelled) return;
 
-        const meetingsData = await db.calendar.list(activeWorkspace.id).catch(() => []);
-        let allTasks = tasksRes.data || [];
-        if (['Super Admin', 'Owner', 'Admin', 'Manager'].includes(userRole)) {
-            const allTasksRes = await client.from('tasks').select('id, status').limit(100);
-            allTasks = allTasksRes.data || [];
-        }
-
-        // Real time data (Phase 4e): all workspace entries, plus all
-        // workspace tasks for the capacity widget (data.tasks stays my tasks).
-        const timeEntries = await db.timeEntries.list(activeWorkspace.id).catch(() => [] as any[]);
-        const capacityRes = await client.from('tasks').select('id, assignee_id, status').eq('workspace_id', activeWorkspace.id);
-        const capacityTasks = capacityRes.data || [];
-
-        const myEntries = (timeEntries || []).filter((e: any) => e.user_id === userProfile.id);
+        const leavePending = (leaveAll ?? []).filter((request) =>
+          request.user_id !== userId && (isAdminRole || request.approver_id === userId),
+        );
+        const capacityTasks = (workspaceTasksRes?.data ?? []).filter((task: any) => !task.is_archived);
+        const allTasks = seesWorkspaceWork ? capacityTasks : (tasksRes.data ?? []);
+        const myEntries = (timeEntries ?? []).filter((entry) => entry.user_id === userId);
         const week = weekRange(new Date());
         const myWeekSeconds = sumEntriesSeconds(filterEntriesByRange(myEntries, week.from, week.to));
         const hoursTracked = Math.round((myWeekSeconds / 3600) * 10) / 10;
 
         const nameByProfileId = new Map<string, string>(
-          (teamRes.data || []).map((m: any) => [m.profile_id, m.profiles?.name as string])
+          (teamRes.data || []).map((m: any) => [m.profile_id || m.user_id, m.profiles?.name as string])
         );
-        const openTimers = (timeEntries || [])
+        const openTimers = myEntries
           .filter((e: any) => !e.end_time)
-          .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || 'Team member' }));
+          .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || userProfile.name || 'My timer' }));
 
         setData({
           projects: projectsRes.data || [],
           activity: activityRes.data || [],
           files: filesRes.data || [],
-          messages: messagesRes.data || [],
+          messages: messagesRes,
           team: teamRes.data || [],
           tasks: tasksRes.data || [],
           meetings: meetingsData || [],
           reminders: remindersRes.data || [],
           leavePending,
+          known: {
+            ownTasks: !tasksRes.error,
+            workspaceTasks: workspaceTasksRes != null && !workspaceTasksRes.error,
+            projects: !projectsRes.error,
+            approvals: leaveAll !== null,
+          },
           timers: openTimers,
-          timeEntries: timeEntries || [],
+          timeEntries: myEntries,
           capacityTasks,
           kpis: {
-            completedTasks: allTasks.filter((t: any) => t.status === 'Completed').length,
+            completedTasks: allTasks.filter(isDoneTask).length,
             activeProjects: projectsRes.data?.filter(p => p.status === 'Active').length || 0,
             // Presence lives on profiles.status (the shift-status field), NOT on
             // workspace_members.status (membership lifecycle) — same fix as the
@@ -231,11 +271,12 @@ export default function Dashboard() {
       } catch (error) {
         console.error('Error fetching dashboard data:', error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     fetchData();
-  }, [activeWorkspace, userProfile?.id, userRole]);
+    return () => { cancelled = true; };
+  }, [activeWorkspace, userProfile?.id, userProfile?.name, userRole]);
 
   const [draggedWidget, setDraggedWidget] = useState<WidgetId | null>(null);
 
@@ -269,6 +310,18 @@ export default function Dashboard() {
     newLayout.splice(targetIndex, 0, removed);
     newLayout.forEach((w, i) => w.order = i);
     saveLayout(newLayout);
+  };
+
+  const shiftWidget = (id: WidgetId, direction: -1 | 1) => {
+    const visible = layout.filter((widget) => widget.visible);
+    const index = visible.findIndex((widget) => widget.id === id);
+    const neighbor = visible[index + direction];
+    if (index < 0 || !neighbor) return;
+    const current = visible[index];
+    saveLayout(layout.map((widget) =>
+      widget.id === id ? { ...widget, order: neighbor.order }
+        : widget.id === neighbor.id ? { ...widget, order: current.order } : widget,
+    ).sort((a, b) => a.order - b.order));
   };
 
   const toggleWidgetVisibility = (id: WidgetId) => {
@@ -315,7 +368,7 @@ export default function Dashboard() {
       }
       case 'reminders': return <RemindersWidget reminders={data.reminders} navigate={navigate} setReminders={(t: any) => setData(p => ({...p, reminders: typeof t === 'function' ? t(p.reminders) : t}))} />;
       case 'leave_approvals': return <LeaveApprovalsWidget requests={data.leavePending} navigate={navigate} />;
-      case 'db_health': return <DatabaseHealthPanel />;
+      case 'db_health': return userRole === 'Super Admin' ? <DatabaseHealthPanel /> : null;
       default: return null;
     }
   };
@@ -323,26 +376,28 @@ export default function Dashboard() {
   const currentHour = new Date().getHours();
   const greeting = currentHour < 12 ? "Good morning" : currentHour < 17 ? "Good afternoon" : "Good evening";
 
-  const overdueCount = data.tasks.filter((task) => isOverdueTask(task)).length;
-  const quickActions = [
-    { label: "My tasks", detail: "See what’s assigned to you", to: "/tasks?scope=mine", Icon: CheckSquare },
-    { label: "My overdue", detail: loading ? "Checking due dates" : overdueCount === 0 ? "Nothing overdue" : `${overdueCount} ${overdueCount === 1 ? "task needs" : "tasks need"} attention`, to: "/tasks?scope=overdue", Icon: AlertCircle },
-    { label: "Projects", detail: "See progress across projects", to: "/projects", Icon: FolderKanban },
-    ...(!["Client"].includes(userRole) ? [{ label: "Messages", detail: "Pick up team conversations", to: "/messages", Icon: MessageSquare }] : []),
-  ];
+  const visibleWidgets = layout.filter((widget) => widget.visible && WIDGET_REGISTRY[widget.id].allowedRoles.includes(userRole));
+  const myOpen = data.tasks.filter((task) => !task.is_archived && !isDoneTask(task));
+  const metrics = loading ? {} : {
+    myWork: data.known.ownTasks ? myOpen.length : null,
+    myOverdue: data.known.ownTasks ? myOpen.filter((task) => isOverdueTask(task)).length : null,
+    pendingLeave: data.known.approvals ? data.leavePending.length : null,
+    activeProjects: data.known.projects ? data.projects.filter((project) => project.status === "Active" && !project.is_archived).length : null,
+    workspaceReview: data.known.workspaceTasks ? data.capacityTasks.filter((task) => task.status === "In Review").length : null,
+  };
 
   return (
     <div className="space-y-6 pb-24 max-w-[1600px] mx-auto">
-      <div className="flex items-start justify-between gap-4 border-b border-border pb-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground mb-2">
             {isEditMode ? "Customize Dashboard" : `${greeting}, ${userProfile?.name?.split(' ')[0] || 'User'}`}
           </h1>
           {!isEditMode && (
-            <p className="text-sm text-muted-foreground">Your work and team updates in {activeWorkspace?.name || "this workspace"}.</p>
+            <p className="text-sm text-muted-foreground">{activeWorkspace?.name || "Workspace"} dashboard</p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isEditMode ? (
             <>
               <Button variant="outline" onClick={resetLayout}>Reset to Default</Button>
@@ -377,17 +432,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {!isEditMode && (
-        <section aria-label="Where to start" className="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3">
-          {quickActions.map(({ label, detail, to, Icon }) => (
-            <Link key={to} to={to} className="group flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3 sm:p-4 transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <span className="hidden sm:grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden className="h-4 w-4" /></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="block mt-1 text-xs leading-relaxed text-muted-foreground">{detail}</span></span>
-              <ArrowRight aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-            </Link>
-          ))}
-        </section>
-      )}
+      {!isEditMode && <RoleHome role={userRole} metrics={metrics} hasAssignedApprovals={data.known.approvals && !loading && data.leavePending.length > 0} />}
 
       {loading ? (
         <div className="flex items-center justify-center h-64">
@@ -396,14 +441,14 @@ export default function Dashboard() {
       ) : (
         <div className="grid grid-cols-12 gap-6">
           <AnimatePresence>
-            {layout.filter(w => w.visible).map(widget => (
+            {visibleWidgets.map((widget, visibleIndex) => (
               <motion.div
                 key={widget.id}
-                layout
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                transition={{ duration: 0.2 }}
+                layout={!reducedMotion}
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: reducedMotion ? 0 : 0.18 }}
                 className={`${getColSpan(widget.size)} relative group`}
                 draggable={isEditMode}
                 onDragStartCapture={(e: any) => handleDragStart(e, widget.id)}
@@ -412,26 +457,22 @@ export default function Dashboard() {
                 onDropCapture={(e: any) => handleDrop(e, widget.id)}
               >
                 {isEditMode && (
-                  <div className="absolute inset-0 z-50 bg-background/50 backdrop-blur-[2px] border-2 border-dashed border-primary/50 rounded-2xl flex flex-col items-center justify-center gap-4 opacity-0 group-hover:opacity-100 transition-opacity cursor-move">
-                    <GripHorizontal className="w-8 h-8 text-primary" />
-                    <div className="flex items-center gap-2 bg-background shadow-md rounded-lg p-1 border border-border">
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'md')}>
-                        <Minimize2 className="w-4 h-4" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'lg')}>
-                        <LayoutDashboard className="w-4 h-4" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => changeWidgetSize(widget.id, 'xl')}>
-                        <Maximize2 className="w-4 h-4" />
-                      </Button>
-                      <div className="w-px h-4 bg-border mx-1" />
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:bg-destructive/10" onClick={() => toggleWidgetVisibility(widget.id)}>
-                        <EyeOff className="w-4 h-4" />
-                      </Button>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <GripHorizontal aria-hidden="true" className="h-4 w-4 shrink-0 cursor-move" />
+                      <span>{WIDGET_REGISTRY[widget.id].title}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Move ${WIDGET_REGISTRY[widget.id].title} up`} disabled={visibleIndex === 0} onClick={() => shiftWidget(widget.id, -1)}><ChevronUp className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Move ${WIDGET_REGISTRY[widget.id].title} down`} disabled={visibleIndex === visibleWidgets.length - 1} onClick={() => shiftWidget(widget.id, 1)}><ChevronDown className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Make ${WIDGET_REGISTRY[widget.id].title} medium`} aria-pressed={widget.size === 'md'} onClick={() => changeWidgetSize(widget.id, 'md')}><Minimize2 className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Make ${WIDGET_REGISTRY[widget.id].title} large`} aria-pressed={widget.size === 'lg'} onClick={() => changeWidgetSize(widget.id, 'lg')}><LayoutDashboard className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Make ${WIDGET_REGISTRY[widget.id].title} full width`} aria-pressed={widget.size === 'xl'} onClick={() => changeWidgetSize(widget.id, 'xl')}><Maximize2 className="h-4 w-4" /></Button>
+                      <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" aria-label={`Hide ${WIDGET_REGISTRY[widget.id].title}`} onClick={() => toggleWidgetVisibility(widget.id)}><EyeOff className="h-4 w-4" /></Button>
                     </div>
                   </div>
                 )}
-                <div className={`h-full ${draggedWidget === widget.id ? 'opacity-50' : ''}`}>
+                <div className={`${!isEditMode ? 'h-full' : ''} ${draggedWidget === widget.id ? 'opacity-50' : ''}`}>
                   {renderWidgetContent(widget.id)}
                 </div>
               </motion.div>
@@ -788,6 +829,7 @@ function TimeTrackerWidget({ timers, todaySeconds, navigate }: { timers: any[], 
 }
 
 function DatabaseHealthPanel() {
+  const isDemo = backendMode === 'local';
   const [healthStatus, setHealthStatus] = useState<Record<string, { status: 'checking' | 'ok' | 'error', message?: string }>>({});
   const [isChecking, setIsChecking] = useState(false);
   const tablesToCheck = ['profiles', 'organizations', 'organization_members', 'workspaces', 'projects', 'tasks', 'kanban_columns', 'channels', 'messages', 'folders', 'files', 'calendar_events'];
@@ -799,16 +841,22 @@ function DatabaseHealthPanel() {
     for (const table of tablesToCheck) {
       try {
         const { error } = await client.from(table as any).select('id').limit(1);
-        newStatus[table] = error ? { status: 'error', message: error.message } : { status: 'ok' };
-      } catch (err: any) { newStatus[table] = { status: 'error', message: err.message }; }
+        newStatus[table] = error ? { status: 'error', message: 'Not reachable' } : { status: 'ok' };
+      } catch { newStatus[table] = { status: 'error', message: 'Not reachable' }; }
       setHealthStatus({ ...newStatus });
     }
     setIsChecking(false);
   };
-  useEffect(() => { checkHealth(); }, []);
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col border-destructive/20">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-destructive uppercase flex items-center gap-2"><Database className="w-4 h-4" /> Database Health (Admin)</h2><Button variant="outline" size="sm" onClick={checkHealth} disabled={isChecking} className="text-xs h-8 border-destructive/20 text-destructive">Refresh</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 p-4 sm:p-5">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground"><Database className="h-4 w-4 text-primary" /> {isDemo ? 'Demo data connectivity' : 'Workspace data connectivity'}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{isDemo ? 'Checks this browser’s sample data, not a production database.' : 'Checks whether this session can read each data collection.'}</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={checkHealth} disabled={isChecking}>{isChecking ? 'Checking…' : 'Check data'}</Button>
+      </div>
+      {Object.keys(healthStatus).length === 0 ? <p className="p-4 text-sm text-muted-foreground">No data check has run yet.</p> : (
       <ScrollArea className="flex-1 p-3">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           {tablesToCheck.map((table) => {
@@ -816,12 +864,13 @@ function DatabaseHealthPanel() {
             return (
               <div key={table} className="p-3 rounded-xl bg-background/80 border border-border/50">
                 <div className="flex items-center gap-2 mb-2">{status?.status === 'ok' ? <ShieldCheck className="w-4 h-4 text-primary" /> : status?.status === 'error' ? <ShieldAlert className="w-4 h-4 text-destructive" /> : <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />}<span className="text-xs font-semibold truncate">{table}</span></div>
-                <span className={`text-[10px] font-medium ${status?.status === 'ok' ? 'text-primary' : 'text-destructive'}`}>{status?.status === 'ok' ? 'Healthy' : status?.message}</span>
+                <span className={`text-[10px] font-medium ${status?.status === 'ok' ? 'text-primary' : 'text-destructive'}`}>{status?.status === 'ok' ? 'Readable' : status?.message}</span>
               </div>
             );
           })}
         </div>
       </ScrollArea>
+      )}
     </Card>
   );
 }
@@ -886,7 +935,7 @@ function LeaveApprovalsWidget({ requests, navigate }: { requests: any[], navigat
             <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-xs">{requests.length}</Badge>
           )}
         </h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/leave')} className="text-xs h-8">Review</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/leave?tab=approvals')} className="text-xs h-8">Review</Button>
       </div>
       <ScrollArea className="flex-1">
         {visible.length === 0 ? (
@@ -897,7 +946,7 @@ function LeaveApprovalsWidget({ requests, navigate }: { requests: any[], navigat
               <div
                 key={req.id}
                 className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                onClick={() => navigate('/leave')}
+                onClick={() => navigate('/leave?tab=approvals')}
               >
                 <p className="text-sm font-medium text-foreground">{req.user_name || 'Team member'}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">

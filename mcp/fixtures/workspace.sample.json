@@ -1,0 +1,13 @@
+{
+  "format": "flowsync-workspace-v1",
+  "workspace": { "id": "demo-workspace", "name": "Example workspace" },
+  "projects": [
+    { "id": "project-design", "workspaceId": "demo-workspace", "name": "Website refresh", "status": "In Progress" },
+    { "id": "project-content", "workspaceId": "demo-workspace", "name": "Launch content", "status": "Planning" }
+  ],
+  "tasks": [
+    { "id": "task-outline", "workspaceId": "demo-workspace", "projectId": "project-design", "title": "Draft page outline", "status": "Done", "priority": "Medium" },
+    { "id": "task-review", "workspaceId": "demo-workspace", "projectId": "project-design", "title": "Review homepage layout", "status": "In Review", "priority": "High", "dueDate": "2026-12-11" },
+    { "id": "task-copy", "workspaceId": "demo-workspace", "projectId": "project-content", "title": "Write launch copy", "status": "To Do" }
+  ]
+}

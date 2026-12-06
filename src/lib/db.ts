@@ -101,40 +101,57 @@ async function requestInviteEmail(invite: Record<string, any>): Promise<{ sent: 
 /**
  * Notification generation for a newly created channel message (Phase 4a):
  * @mentions (respecting 'mute') and 'all'-preference members. Default pref
- * (no channel_members row / no value) is 'mentions'. Never throws — callers
- * wrap it so a notification failure can never fail the message send.
+ * (no value) is 'mentions' in channels and 'all' for explicit DM members.
+ * Callers isolate failure so it never breaks sending the message itself.
  */
 async function generateMessageNotifications(message: any) {
   const channelId = message?.channel_id;
-  if (!channelId) return;
-  const authorId = message.user_id;
-  const content: string = message.content ?? '';
+  const authorId = message?.user_id;
+  if (typeof channelId !== 'string' || !channelId || typeof authorId !== 'string' ||
+      (await getCurrentUser())?.id !== authorId) return;
+  const content: string = typeof message.content === 'string' ? message.content : '';
 
-  let workspaceId = message.workspace_id;
-  if (!workspaceId) {
-    const { data: channel } = await client.from('channels').select('workspace_id').eq('id', channelId).maybeSingle();
-    workspaceId = channel?.workspace_id;
-  }
-  if (!workspaceId) return;
+  const { data: channel, error: channelError } = await client.from('channels')
+    .select('workspace_id, is_private, is_direct, is_archived').eq('id', channelId).maybeSingle();
+  const workspaceId = channel?.workspace_id;
+  if (channelError || typeof workspaceId !== 'string' || !workspaceId || channel.is_archived ||
+      (message.workspace_id != null && message.workspace_id !== workspaceId)) return;
 
-  // Member set: workspace roster ∪ channel members.
-  const memberIds = new Set<string>();
-  const { data: wsMembers } = await client.from('workspace_members').select('user_id').eq('workspace_id', workspaceId);
-  for (const m of wsMembers ?? []) if (m.user_id) memberIds.add(m.user_id);
-  const { data: chanMembers } = await client.from('channel_members').select('user_id, notification_pref').eq('channel_id', channelId);
+  const isDirect = channel.is_direct === true;
+  const isPublic = channel.is_private === false && (channel.is_direct === false || channel.is_direct == null);
+  const { data: wsMembers, error: workspaceError } = await client.from('workspace_members')
+    .select('user_id, status').eq('workspace_id', workspaceId);
+  if (workspaceError || !Array.isArray(wsMembers)) return;
+  const roster = new Set<string>(
+    wsMembers.filter((member) => typeof member.user_id === 'string' && member.user_id &&
+      !['pending', 'invited', 'inactive', 'suspended', 'removed', 'revoked'].includes(String(member.status ?? '').toLowerCase()))
+      .map((member) => member.user_id),
+  );
+  if (!roster.has(authorId)) return;
+
+  const { data: chanMembers, error: membershipError } = await client.from('channel_members')
+    .select('user_id, workspace_id, notification_pref').eq('channel_id', channelId);
+  if (membershipError || !Array.isArray(chanMembers)) return;
+  const explicitMembers = new Set<string>();
   const prefs = new Map<string, string>();
-  for (const m of chanMembers ?? []) {
-    if (m.user_id) {
-      memberIds.add(m.user_id);
-      if (m.notification_pref) prefs.set(m.user_id, m.notification_pref);
-    }
+  for (const member of chanMembers) {
+    // Some legacy DM membership rows omit workspace_id. An exact channel row
+    // plus an exact active workspace roster entry still establishes scope.
+    if (!roster.has(member.user_id) || (member.workspace_id != null && member.workspace_id !== workspaceId)) continue;
+    explicitMembers.add(member.user_id);
+    if (member.notification_pref) prefs.set(member.user_id, member.notification_pref);
   }
+  if (!isPublic && !explicitMembers.has(authorId)) return;
+  const memberIds = new Set(isPublic ? roster : explicitMembers);
   memberIds.delete(authorId);
-  if (memberIds.size === 0) return;
+  if (!memberIds.size) return;
 
-  const { data: profiles } = await client.from('profiles').select('id, name');
   const nameById = new Map<string, string>();
-  for (const p of profiles ?? []) if (p.id && p.name) nameById.set(p.id, p.name);
+  const profileIds = [authorId, ...memberIds];
+  for (let offset = 0; offset < profileIds.length; offset += 25) {
+    const { data: profiles } = await client.from('profiles').select('id, name').in('id', profileIds.slice(offset, offset + 25));
+    for (const p of profiles ?? []) if (typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim()) nameById.set(p.id, p.name.trim());
+  }
   const authorName = nameById.get(authorId) ?? 'A teammate';
 
   const lower = content.toLowerCase();
@@ -148,23 +165,25 @@ async function generateMessageNotifications(message: any) {
     }
   }
 
-  const excerpt = content.length > 80 ? `${content.slice(0, 80)}…` : content;
+  const preview = isPublic ? (content.length > 80 ? `${content.slice(0, 80)}…` : content)
+    : isDirect ? 'Open Messages to view this update.' : 'Open Channels to view this update.';
+  const destination = isDirect ? '/messages' : '/channels';
   const rows: any[] = [];
   const notified = new Set<string>();
   for (const userId of mentioned) {
     if (prefs.get(userId) === 'mute') continue;
     rows.push({
       workspace_id: workspaceId, user_id: userId, type: 'mention',
-      title: `${authorName} mentioned you`, content: excerpt, link: '/channels', is_read: false,
+      title: isPublic ? `${authorName} mentioned you` : 'You were mentioned', content: preview, link: destination, is_read: false,
     });
     notified.add(userId);
   }
   for (const userId of memberIds) {
     if (notified.has(userId)) continue;
-    if (prefs.get(userId) === 'all') {
+    if ((prefs.get(userId) ?? (isDirect ? 'all' : 'mentions')) === 'all') {
       rows.push({
         workspace_id: workspaceId, user_id: userId, type: 'message',
-        title: `New message from ${authorName}`, content: excerpt, link: '/channels', is_read: false,
+        title: isPublic ? `New message from ${authorName}` : 'New message', content: preview, link: destination, is_read: false,
       });
       notified.add(userId);
     }
@@ -660,6 +679,7 @@ export const db = {
   // ── Notifications ─────────────────────────────────────────────────────────
   notifications: {
     list: async (workspaceId: string, userId: string) => {
+      if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
       const { data, error } = await client.from('notifications').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
@@ -669,17 +689,20 @@ export const db = {
       if (error) throw error;
       return result[0];
     },
-    markRead: async (id: string) => {
-      const { data: result, error } = await client.from('notifications').update({ is_read: true }).eq('id', id).select();
+    markRead: async (id: string, workspaceId: string, userId: string) => {
+      if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
+      const { data: result, error } = await client.from('notifications').update({ is_read: true }).eq('id', id).eq('workspace_id', workspaceId).eq('user_id', userId).select();
       if (error) throw error;
       return result?.[0];
     },
     markAllRead: async (workspaceId: string, userId: string) => {
+      if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
       const { error } = await client.from('notifications').update({ is_read: true }).eq('workspace_id', workspaceId).eq('user_id', userId);
       if (error) throw error;
     },
-    delete: async (id: string) => {
-      const { error } = await client.from('notifications').delete().eq('id', id);
+    delete: async (id: string, workspaceId: string, userId: string) => {
+      if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
+      const { error } = await client.from('notifications').delete().eq('id', id).eq('workspace_id', workspaceId).eq('user_id', userId);
       if (error) throw error;
     }
   },
