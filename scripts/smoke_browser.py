@@ -7,6 +7,11 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from smoke_chat_sidebar import exercise as chat_rail
+from smoke_dashboard_illustrations import owner_cards
+from smoke_theme_toggle import exercise as theme_toggle
+from smoke_workspace_rail import verify as workspace_rail
+from smoke_quick_find_header import check as quick_find_header
 from smoke_channel_threads import exercise as channel_thread
 from smoke_dashboard_guide import exercise as dashboard_guide
 from smoke_task_templates import verify as task_template
@@ -56,8 +61,15 @@ def main():
             engine = getattr(playwright, args.browser)
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
+                workspace_rail(browser, base)
                 for width in args.widths:
                     notifications_from_header(browser, base, width)
+                    theme_toggle(browser, base, width)
+                    with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as search_context:
+                        quick_find_header(search_context.new_page(), base, width)
+                    chat_rail(browser, base, width, None)
+                    if width >= 1024:
+                        owner_cards(browser, base, width, "reduce", None)
                     dashboard_guide(browser, base, width, "Member")
                     task_template(browser, base, width)
                     channel_thread(browser, base, width)

@@ -4,10 +4,10 @@ The aim is not to recreate four menus. The aim is to finish one handoff without 
 
 ## Navigation direction
 
-- Start with **Home** and the real Notifications **Inbox**. Do not label it a unified approvals queue until it actually includes assigned approvals and opens their exact records.
+- Start with **Home**. Open Notifications from the header bell; the sidebar has no duplicate Inbox shortcut. Do not label it a unified approvals queue until it actually includes assigned approvals and opens their exact records.
 - Keep **Work** and **Chat** easy to reach. The Project Board is still a working link; Board/List/Calendar/Timeline are views of the same projects, not separate work records.
 - Keep **Knowledge** for SOPs, Files and recordings. Personal leave, time and payslips stay accessible; workspace administration stays in the appropriate section.
-- Preserve desktop collapse, mobile drawer, keyboard, exact links, role visibility and existing URLs. Navigation is not backend authorization. Test Member, Manager and Admin on 300 fictional profiles and verify Client routes do not widen access.
+- Show navigation buttons without visible group headings; keep role ordering and screen-reader groups. The desktop page sidebar and workspace switcher collapse separately. Preserve the mobile drawer, keyboard, exact links, role visibility and existing URLs. Navigation is not backend authorization. Test Member, Manager and Admin on 300 fictional profiles and verify Client routes do not widen access.
 
 ## Selected review themes, not a survey
 

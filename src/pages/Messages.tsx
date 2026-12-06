@@ -1,7 +1,7 @@
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
 import { useMessageReactionActions } from "@/components/chat/useMessageReactionActions";
-import { ChatFocus, useChatLater } from "@/components/chat/ChatFocus";
+import { ChatFocus, ChatSidebarHeading, useChatLater } from "@/components/chat/ChatFocus";
 import { canOpenSavedMessage } from "@/components/chat/openSavedMessage";
 import { savedMessagePath, type SavedChatMessage } from "@/components/chat/later";
 import { MessageTaskDialog } from "@/components/MessageTaskDialog";
@@ -668,11 +668,8 @@ export default function Messages() {
     <div className="flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm">
       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
       <aside aria-label="Conversations" className={`${showConversation ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col border-border/50 bg-sidebar xl:w-72 xl:flex-none xl:border-r`}>
-        <div className="space-y-3 border-b border-border/50 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-xl font-bold tracking-tight">Messages</h1>
-            <Button variant="ghost" size="sm" className="rounded-full" asChild><Link to="/channels"><Hash className="mr-1 h-4 w-4" /> Channels</Link></Button>
-          </div>
+        <div className="shrink-0 space-y-3 border-b border-border/50 px-3 py-3 sm:px-4">
+          <ChatSidebarHeading title="Messages" to="/channels" label="Channels" />
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-input dark:border-border/50 h-9 text-sm text-foreground rounded-xl" />

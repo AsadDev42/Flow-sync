@@ -59,8 +59,10 @@ function ScopedQuickFind({ workspaceId, userId, role }: Scope) {
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Quick find" title="Quick find" className="shrink-0 text-muted-foreground">
-          <Search aria-hidden="true" className="h-5 w-5" />
+        <Button type="button" variant="outline" aria-label="Quick find" title="Quick find"
+          className="h-10 w-10 min-w-0 shrink-0 justify-center rounded-xl px-0 text-muted-foreground hover:text-foreground md:w-full md:justify-start md:gap-2.5 md:px-3.5">
+          <Search aria-hidden="true" className="h-5 w-5 shrink-0" />
+          <span className="hidden min-w-0 flex-1 truncate text-left md:block">Search workspace</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-6"

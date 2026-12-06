@@ -6,10 +6,10 @@ This is a living guide to what each module does, how to finish the job, and whic
 
 | Flow | Start → finish | Evidence and limits |
 | --- | --- | --- |
-| Sign-in, join, and first use | Use the sample workspace or an eligible workspace join link. Open **Start here** for role-relevant actions. | Pages does not accept real passwords or perform real employee sign-in. Workspace and role previews are separate. |
+| Sign-in, join, and first use | Use the sample workspace or an eligible workspace join link. Open **Start here** for three illustrated, role-relevant actions. | Pages does not accept real passwords or perform real employee sign-in. Workspace and role previews are separate. |
 | Dashboard | Open the project needing attention, your assigned task, your reports or the right team directory entry. Customize dashboard widgets or restore the defaults. | Project Health is distinct from overdue/on-hold projects. Team Workload counts open work; that count is not a capacity estimate. |
-| Color and navigation | Use **Color theme** for Light, Dark, or the workspace default. Home is at the top of the staff sidebar. Open Notifications from the header bell. Collapse the desktop sidebar or use the phone menu. | Personal color choice persists on this browser. Tested contrast samples do not certify every element. |
-| Quick find | Open the top-bar search, enter at least two characters, choose the exact project, task or eligible sample file. Narrow your words if more results exist. | Bounded projects/tasks and, in the browser-local sample for staff, eligible file names. It does not search file contents, people or private messages. |
+| Color and navigation | Select the sun or moon in the header to switch between Light and Dark. To go back to the default, select **Account menu → Use workspace theme**. Home is at the top of the staff sidebar. Open Notifications from the header bell. On desktop, collapse the page sidebar below **Add workspace** or separately hide the workspace switcher; use the drawer on phones. | Personal color choice persists on this browser. Tested contrast samples do not certify every element. |
+| Quick find | Open the centered **Search workspace** control, enter at least two characters, choose the exact project, task or eligible sample file. Narrow your words if more results exist. | Bounded projects/tasks and, in the browser-local sample for staff, eligible file names. It does not search file contents, people or private messages. |
 
 ## Plan and hand off work
 
@@ -25,7 +25,7 @@ This is a living guide to what each module does, how to finish the job, and whic
 
 | Flow | Start → finish | Evidence and limits |
 | --- | --- | --- |
-| Channels and direct messages | Open a channel or start/select a DM → type and Send. Use message actions to reply, save, or create a linked task if available. | A linked task does not copy private message contents. Role and workspace scope still apply. |
+| Channels and direct messages | Open a channel or start/select a DM → type and Send. Use **All/Unread** to filter; **Catch-up** and **Later** are below the filters. Use message actions to reply, save, or create a linked task if available. | A linked task does not copy private message contents. Role and workspace scope still apply. |
 | Reactions | Use **Add reaction** on a message, choose an emoji; select your reaction again to remove it. | Count and selected state tested through reload in channel, thread and DM. Live multi-user delivery not verified. |
 | Follow a thread | Open a channel thread → **Follow thread** → open the channel's **Following** view → reopen the exact thread to see replies or unfollow. | Current channel only, browser-local. Drawer replies stay in their thread by default; pick **Also post in channel** to share one in the feed. Earlier/inline messages are unchanged. No push or cross-device sync claim. |
 | Saved and unread | Open either chat's **Later** view → filter channels or DMs → reopen the original message or remove your personal bookmark. | Private bookmarks remain in this browser; bookmarks don't copy body text. Use **Chat Catch-up** to open the first unread message from an allowed channel or DM; this is a browser-local view, not cross-device sync. |

@@ -1,5 +1,7 @@
 import { ChatCatchUp } from "./ChatCatchUp";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { chatRailAction } from "./chatSidebarStyles";
 import { Bookmark, ChevronRight, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -89,8 +91,10 @@ function SavedList({ later, openMessage }: {
       }
     }}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="ml-auto h-9 rounded-full px-2.5" disabled={!userId || !workspaceId}>
-          <Bookmark aria-hidden="true" className="size-3.5" /> Later{rows.length > 0 && <span className="tabular-nums">{rows.length}</span>}
+        <Button variant="outline" size="sm" className={chatRailAction} disabled={!userId || !workspaceId}>
+          <Bookmark aria-hidden="true" className="size-4 text-muted-foreground" />
+          <span>Later</span>
+          {rows.length > 0 && <span className="text-xs tabular-nums text-muted-foreground">{rows.length}</span>}
         </Button>
       </DialogTrigger>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-md flex-col">
@@ -138,6 +142,17 @@ function SavedList({ later, openMessage }: {
   );
 }
 
+export function ChatSidebarHeading({ title, to, label }: { title: string; to: "/channels" | "/messages"; label: string }) {
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-3">
+      <h1 className="shrink-0 whitespace-nowrap text-xl font-bold tracking-tight">{title}</h1>
+      <Button variant="ghost" size="sm" className="h-9 shrink-0 gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:text-foreground" asChild>
+        <Link to={to}>{label}<ChevronRight className="size-3.5" aria-hidden="true" /></Link>
+      </Button>
+    </div>
+  );
+}
+
 export function ChatFocus({ unreadOnly, onFilter, unread, later, openMessage }: {
   unreadOnly: boolean;
   onFilter: (unread: boolean) => void;
@@ -146,13 +161,17 @@ export function ChatFocus({ unreadOnly, onFilter, unread, later, openMessage }: 
   openMessage: (message: SavedChatMessage) => Promise<boolean>;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
-      <div role="group" aria-label="Conversation filters" className="inline-flex gap-1">
-        <Button variant={unreadOnly ? "ghost" : "secondary"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={!unreadOnly} onClick={() => onFilter(false)}>All</Button>
-        <Button variant={unreadOnly ? "secondary" : "ghost"} size="sm" className="h-9 rounded-full px-2.5" aria-pressed={unreadOnly} onClick={() => onFilter(true)}>Unread{unread > 0 && <span className="tabular-nums">{unread}</span>}</Button>
+    <div className="space-y-2">
+      <div role="group" aria-label="Conversation filters" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-background/70 p-1">
+        <Button type="button" variant={unreadOnly ? "ghost" : "secondary"} size="sm" className="h-9 min-w-0 rounded-lg px-2" aria-pressed={!unreadOnly} onClick={() => onFilter(false)}>All</Button>
+        <Button type="button" variant={unreadOnly ? "secondary" : "ghost"} size="sm" className="h-9 min-w-0 gap-1.5 rounded-lg px-2" aria-pressed={unreadOnly} onClick={() => onFilter(true)}>
+          Unread{unread > 0 && <span className="rounded-full border border-border bg-background px-1.5 text-xs leading-5 tabular-nums">{unread}</span>}
+        </Button>
       </div>
-      <ChatCatchUp />
-      <SavedList key={JSON.stringify([later.workspaceId, later.userId])} later={later} openMessage={openMessage} />
+      <div role="group" aria-label="Chat tools" className="grid grid-cols-2 gap-2">
+        <ChatCatchUp />
+        <SavedList key={JSON.stringify([later.workspaceId, later.userId])} later={later} openMessage={openMessage} />
+      </div>
     </div>
   );
 }

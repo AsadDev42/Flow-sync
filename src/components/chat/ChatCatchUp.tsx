@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Inbox } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { canOpenSavedMessage } from "./openSavedMessage";
+import { chatRailAction } from "./chatSidebarStyles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -73,8 +74,9 @@ function CatchUpDialog({ workspaceId, userId }: { workspaceId: string; userId: s
       setOpen(next);
     }}>
       <DialogTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="min-h-10 min-w-10 rounded-full text-muted-foreground hover:text-primary" aria-label="Chat Catch-up" title="Chat Catch-up">
-          <Inbox className="size-5" aria-hidden="true" />
+        <Button type="button" variant="outline" size="sm" className={chatRailAction} aria-label="Chat Catch-up">
+          <Inbox className="size-4 text-muted-foreground" aria-hidden="true" />
+          <span>Catch-up</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] max-w-lg flex-col overflow-hidden">
