@@ -60,7 +60,7 @@ function WorkspaceSettings() {
   const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
   const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
   const navigate = useNavigate();
-  const { activeWorkspace, updateWorkspace, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
+  const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [directoryState, setDirectoryState] = useState<"loading" | "ready" | "error">("loading");
   const [directoryAttempt, setDirectoryAttempt] = useState(0);
@@ -123,8 +123,11 @@ function WorkspaceSettings() {
   useEffect(() => { setMemberLimit(30); }, [memberSearch, memberRole, activeWorkspace?.id]);
   useEffect(() => { setMemberSearch(""); setMemberRole(""); }, [activeWorkspace?.id]);
   
-  const [localBrandColor, setLocalBrandColor] = useState(activeWorkspace?.brandColor || "bg-blue-500");
-  const [localAccentColor, setLocalAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
+  const [localBrandColor, applyBrandColor] = useState(activeWorkspace?.brandColor || "bg-blue-500");
+  const [localAccentColor, applyAccentColor] = useState(activeWorkspace?.accentColor || "bg-indigo-500");
+  const workspaceDraft = useRef({ name: 0, brandColor: 0, accentColor: 0 });
+  const setLocalBrandColor = (value: string) => { workspaceDraft.current.brandColor++; applyBrandColor(value); };
+  const setLocalAccentColor = (value: string) => { workspaceDraft.current.accentColor++; applyAccentColor(value); };
   const [inviteOpen, setInviteOpen] = useState(false);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const inviteCreationLock = useRef(false);
@@ -170,7 +173,11 @@ function WorkspaceSettings() {
   const [inviteName, setInviteName] = useState("");
   const [editMemberName, setEditMemberName] = useState("");
   const [editMemberRole, setEditMemberRole] = useState("");
-  const [localName, setLocalName] = useState(activeWorkspace?.name || "");
+  const [localName, applyWorkspaceName] = useState(activeWorkspace?.name || "");
+  const setLocalName = (value: string) => { workspaceDraft.current.name++; applyWorkspaceName(value); };
+  const [savingGeneral, setSavingGeneral] = useState(false);
+  const [generalSaveError, setGeneralSaveError] = useState("");
+  const generalSaveLock = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [suggestedColors, setSuggestedColors] = useState<{primary: string, secondary: string, accent: string} | null>(null);
   const [showColorSuggestion, setShowColorSuggestion] = useState(false);
@@ -392,12 +399,38 @@ function WorkspaceSettings() {
 
 
   useEffect(() => {
-    if (activeWorkspace) {
-      setLocalBrandColor(activeWorkspace.brandColor || "bg-blue-500");
-      setLocalAccentColor(activeWorkspace.accentColor || "bg-indigo-500");
-      setLocalName(activeWorkspace.name);
+    if (!activeWorkspace) return;
+    if (!workspaceDraft.current.brandColor) applyBrandColor(activeWorkspace.brandColor || "bg-blue-500");
+    if (!workspaceDraft.current.accentColor) applyAccentColor(activeWorkspace.accentColor || "bg-indigo-500");
+    if (!workspaceDraft.current.name) applyWorkspaceName(activeWorkspace.name);
+  }, [activeWorkspace?.id, activeWorkspace?.name, activeWorkspace?.brandColor, activeWorkspace?.accentColor]);
+
+  const handleSaveGeneral = async () => {
+    if (!activeWorkspace || !isAdmin || !localName.trim() || generalSaveLock.current) return;
+    generalSaveLock.current = true;
+    setSavingGeneral(true);
+    setGeneralSaveError("");
+    const submittedDraft = { ...workspaceDraft.current };
+    try {
+      await saveGeneralSettings(activeWorkspace.id, {
+        name: localName.trim(),
+        brandColor: localBrandColor,
+        accentColor: localAccentColor,
+        color: localBrandColor.startsWith("#") ? "bg-primary text-primary-foreground ring-primary" : `${localBrandColor} text-white ring-${localBrandColor.replace("bg-", "")}`,
+      });
+      for (const key of ["name", "brandColor", "accentColor"] as const) {
+        if (workspaceDraft.current[key] === submittedDraft[key]) workspaceDraft.current[key] = 0;
+      }
+      toast({ title: "Settings Saved", description: "Workspace settings have been updated successfully." });
+    } catch (error) {
+      setGeneralSaveError(error instanceof DOMException && error.name === "QuotaExceededError"
+        ? "Browser storage is full. Free up space and try again."
+        : error instanceof Error ? error.message : "Workspace settings couldn’t be saved. Try again.");
+    } finally {
+      generalSaveLock.current = false;
+      setSavingGeneral(false);
     }
-  }, [activeWorkspace?.id]);
+  };
 
   const handleSaveWorkspace = () => {
     if (!activeWorkspace || !isAdmin || !localName.trim()) return;
@@ -654,9 +687,12 @@ function WorkspaceSettings() {
             </Card>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/70 px-1 py-3">
-            <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
-            <Button type="button" onClick={handleSaveWorkspace} className="w-full sm:ml-auto sm:w-auto">Save Changes</Button>
+          <div className="space-y-3 border-y border-border/70 px-1 py-3">
+            {generalSaveError && <p role="alert" className="text-sm text-foreground">{generalSaveError}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
+              <Button type="button" onClick={handleSaveGeneral} disabled={savingGeneral || !localName.trim()} className="w-full sm:ml-auto sm:w-auto">{savingGeneral ? "Saving…" : "Save Changes"}</Button>
+            </div>
           </div>
 
           <Card className="flex flex-wrap items-center justify-between gap-4 border-border/80 p-4 sm:p-6">

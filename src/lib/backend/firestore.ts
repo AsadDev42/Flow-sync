@@ -18,11 +18,28 @@
  */
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, getDoc,
-  query, where, documentId, orderBy, limit as fsLimit, onSnapshot, type Firestore,
+  query, where, documentId, runTransaction, orderBy, limit as fsLimit, onSnapshot, type Firestore,
 } from 'firebase/firestore';
 import {
   ref, uploadBytes, getDownloadURL, listAll, deleteObject, type FirebaseStorage,
 } from 'firebase/storage';
+
+import { workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
+
+export async function saveFirestoreWorkspaceGeneral(fs: Firestore, workspaceId: string, values: WorkspaceGeneralValues) {
+  const workspaceRef = doc(fs, "workspaces", workspaceId);
+  const settingsRef = doc(fs, "workspace_settings", workspaceId);
+  const { name, ...settings } = values;
+  await runTransaction(fs, async transaction => {
+    const [workspace, previous] = await Promise.all([transaction.get(workspaceRef), transaction.get(settingsRef)]);
+    if (!workspace.exists()) throw new Error("This workspace is no longer available.");
+    transaction.update(workspaceRef, { name });
+    transaction.set(settingsRef, {
+      workspace_id: workspaceId,
+      settings: { ...workspaceSettingsRecord(previous.data()?.settings), ...settings },
+    }, { merge: true });
+  });
+}
 
 type Row = Record<string, any>;
 interface Filter { col: string; val: any; op: string }

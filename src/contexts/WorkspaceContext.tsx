@@ -1,8 +1,11 @@
 import { appUrl, currentAppPath, isPagesDemo } from "@/lib/appRouting";
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { backendMode, db } from '@/lib/backend';
+import { backendMode, db, saveWorkspaceGeneral } from '@/lib/backend';
 import { db as repoDb } from '@/lib/db';
 import { DEFAULT_USER_PROFILE, DEFAULT_WORKSPACE, DEFAULT_TEAM_MEMBERS } from '@/lib/backend/localData';
+import { readLocalWorkspaceSettings } from "@/lib/backend/local";
+import { canSaveWorkspaceGeneral, type WorkspaceGeneralValues } from "@/lib/backend/workspaceGeneral";
+
 
 import { mayLoadPendingInvites, scopedWorkspaceRole, verifyWorkspaceRole, workspaceMembershipStatus, workspaceRoles, type WorkspaceRole } from "@/lib/backend/workspaceMembership";
 
@@ -129,6 +132,7 @@ interface WorkspaceContextType {
   setActiveWorkspace: (workspace: Workspace) => void;
   addWorkspace: (workspace: { name: string }) => Promise<void>;
   updateWorkspace: (id: string, data: Partial<Workspace>) => void;
+  saveGeneralSettings: (id: string, values: WorkspaceGeneralValues) => Promise<void>;
   deleteWorkspace: (id: string) => Promise<void>;
   teamMembers: TeamMember[];
   setTeamMembers: (members: TeamMember[]) => void;
@@ -263,6 +267,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const roleScope = useRef<{ workspaceId: string; userId?: string }>({ workspaceId: activeWorkspaceId, userId: sessionUserId });
   roleScope.current = { workspaceId: activeWorkspaceId, userId: sessionUserId };
+  const pendingWorkspaceWrite = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; start: () => Promise<void> } | null>(null);
+  const workspaceWrites = useRef(new Map<string, Promise<void>>());
+
   const membershipRole = scopedWorkspaceRole(verifiedMembership, activeWorkspaceId, sessionUserId);
   const [rolePreview, setRolePreview] = useState<{ workspace: string; role: UserRole } | null>(null);
   const demoRole = rolePreview?.workspace === activeWorkspaceId ? rolePreview.role : readDemoRole(activeWorkspaceId);
@@ -343,11 +350,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       if (data && data.length > 0) {
         const savedWorkspaces: any[] = JSON.parse(localStorage.getItem('oneflow_workspaces') || '[]');
+        // The local query surface does not implement embedded selects.
+        const localSettings = backendMode === "local"
+          ? readLocalWorkspaceSettings(data.map((workspace: any) => workspace.id), userId)
+          : undefined;
         const formatted: Workspace[] = data.map((w: any) => {
           const saved = savedWorkspaces.find((sw: any) => sw.id === w.id);
-          const settings = (w.workspace_settings && Array.isArray(w.workspace_settings) && w.workspace_settings.length > 0
+          const settings: Record<string, any> = localSettings?.get(w.id) ?? ((w.workspace_settings && Array.isArray(w.workspace_settings) && w.workspace_settings.length > 0
             ? w.workspace_settings[0].settings
-            : w.workspace_settings?.settings) || {};
+            : w.workspace_settings?.settings) || {});
           return {
             id: w.id,
             name: w.name,
@@ -602,15 +613,51 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  function enqueueWorkspaceWrite(id: string, write: () => Promise<void>) {
+    const previous = workspaceWrites.current.get(id);
+    const next = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(write);
+    workspaceWrites.current.set(id, next);
+    const clear = () => { if (workspaceWrites.current.get(id) === next) workspaceWrites.current.delete(id); };
+    void next.then(clear, clear);
+    return next;
+  }
+
+  const saveGeneralSettings = async (id: string, values: WorkspaceGeneralValues) => {
+    const actor = roleScope.current.userId;
+    if (!actor || roleScope.current.workspaceId !== id || !values.name.trim()) {
+      throw new Error("Open this workspace again before saving.");
+    }
+    if (backendMode === "firebase") {
+      const { data: rows, error } = await db.from("workspace_members").select("workspace_id, user_id, role, status")
+        .eq("workspace_id", id).eq("user_id", actor);
+      const membership = !error && verifyWorkspaceRole(rows ?? [], id, actor, false);
+      if (!membership || !canSaveWorkspaceGeneral(membership.role)) {
+        throw new Error("You no longer have permission to change this workspace.");
+      }
+    }
+    // Respect an earlier logo or appearance update without delaying this
+    // explicit Save by the live-control debounce.
+    const pending = pendingWorkspaceWrite.current;
+    if (pending?.id === id) {
+      clearTimeout(pending.timer);
+      pendingWorkspaceWrite.current = null;
+      void pending.start();
+    }
+    await enqueueWorkspaceWrite(id, async () => {
+      if (roleScope.current.workspaceId !== id || roleScope.current.userId !== actor) {
+        throw new Error("The workspace changed before the settings were saved.");
+      }
+      await saveWorkspaceGeneral(id, actor, values);
+      setWorkspaces(prev => prev.map(w => w.id === id ? { ...w, ...values } : w));
+    });
+  };
+
   const updateWorkspace = async (id: string, data: Partial<Workspace>) => {
     setWorkspaces(prev => prev.map(w => w.id === id ? { ...w, ...data } : w));
 
     // Debounce to avoid spamming on color picker drag
-    if ((window as any)._workspaceUpdateTimeout) {
-      clearTimeout((window as any)._workspaceUpdateTimeout);
-    }
-
-    (window as any)._workspaceUpdateTimeout = setTimeout(async () => {
+    if (pendingWorkspaceWrite.current) clearTimeout(pendingWorkspaceWrite.current.timer);
+    const start = () => enqueueWorkspaceWrite(id, async () => {
       try {
         const updateData: any = {};
         if (data.name !== undefined) updateData.name = data.name;
@@ -654,7 +701,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           console.error('RLS error in workspace update:', error.message);
         }
       }
+    });
+    const timer = setTimeout(() => {
+      pendingWorkspaceWrite.current = null;
+      void start();
     }, 1000);
+    pendingWorkspaceWrite.current = { id, timer, start };
   };
 
   const deleteWorkspace = async (id: string) => {
@@ -707,6 +759,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setActiveWorkspace: handleSetActiveWorkspace,
       addWorkspace,
       updateWorkspace,
+      saveGeneralSettings,
       deleteWorkspace,
       teamMembers,
       setTeamMembers,

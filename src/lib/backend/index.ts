@@ -17,10 +17,10 @@
  * contexts) talks to `db` only — from(table) query builders, auth,
  * storage, channels — and never imports a vendor SDK directly.
  */
-import { firestore, firebaseStorage, isFirebaseConfigured } from '../firebase';
+import { firestore, firebaseAuth, firebaseStorage, isFirebaseConfigured } from '../firebase';
 import { isPagesDemo } from '../appRouting';
-import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel } from './firestore';
-import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface } from './local';
+import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel, saveFirestoreWorkspaceGeneral } from './firestore';
+import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalWorkspaceGeneral } from './local';
 
 export type BackendMode = 'firebase' | 'local';
 
@@ -60,3 +60,13 @@ export const db: any =
       };
 
 export { isFirebaseConfigured };
+
+
+/** General Settings confirms actual persistence; this is not the debounced live appearance path. */
+export async function saveWorkspaceGeneral(workspaceId: string, actorId: string, values: import("./workspaceGeneral").WorkspaceGeneralValues) {
+  if (backendMode === "local") return saveLocalWorkspaceGeneral(workspaceId, actorId, values);
+  if (!firestore || firebaseAuth?.currentUser?.uid !== actorId) {
+    throw new Error("Workspace settings can only be saved with a verified session.");
+  }
+  return saveFirestoreWorkspaceGeneral(firestore, workspaceId, values);
+}
