@@ -18,7 +18,7 @@
  */
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, getDoc,
-  query, where, orderBy, limit as fsLimit, onSnapshot, type Firestore,
+  query, where, documentId, orderBy, limit as fsLimit, onSnapshot, type Firestore,
 } from 'firebase/firestore';
 import {
   ref, uploadBytes, getDownloadURL, listAll, deleteObject, type FirebaseStorage,
@@ -33,6 +33,7 @@ export class FirestoreQueryBuilder {
   private action: 'select' | 'insert' | 'update' | 'delete' | 'upsert' = 'select';
   private payload: any = null;
   private filters: Filter[] = [];
+  private idEquals?: string;
   private orderByClause?: { col: string; ascending: boolean };
   private limitCount?: number;
   private isSingle = false;
@@ -45,6 +46,7 @@ export class FirestoreQueryBuilder {
   update(values: any) { this.action = 'update'; this.payload = values; return this; }
   delete() { this.action = 'delete'; return this; }
   upsert(row: any) { this.action = 'upsert'; this.payload = row; return this; }
+  eqDocumentId(id: string) { this.idEquals = id; return this; }
   eq(col: string, val: any) { this.filters.push({ col, val, op: '==' }); return this; }
   neq(col: string, val: any) { this.filters.push({ col, val, op: '!=' }); return this; }
   in(col: string, val: any[]) { this.filters.push({ col, val, op: 'in' }); return this; }
@@ -62,6 +64,7 @@ export class FirestoreQueryBuilder {
 
   private buildQuery() {
     const constraints: any[] = [];
+    if (this.idEquals !== undefined) constraints.push(where(documentId(), '==', this.idEquals));
     for (const f of this.filters) {
       if (f.op === 'is-null') constraints.push(where(f.col, '==', null));
       else constraints.push(where(f.col, f.op as any, f.val));
