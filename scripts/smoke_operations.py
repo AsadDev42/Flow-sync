@@ -114,7 +114,8 @@ def manual_history_and_duration(page, base):
     expect(row).to_contain_text("2h 30m")
 
     open_demo(page, base, "reports")
-    page.get_by_role("button", name="Custom", exact=True).click()
+    page.get_by_role("combobox", name="Report date range", exact=True).click()
+    page.get_by_role("option", name="Custom", exact=True).click()
     page.get_by_label("Report start date", exact=True).fill(start)
     page.get_by_label("Report end date", exact=True).fill(start)
     report = page.get_by_role("row").filter(has_text=note)
