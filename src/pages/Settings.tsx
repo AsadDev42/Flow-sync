@@ -368,10 +368,6 @@ export default function Settings() {
       description: "Workspace settings have been updated successfully.",
     });
   };
-  if (!activeWorkspace) {
-    return <div className="p-8 text-center text-muted-foreground">No active workspace. Please create one to manage settings.</div>;
-  }
-
   const directory = useMemo(() => [
     ...(userProfile?.id && !teamMembers.some((member) => member.id === userProfile.id)
       ? [{ id: userProfile.id, name: userProfile.name || "Workspace member", email: userProfile.email || "", role: userRole, avatarUrl: userProfile.avatarUrl, status: "Active", department: "" }]
@@ -384,6 +380,10 @@ export default function Settings() {
     [member.name, member.email, member.department].some((value) => value?.toLowerCase().includes(memberQuery)),
   ), [directory, memberQuery, memberRole]);
   const availableMemberRoles = useMemo(() => [...new Set(directory.map((member) => member.role))].sort(), [directory]);
+
+  if (!activeWorkspace) {
+    return <div className="p-8 text-center text-muted-foreground">No active workspace. Please create one to manage settings.</div>;
+  }
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
