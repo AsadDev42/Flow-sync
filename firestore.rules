@@ -399,6 +399,16 @@ service cloud.firestore {
         && resource.data.get('user_id', '') == request.auth.uid;
     }
 
+    match /daily_logs/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('user_id', '') == request.auth.uid || existingAdminScoped()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid;
+      allow update, delete: if isSignedIn()
+        && resource.data.get('user_id', '') == request.auth.uid;
+    }
+
     // ---- Leave ---------------------------------------------------------------
 
     match /leave_types/{docId} {

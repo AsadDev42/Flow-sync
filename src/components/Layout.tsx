@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, FolderKanban, CheckSquare, Users, MessageSquare, Video, FileText, Calendar, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing } from "lucide-react";
+import { LayoutDashboard, FolderKanban, CheckSquare, Users, MessageSquare, Video, FileText, Calendar, Bot, Settings, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, Building2, Search, Zap, Hash, BarChart2, Clock, BellRing, Timer } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -33,6 +33,7 @@ const collaborationItems = [
 ];
 
 const systemItems = [
+  { title: "Time Tracker", href: "/time-tracker", icon: Timer },
   { title: "Reports", href: "/reports", icon: BarChart2 },
   { title: "AI Assistant", href: "/ai", icon: Bot },
   { title: "Team", href: "/settings?tab=team", icon: Users },

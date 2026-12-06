@@ -2,7 +2,8 @@ import { db as client } from './backend';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
 import { extractStoragePath } from './storagePaths';
-import type { Reminder, ReminderSchedule } from './database.types';
+import type { Reminder, ReminderSchedule, TimeEntry, DailyLog } from './database.types';
+import { entryElapsedSeconds } from './time';
 
 // ── Shared helpers (Phase 4a) ───────────────────────────────────────────────
 
@@ -959,27 +960,140 @@ export const db = {
 
   // ── Time Entries ──────────────────────────────────────────────────────────
   timeEntries: {
-    list: async (workspaceId: string, userId?: string) => {
-      let q = client.from('time_entries').select('*, tasks(title), projects(name)').eq('workspace_id', workspaceId);
+    list: async (workspaceId: string, userId?: string): Promise<TimeEntry[]> => {
+      let q = client.from('time_entries').select('*').eq('workspace_id', workspaceId);
       if (userId) q = q.eq('user_id', userId);
       const { data, error } = await q.order('start_time', { ascending: false });
       if (error) throw error;
-      return data;
+      const rows = ((data ?? []) as any[]).filter((r) => r.type !== 'sod' && r.type !== 'eod') as TimeEntry[];
+      if (rows.length === 0) return rows;
+      // Enrich client-side — no embedded/join selects (backends don't support them).
+      const { data: tasks, error: taskError } = await client.from('tasks').select('*').eq('workspace_id', workspaceId);
+      if (taskError) throw taskError;
+      const { data: projects, error: projectError } = await client.from('projects').select('*').eq('workspace_id', workspaceId);
+      if (projectError) throw projectError;
+      const taskTitle = new Map<string, string>((tasks ?? []).map((t: any) => [t.id, t.title]));
+      const projectName = new Map<string, string>((projects ?? []).map((p: any) => [p.id, p.name]));
+      return rows.map((r) => ({
+        ...r,
+        task_title: r.task_id ? taskTitle.get(r.task_id) ?? null : null,
+        project_name: r.project_id ? projectName.get(r.project_id) ?? null : null,
+      })).sort((a, b) => String(b.start_time).localeCompare(String(a.start_time)));
     },
-    create: async (data: any) => {
-      const { data: result, error } = await client.from('time_entries').insert([data]).select().single();
+    create: async (data: Partial<TimeEntry> & Record<string, any>): Promise<TimeEntry> => {
+      const row: any = { ...data };
+      if (row.start_time && row.end_time && row.duration_seconds == null) {
+        row.duration_seconds = entryElapsedSeconds(row as TimeEntry);
+      }
+      const { data: result, error } = await client.from('time_entries').insert([row]).select().single();
       if (error) throw error;
-      return result;
+      return result as TimeEntry;
     },
-    update: async (id: string, data: any) => {
+    update: async (id: string, data: Partial<TimeEntry> & Record<string, any>): Promise<TimeEntry> => {
       const { data: result, error } = await client.from('time_entries').update(data).eq('id', id).select();
       if (error) throw error;
-      return result?.[0];
+      return result?.[0] as TimeEntry;
     },
     delete: async (id: string) => {
       const { error } = await client.from('time_entries').delete().eq('id', id);
       if (error) throw error;
-    }
+    },
+    getRunning: async (workspaceId: string, userId: string): Promise<TimeEntry | null> => {
+      const all = await db.timeEntries.list(workspaceId, userId);
+      const open = all.filter((e) => !e.end_time);
+      if (open.length === 0) return null;
+      open.sort((a, b) => String(b.start_time).localeCompare(String(a.start_time)));
+      return open[0];
+    },
+    start: async (workspaceId: string, userId: string, opts?: { task_id?: string | null; project_id?: string | null; description?: string | null }, nowIso: string = new Date().toISOString()): Promise<TimeEntry> => {
+      const existing = await db.timeEntries.getRunning(workspaceId, userId);
+      if (existing) await db.timeEntries.stop(existing.id, nowIso);
+      const { data: result, error } = await client.from('time_entries').insert([{
+        workspace_id: workspaceId, user_id: userId,
+        task_id: opts?.task_id ?? null, project_id: opts?.project_id ?? null, description: opts?.description ?? null,
+        start_time: nowIso, end_time: null, paused_at: null, paused_seconds: 0, duration_seconds: null, entry_type: 'timer',
+      }]).select().single();
+      if (error) throw error;
+      return result as TimeEntry;
+    },
+    pause: async (id: string, nowIso: string = new Date().toISOString()): Promise<TimeEntry> => {
+      const { data: entry, error: findError } = await client.from('time_entries').select('*').eq('id', id).maybeSingle();
+      if (findError) throw findError;
+      if (!entry) throw new Error('Time entry not found');
+      if (entry.end_time || entry.paused_at) return entry as TimeEntry;
+      const { data: result, error } = await client.from('time_entries').update({ paused_at: nowIso }).eq('id', id).select();
+      if (error) throw error;
+      return (result?.[0] ?? { ...entry, paused_at: nowIso }) as TimeEntry;
+    },
+    resume: async (id: string, nowIso: string = new Date().toISOString()): Promise<TimeEntry> => {
+      const { data: entry, error: findError } = await client.from('time_entries').select('*').eq('id', id).maybeSingle();
+      if (findError) throw findError;
+      if (!entry) throw new Error('Time entry not found');
+      if (entry.end_time || !entry.paused_at) return entry as TimeEntry;
+      const extra = Math.max(0, Math.floor((new Date(nowIso).getTime() - new Date(entry.paused_at).getTime()) / 1000));
+      const patch = { paused_seconds: (entry.paused_seconds ?? 0) + extra, paused_at: null };
+      const { data: result, error } = await client.from('time_entries').update(patch).eq('id', id).select();
+      if (error) throw error;
+      return (result?.[0] ?? { ...entry, ...patch }) as TimeEntry;
+    },
+    stop: async (id: string, nowIso: string = new Date().toISOString()): Promise<TimeEntry> => {
+      const { data: entry, error: findError } = await client.from('time_entries').select('*').eq('id', id).maybeSingle();
+      if (findError) throw findError;
+      if (!entry) throw new Error('Time entry not found');
+      if (entry.end_time) return entry as TimeEntry;
+      const seconds = entryElapsedSeconds(entry as TimeEntry, new Date(nowIso));
+      const patch = { end_time: nowIso, paused_at: null, duration_seconds: seconds };
+      const { data: result, error } = await client.from('time_entries').update(patch).eq('id', id).select();
+      if (error) throw error;
+      return (result?.[0] ?? { ...entry, ...patch }) as TimeEntry;
+    },
+  },
+
+  // ── Daily Logs (SOD/EOD) ──────────────────────────────────────────────────
+  dailyLogs: {
+    get: async (workspaceId: string, userId: string, date: string): Promise<DailyLog | null> => {
+      const { data, error } = await client.from('daily_logs').select('*')
+        .eq('workspace_id', workspaceId).eq('user_id', userId).eq('date', date).maybeSingle();
+      if (error) throw error;
+      return (data ?? null) as DailyLog | null;
+    },
+    list: async (workspaceId: string, userId?: string): Promise<DailyLog[]> => {
+      let q = client.from('daily_logs').select('*').eq('workspace_id', workspaceId);
+      if (userId) q = q.eq('user_id', userId);
+      const { data, error } = await q.order('date', { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as DailyLog[];
+    },
+    submitSod: async (workspaceId: string, userId: string, date: string, fields: { goals?: string | null; priorities?: string | null; blockers?: string | null }): Promise<DailyLog> => {
+      const existing = await db.dailyLogs.get(workspaceId, userId, date);
+      const patch = {
+        sod_goals: fields.goals ?? null, sod_priorities: fields.priorities ?? null,
+        sod_blockers: fields.blockers ?? null, sod_submitted_at: new Date().toISOString(),
+      };
+      if (existing) {
+        const { data: result, error } = await client.from('daily_logs').update(patch).eq('id', existing.id).select();
+        if (error) throw error;
+        return (result?.[0] ?? { ...existing, ...patch }) as DailyLog;
+      }
+      const { data: result, error } = await client.from('daily_logs').insert([{ workspace_id: workspaceId, user_id: userId, date, ...patch }]).select().single();
+      if (error) throw error;
+      return result as DailyLog;
+    },
+    submitEod: async (workspaceId: string, userId: string, date: string, fields: { completed?: string | null; pending?: string | null; challenges?: string | null }): Promise<DailyLog> => {
+      const existing = await db.dailyLogs.get(workspaceId, userId, date);
+      const patch = {
+        eod_completed: fields.completed ?? null, eod_pending: fields.pending ?? null,
+        eod_challenges: fields.challenges ?? null, eod_submitted_at: new Date().toISOString(),
+      };
+      if (existing) {
+        const { data: result, error } = await client.from('daily_logs').update(patch).eq('id', existing.id).select();
+        if (error) throw error;
+        return (result?.[0] ?? { ...existing, ...patch }) as DailyLog;
+      }
+      const { data: result, error } = await client.from('daily_logs').insert([{ workspace_id: workspaceId, user_id: userId, date, ...patch }]).select().single();
+      if (error) throw error;
+      return result as DailyLog;
+    },
   },
 
   // ── Workspace Invites ─────────────────────────────────────────────────────

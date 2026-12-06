@@ -1,374 +1,879 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Play, Pause, Square, Clock, Activity, CheckCircle2, AlertCircle, Calendar as CalendarIcon, Users, FileText, BarChart2 } from 'lucide-react';
-import { toast } from "sonner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertCircle, BarChart2, Calendar as CalendarIcon, ChevronLeft, ChevronRight,
+  Clock, Download, FileText, Timer, Users,
+} from 'lucide-react';
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { db } from "@/lib/db";
+import type { DailyLog, TimeEntry } from "@/lib/database.types";
+import {
+  FULL_DAY_SECONDS,
+  dailySeconds,
+  dayRange,
+  deriveAttendanceStatus,
+  downloadCsv,
+  entriesToCsv,
+  entryElapsedSeconds,
+  filterEntriesByRange,
+  formatHM,
+  formatHMS,
+  groupEntriesSeconds,
+  localDateKey,
+  monthRange,
+  sumEntriesSeconds,
+  teamSummaryToCsv,
+  weekRange,
+} from "@/lib/time";
+
+// NOTE (Leave phase): approved leave will overlay the Attendance view once
+// leave data exists. No leave data is read or shown here yet — do not treat
+// an "absent" day as final for anyone who may have approved leave.
+
+type TabId = 'my-time' | 'attendance' | 'team-reports';
+type RangePreset = 'today' | 'week' | 'month' | 'custom';
+
+type AttendanceStatus = ReturnType<typeof deriveAttendanceStatus>;
+
+const STATUS_LABEL: Record<AttendanceStatus, string> = {
+  full: 'Full day',
+  short: 'Short day',
+  absent: 'Absent',
+  weekend: 'Weekend',
+  future: 'Upcoming',
+  none: 'No record yet',
+};
+
+const STATUS_DOT: Record<AttendanceStatus, string> = {
+  full: 'bg-primary',
+  short: 'bg-muted-foreground',
+  absent: 'bg-destructive',
+  weekend: 'bg-border',
+  future: 'bg-border',
+  none: 'bg-border',
+};
+
+function formatDayLabel(dateKey: string): string {
+  const d = new Date(`${dateKey}T12:00:00`);
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function formatTimeOfDay(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
 
 export default function Reports() {
-  const { activeWorkspace, teamMembers } = useWorkspace();
-  const [activeTab, setActiveTab] = useState<'my-time' | 'team-reports' | 'attendance'>('my-time');
-  const [trackerState, setTrackerState] = useState<'idle' | 'running' | 'paused'>('idle');
-  const [seconds, setSeconds] = useState(0);
-  const [flow, setFlow] = useState<'sod' | 'tracking' | 'eod'>('sod');
+  const navigate = useNavigate();
+  const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
 
-  const [sodData, setSodData] = useState({ goals: '', priorities: '', blockers: '', projects: '' });
-  const [eodData, setEodData] = useState({ completed: '', pending: '', challenges: '' });
+  const [activeTab, setActiveTab] = useState<TabId>('my-time');
+  const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [logs, setLogs] = useState<DailyLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const [selectedMember, setSelectedMember] = useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  // Shared range control (My Time + Team Reports)
+  const [preset, setPreset] = useState<RangePreset>('week');
+  const [customFrom, setCustomFrom] = useState(() => localDateKey(new Date()));
+  const [customTo, setCustomTo] = useState(() => localDateKey(new Date()));
+
+  // Attendance state
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [monthDate, setMonthDate] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+
+  // Team report generation state
+  const [reportGenerated, setReportGenerated] = useState(false);
+
+  // Re-render every 30s so open (running) entries keep honest, current totals.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+  const now = new Date();
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (trackerState === 'running') {
-      interval = setInterval(() => {
-        setSeconds(s => s + 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [trackerState]);
-
-  const formatTime = (totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const submitSOD = () => {
-    if (!sodData.goals || !sodData.priorities) {
-      toast.error("Please fill in goals and priorities");
+    if (!activeWorkspace) {
+      setLoading(false);
       return;
     }
-    toast.success("SOD Report Submitted. Tracker Started.");
-    setFlow('tracking');
-    setTrackerState('running');
-  };
-
-  const submitEOD = () => {
-    if (!eodData.completed) {
-      toast.error("Please fill in completed tasks");
-      return;
-    }
-    toast.success("EOD Report Submitted. Tracker Stopped.");
-    setFlow('sod');
-    setTrackerState('idle');
-    setSeconds(0);
-    setSodData({ goals: '', priorities: '', blockers: '', projects: '' });
-    setEodData({ completed: '', pending: '', challenges: '' });
-  };
-
-  // Mock calendar data generation for attendance
-  const generateMonthDays = () => {
-    const days = [];
-    const date = new Date();
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    
-    for (let i = 1; i <= daysInMonth; i++) {
-      const current = new Date(year, month, i);
-      const isWeekend = current.getDay() === 0 || current.getDay() === 6;
-      let status = 'none';
-      
-      if (!isWeekend && i <= date.getDate()) {
-        const rand = Math.random();
-        if (rand > 0.2) status = 'full'; // Green
-        else if (rand > 0.05) status = 'short'; // Yellow
-        else status = 'absent'; // Red
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const [entryRows, logRows] = await Promise.all([
+          db.timeEntries.list(activeWorkspace.id),
+          db.dailyLogs.list(activeWorkspace.id),
+        ]);
+        if (cancelled) return;
+        setEntries((entryRows ?? []) as TimeEntry[]);
+        setLogs((logRows ?? []) as DailyLog[]);
+      } catch (err: any) {
+        if (cancelled) return;
+        setError(err?.message ?? 'Failed to load report data.');
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      
-      days.push({
-        date: current,
-        day: i,
-        isWeekend,
-        status,
-        hours: status === 'full' ? '8h 15m' : status === 'short' ? '4h 30m' : '0h'
-      });
+    })();
+    return () => { cancelled = true; };
+  }, [activeWorkspace, reloadKey]);
+
+  const range = useMemo((): { from: Date; to: Date } => {
+    const today = new Date();
+    if (preset === 'today') return dayRange(today);
+    if (preset === 'month') return monthRange(today);
+    if (preset === 'custom') {
+      const from = new Date(`${customFrom}T00:00:00`);
+      const toDay = new Date(`${customTo}T00:00:00`);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(toDay.getTime())) return weekRange(today);
+      const to = new Date(toDay);
+      to.setDate(to.getDate() + 1);
+      return from <= to ? { from, to } : { from: to, to: from };
     }
-    return days;
+    return weekRange(today);
+  }, [preset, customFrom, customTo]);
+
+  const myId = userProfile?.id;
+  const myEntries = useMemo(
+    () => entries.filter((e) => (myId ? e.user_id === myId : false)),
+    [entries, myId],
+  );
+  const myEntriesInRange = useMemo(
+    () => filterEntriesByRange(myEntries, range.from, range.to),
+    [myEntries, range],
+  );
+  const teamEntriesInRange = useMemo(
+    () => filterEntriesByRange(entries, range.from, range.to),
+    [entries, range],
+  );
+
+  const changePreset = (p: RangePreset) => {
+    setPreset(p);
+    setReportGenerated(false);
   };
 
-  const monthDays = generateMonthDays();
+  const rangeControl = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center bg-card border border-border rounded-lg p-1">
+        {([
+          ['today', 'Today'],
+          ['week', 'This Week'],
+          ['month', 'This Month'],
+          ['custom', 'Custom'],
+        ] as Array<[RangePreset, string]>).map(([value, label]) => (
+          <button
+            key={value}
+            onClick={() => changePreset(value)}
+            className={`px-3 py-1.5 text-sm rounded-md transition-colors ${preset === value ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {preset === 'custom' && (
+        <div className="flex items-center gap-2">
+          <Input
+            type="date"
+            value={customFrom}
+            max={customTo}
+            onChange={(e) => { setCustomFrom(e.target.value); setReportGenerated(false); }}
+            className="w-auto"
+          />
+          <span className="text-sm text-muted-foreground">to</span>
+          <Input
+            type="date"
+            value={customTo}
+            min={customFrom}
+            onChange={(e) => { setCustomTo(e.target.value); setReportGenerated(false); }}
+            className="w-auto"
+          />
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="h-full flex flex-col space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Reports & Time</h1>
-          <p className="text-muted-foreground text-lg">Manage attendance, time tracking, and productivity.</p>
+          <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Reports</h1>
+          <p className="text-muted-foreground text-lg">Time tracked, attendance, and team summaries from real workspace data.</p>
         </div>
-        <div className="flex items-center bg-background/50 border border-border/50 rounded-lg p-1">
-          <button onClick={() => setActiveTab('my-time')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
-          <button onClick={() => setActiveTab('attendance')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
-          <button onClick={() => setActiveTab('team-reports')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>
+        <Button onClick={() => navigate('/time-tracker')}>
+          <Timer className="w-4 h-4 mr-2" /> Open Time Tracker
+        </Button>
+      </div>
+
+      <div className="flex items-center bg-card border border-border rounded-lg p-1 self-start">
+        <button onClick={() => setActiveTab('my-time')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
+        <button onClick={() => setActiveTab('attendance')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
+        <button onClick={() => setActiveTab('team-reports')} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>
+      </div>
+
+      {!activeWorkspace ? (
+        <Card className="p-12 text-center">
+          <p className="text-muted-foreground">Select a workspace to view reports.</p>
+        </Card>
+      ) : loading ? (
+        <div className="space-y-4" aria-busy="true">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-24 rounded-xl bg-muted animate-pulse" />
+            ))}
+          </div>
+          <div className="h-64 rounded-xl bg-muted animate-pulse" />
+        </div>
+      ) : error ? (
+        <Card className="p-12 text-center">
+          <AlertCircle className="w-10 h-10 text-destructive mx-auto mb-4" />
+          <h3 className="text-lg font-semibold text-foreground mb-2">Could not load reports</h3>
+          <p className="text-sm text-muted-foreground mb-6">{error}</p>
+          <Button variant="outline" onClick={() => setReloadKey((k) => k + 1)}>Retry</Button>
+        </Card>
+      ) : (
+        <>
+          {activeTab === 'my-time' && (
+            <MyTimeTab
+              rangeControl={rangeControl}
+              entriesInRange={myEntriesInRange}
+              now={now}
+              onExport={() => downloadCsv('my-time-report.csv', entriesToCsv(myEntriesInRange, { userName: () => userProfile?.name ?? 'Me' }))}
+              onOpenTracker={() => navigate('/time-tracker')}
+            />
+          )}
+          {activeTab === 'attendance' && (
+            <AttendanceTab
+              teamMembers={teamMembers}
+              entries={entries}
+              logs={logs}
+              myId={myId}
+              selectedMemberId={selectedMemberId}
+              onSelectMember={(id) => { setSelectedMemberId(id); setSelectedDayKey(null); }}
+              monthDate={monthDate}
+              onMonthChange={(d) => { setMonthDate(d); setSelectedDayKey(null); }}
+              selectedDayKey={selectedDayKey}
+              onSelectDay={setSelectedDayKey}
+              now={now}
+            />
+          )}
+          {activeTab === 'team-reports' && (
+            <TeamReportsTab
+              rangeControl={rangeControl}
+              range={range}
+              teamMembers={teamMembers}
+              entriesInRange={teamEntriesInRange}
+              allEntries={entries}
+              logs={logs}
+              now={now}
+              generated={reportGenerated}
+              onGenerate={() => setReportGenerated(true)}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Shared bits ─────────────────────────────────────────────────────────────
+
+function BreakdownList({ title, rows }: { title: string; rows: Array<{ key: string; seconds: number; count: number }> }) {
+  const max = Math.max(1, ...rows.map((r) => r.seconds));
+  return (
+    <Card className="p-5">
+      <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No time recorded yet.</p>
+      ) : (
+        <div className="space-y-3">
+          {rows.map((row) => (
+            <div key={row.key}>
+              <div className="flex items-center justify-between text-sm mb-1">
+                <span className="font-medium text-foreground truncate">{row.key}</span>
+                <span className="text-muted-foreground shrink-0 ml-2">{formatHM(row.seconds)} · {row.count} {row.count === 1 ? 'entry' : 'entries'}</span>
+              </div>
+              <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+                <div className="h-full bg-primary rounded-full" style={{ width: `${Math.round((row.seconds / max) * 100)}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ── My Time ─────────────────────────────────────────────────────────────────
+
+function MyTimeTab({
+  rangeControl,
+  entriesInRange,
+  now,
+  onExport,
+  onOpenTracker,
+}: {
+  rangeControl: React.ReactNode;
+  entriesInRange: TimeEntry[];
+  now: Date;
+  onExport: () => void;
+  onOpenTracker: () => void;
+}) {
+  const totalSeconds = sumEntriesSeconds(entriesInRange, now);
+  const byDay = dailySeconds(entriesInRange, now);
+  const activeDays = byDay.size;
+  const averageSeconds = activeDays > 0 ? Math.floor(totalSeconds / activeDays) : 0;
+
+  const byProject = groupEntriesSeconds(entriesInRange, (e) => e.project_name ?? 'No project', now);
+  const byTask = groupEntriesSeconds(entriesInRange, (e) => e.task_title ?? 'No task', now);
+
+  const perDayRows = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of entriesInRange) {
+      const key = localDateKey(new Date(e.start_time));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...byDay.entries()]
+      .map(([dateKey, seconds]) => ({ dateKey, seconds, count: counts.get(dateKey) ?? 0 }))
+      .sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entriesInRange, now]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {rangeControl}
+        <Button variant="outline" onClick={onExport} disabled={entriesInRange.length === 0}>
+          <Download className="w-4 h-4 mr-2" /> Export CSV
+        </Button>
+      </div>
+
+      {entriesInRange.length === 0 ? (
+        <Card className="p-12 text-center">
+          <Clock className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+          <h3 className="text-lg font-semibold text-foreground mb-2">No time recorded in this range yet</h3>
+          <p className="text-sm text-muted-foreground mb-6">Track time in the Time Tracker and it will show up here.</p>
+          <Button onClick={onOpenTracker}>
+            <Timer className="w-4 h-4 mr-2" /> Open Time Tracker
+          </Button>
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <Card className="p-5">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center"><Clock className="w-5 h-5" /></div>
+                <p className="text-sm text-muted-foreground">Total tracked</p>
+              </div>
+              <p className="text-2xl font-bold text-foreground">{formatHM(totalSeconds)}</p>
+            </Card>
+            <Card className="p-5">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-10 h-10 rounded-xl bg-muted text-muted-foreground flex items-center justify-center"><CalendarIcon className="w-5 h-5" /></div>
+                <p className="text-sm text-muted-foreground">Active days</p>
+              </div>
+              <p className="text-2xl font-bold text-foreground">{activeDays}</p>
+            </Card>
+            <Card className="p-5">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-10 h-10 rounded-xl bg-muted text-muted-foreground flex items-center justify-center"><FileText className="w-5 h-5" /></div>
+                <p className="text-sm text-muted-foreground">Entries</p>
+              </div>
+              <p className="text-2xl font-bold text-foreground">{entriesInRange.length}</p>
+            </Card>
+            <Card className="p-5">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-10 h-10 rounded-xl bg-muted text-muted-foreground flex items-center justify-center"><BarChart2 className="w-5 h-5" /></div>
+                <p className="text-sm text-muted-foreground">Average per active day</p>
+              </div>
+              <p className="text-2xl font-bold text-foreground">{formatHM(averageSeconds)}</p>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <BreakdownList title="By Project" rows={byProject} />
+            <BreakdownList title="By Task" rows={byTask} />
+          </div>
+
+          <Card className="p-5">
+            <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">Per Day</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">Date</th>
+                    <th className="py-2 pr-4 font-medium">Entries</th>
+                    <th className="py-2 font-medium">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {perDayRows.map((row) => (
+                    <tr key={row.dateKey} className="border-b border-border last:border-0">
+                      <td className="py-2 pr-4 text-foreground">{formatDayLabel(row.dateKey)}</td>
+                      <td className="py-2 pr-4 text-muted-foreground">{row.count}</td>
+                      <td className="py-2 font-medium text-foreground">{formatHM(row.seconds)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">Entries</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">Date</th>
+                    <th className="py-2 pr-4 font-medium">Start – End</th>
+                    <th className="py-2 pr-4 font-medium">Project</th>
+                    <th className="py-2 pr-4 font-medium">Task</th>
+                    <th className="py-2 pr-4 font-medium">Description</th>
+                    <th className="py-2 font-medium">Duration</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entriesInRange.map((entry) => (
+                    <tr key={entry.id} className="border-b border-border last:border-0">
+                      <td className="py-2 pr-4 text-foreground whitespace-nowrap">{formatDayLabel(localDateKey(new Date(entry.start_time)))}</td>
+                      <td className="py-2 pr-4 text-muted-foreground whitespace-nowrap">
+                        {formatTimeOfDay(entry.start_time)} – {entry.end_time ? formatTimeOfDay(entry.end_time) : 'Running'}
+                      </td>
+                      <td className="py-2 pr-4 text-foreground">{entry.project_name ?? 'No project'}</td>
+                      <td className="py-2 pr-4 text-foreground">{entry.task_title ?? 'No task'}</td>
+                      <td className="py-2 pr-4 text-muted-foreground">{entry.description ?? '—'}</td>
+                      <td className="py-2 font-medium text-foreground whitespace-nowrap">{formatHMS(entryElapsedSeconds(entry, now))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Attendance ──────────────────────────────────────────────────────────────
+
+function AttendanceTab({
+  teamMembers,
+  entries,
+  logs,
+  myId,
+  selectedMemberId,
+  onSelectMember,
+  monthDate,
+  onMonthChange,
+  selectedDayKey,
+  onSelectDay,
+  now,
+}: {
+  teamMembers: Array<{ id: string; name: string; email: string; role: string; avatarUrl?: string; status?: string }>;
+  entries: TimeEntry[];
+  logs: DailyLog[];
+  myId?: string;
+  selectedMemberId: string | null;
+  onSelectMember: (id: string) => void;
+  monthDate: Date;
+  onMonthChange: (d: Date) => void;
+  selectedDayKey: string | null;
+  onSelectDay: (key: string | null) => void;
+  now: Date;
+}) {
+  const selectedMember =
+    teamMembers.find((m) => m.id === selectedMemberId) ??
+    teamMembers.find((m) => m.id === myId) ??
+    teamMembers[0];
+
+  const memberEntries = useMemo(
+    () => (selectedMember ? entries.filter((e) => e.user_id === selectedMember.id) : []),
+    [entries, selectedMember],
+  );
+  const memberLogs = useMemo(
+    () => (selectedMember ? logs.filter((l) => l.user_id === selectedMember.id) : []),
+    [logs, selectedMember],
+  );
+  const logByDate = useMemo(() => {
+    const map = new Map<string, DailyLog>();
+    for (const log of memberLogs) map.set(log.date, log);
+    return map;
+  }, [memberLogs]);
+  const secondsByDay = useMemo(() => dailySeconds(memberEntries, now), [memberEntries, now]);
+
+  const year = monthDate.getFullYear();
+  const month = monthDate.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const leadingBlanks = (new Date(year, month, 1).getDay() + 6) % 7; // Monday-start
+  const monthLabel = monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const monthKeyPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const monthHasData =
+    memberEntries.some((e) => localDateKey(new Date(e.start_time)).startsWith(monthKeyPrefix)) ||
+    memberLogs.some((l) => l.date.startsWith(monthKeyPrefix));
+
+  const selectedDate = selectedDayKey ? new Date(`${selectedDayKey}T12:00:00`) : null;
+  const selectedSeconds = selectedDayKey ? (secondsByDay.get(selectedDayKey) ?? 0) : 0;
+  const selectedLog = selectedDayKey ? logByDate.get(selectedDayKey) : undefined;
+  const selectedHasLog = !!(selectedLog && (selectedLog.sod_submitted_at || selectedLog.eod_submitted_at));
+  const selectedStatus: AttendanceStatus | null = selectedDate
+    ? deriveAttendanceStatus({ date: selectedDate, seconds: selectedSeconds, hasLog: selectedHasLog, now })
+    : null;
+  const selectedDayEntries = useMemo(() => {
+    if (!selectedDayKey) return [];
+    return memberEntries
+      .filter((e) => localDateKey(new Date(e.start_time)) === selectedDayKey)
+      .sort((a, b) => a.start_time.localeCompare(b.start_time));
+  }, [memberEntries, selectedDayKey]);
+  const firstStart = selectedDayEntries[0]?.start_time;
+  const lastEntry = selectedDayEntries[selectedDayEntries.length - 1];
+  const lastEnd = lastEntry?.end_time;
+
+  const hasSod = !!(selectedLog && (selectedLog.sod_submitted_at || selectedLog.sod_goals || selectedLog.sod_priorities || selectedLog.sod_blockers));
+  const hasEod = !!(selectedLog && (selectedLog.eod_submitted_at || selectedLog.eod_completed || selectedLog.eod_pending || selectedLog.eod_challenges));
+
+  if (teamMembers.length === 0) {
+    return (
+      <Card className="p-12 text-center">
+        <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+        <h3 className="text-lg font-semibold text-foreground mb-2">No team members yet</h3>
+        <p className="text-sm text-muted-foreground">Attendance appears here once team members join the workspace.</p>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col lg:flex-row gap-6">
+        <div className="w-full lg:w-64 bg-card border border-border rounded-xl p-4 flex flex-col shrink-0">
+          <h3 className="font-semibold mb-4 text-foreground">Team Members</h3>
+          <div className="space-y-1 overflow-y-auto flex-1">
+            {teamMembers.map((member) => (
+              <button
+                key={member.id}
+                onClick={() => onSelectMember(member.id)}
+                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors text-left ${selectedMember?.id === member.id ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-foreground'}`}
+              >
+                <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0 text-xs font-bold text-foreground">
+                  {member.name.substring(0, 2).toUpperCase()}
+                </div>
+                <div className="truncate">
+                  <div className="text-sm font-medium truncate">{member.name}</div>
+                  <div className="text-xs text-muted-foreground truncate">{member.role}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-6 min-w-0">
+          <Card className="p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <h3 className="text-lg font-bold text-foreground">Attendance — {selectedMember?.name}</h3>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => onMonthChange(new Date(year, month - 1, 1))} aria-label="Previous month">
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <span className="text-sm font-medium text-foreground min-w-[8rem] text-center">{monthLabel}</span>
+                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => onMonthChange(new Date(year, month + 1, 1))} aria-label="Next month">
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-4 text-xs font-medium text-muted-foreground mb-4">
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-primary inline-block" /> Full — {formatHM(FULL_DAY_SECONDS)} or more tracked</span>
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-muted-foreground inline-block" /> Short — checked in / some time tracked</span>
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-destructive inline-block" /> Absent — weekday, no record</span>
+            </div>
+            <p className="text-xs text-muted-foreground mb-6">Today is only final at the end of the day — a partial today is not an absence.</p>
+
+            {!monthHasData ? (
+              <div className="border border-dashed border-border rounded-xl p-8 text-center">
+                <CalendarIcon className="w-10 h-10 text-muted-foreground mx-auto mb-3 opacity-50" />
+                <p className="text-sm font-medium text-foreground mb-1">No attendance data for {monthLabel}</p>
+                <p className="text-sm text-muted-foreground">No time recorded yet for {selectedMember?.name} in this month.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-7 gap-2">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+                  <div key={day} className="text-center text-xs font-bold text-muted-foreground pb-2">{day}</div>
+                ))}
+                {Array.from({ length: leadingBlanks }).map((_, i) => (
+                  <div key={`blank-${i}`} className="aspect-square rounded-lg bg-transparent" />
+                ))}
+                {Array.from({ length: daysInMonth }).map((_, idx) => {
+                  const dayNum = idx + 1;
+                  const dateObj = new Date(year, month, dayNum);
+                  const dateKey = localDateKey(dateObj);
+                  const seconds = secondsByDay.get(dateKey) ?? 0;
+                  const log = logByDate.get(dateKey);
+                  const hasLog = !!(log && (log.sod_submitted_at || log.eod_submitted_at));
+                  const status = deriveAttendanceStatus({ date: dateObj, seconds, hasLog, now });
+                  const isSelected = selectedDayKey === dateKey;
+                  return (
+                    <button
+                      key={dateKey}
+                      onClick={() => onSelectDay(dateKey)}
+                      title={`${formatDayLabel(dateKey)} — ${STATUS_LABEL[status]}`}
+                      className={`aspect-square rounded-lg flex flex-col items-center justify-center transition-colors border ${isSelected ? 'ring-2 ring-primary bg-card border-border' : status === 'weekend' ? 'bg-muted text-muted-foreground border-transparent' : 'bg-card border-border hover:border-primary/50'}`}
+                    >
+                      <span className="font-medium text-sm">{dayNum}</span>
+                      <span className={`w-2 h-2 rounded-full mt-1 ${STATUS_DOT[status]}`} />
+                      {(status === 'full' || status === 'short' || status === 'absent') && (
+                        <span className="text-[10px] text-muted-foreground mt-0.5">{STATUS_LABEL[status].split(' ')[0]}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {/* Approved leave will overlay this view in the Leave phase. */}
+            <p className="text-xs text-muted-foreground mt-6">Note: approved leave is not shown in this view yet — it will overlay attendance once the Leave phase is live.</p>
+          </Card>
+
+          {selectedDate && selectedStatus && (
+            <Card className="p-6">
+              <h3 className="text-lg font-bold text-foreground mb-4">Details for {formatDayLabel(selectedDayKey!)}</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+                    <span className="text-muted-foreground text-sm">Status</span>
+                    <span className="font-medium text-foreground flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${STATUS_DOT[selectedStatus]}`} />
+                      {STATUS_LABEL[selectedStatus]}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+                    <span className="text-muted-foreground text-sm">Total tracked</span>
+                    <span className="font-medium text-foreground">{selectedDayEntries.length > 0 ? formatHM(selectedSeconds) : 'No time recorded yet'}</span>
+                  </div>
+                  <div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+                    <span className="text-muted-foreground text-sm">First entry started</span>
+                    <span className="font-medium text-foreground">{firstStart ? formatTimeOfDay(firstStart) : '—'}</span>
+                  </div>
+                  <div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+                    <span className="text-muted-foreground text-sm">Last entry ended</span>
+                    <span className="font-medium text-foreground">{lastEntry ? (lastEnd ? formatTimeOfDay(lastEnd) : 'Still running') : '—'}</span>
+                  </div>
+                </div>
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-semibold text-foreground mb-2">Start of Day (SOD)</h4>
+                    {hasSod ? (
+                      <div className="p-3 bg-muted rounded-lg text-sm space-y-2">
+                        {selectedLog?.sod_goals && <p><span className="font-medium text-foreground">Goals: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.sod_goals}</span></p>}
+                        {selectedLog?.sod_priorities && <p><span className="font-medium text-foreground">Priorities: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.sod_priorities}</span></p>}
+                        {selectedLog?.sod_blockers && <p><span className="font-medium text-foreground">Blockers: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.sod_blockers}</span></p>}
+                      </div>
+                    ) : (
+                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No SOD submitted</p>
+                    )}
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-foreground mb-2">End of Day (EOD)</h4>
+                    {hasEod ? (
+                      <div className="p-3 bg-muted rounded-lg text-sm space-y-2">
+                        {selectedLog?.eod_completed && <p><span className="font-medium text-foreground">Completed: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.eod_completed}</span></p>}
+                        {selectedLog?.eod_pending && <p><span className="font-medium text-foreground">Pending: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.eod_pending}</span></p>}
+                        {selectedLog?.eod_challenges && <p><span className="font-medium text-foreground">Challenges: </span><span className="text-muted-foreground whitespace-pre-wrap">{selectedLog.eod_challenges}</span></p>}
+                      </div>
+                    ) : (
+                      <p className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">No EOD submitted</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Team Reports ────────────────────────────────────────────────────────────
+
+function TeamReportsTab({
+  rangeControl,
+  range,
+  teamMembers,
+  entriesInRange,
+  allEntries,
+  logs,
+  now,
+  generated,
+  onGenerate,
+}: {
+  rangeControl: React.ReactNode;
+  range: { from: Date; to: Date };
+  teamMembers: Array<{ id: string; name: string; email: string; role: string; avatarUrl?: string; status?: string }>;
+  entriesInRange: TimeEntry[];
+  allEntries: TimeEntry[];
+  logs: DailyLog[];
+  now: Date;
+  generated: boolean;
+  onGenerate: () => void;
+}) {
+  const memberRows = useMemo(() => {
+    const fromKey = localDateKey(range.from);
+    const toKey = localDateKey(range.to);
+    return teamMembers
+      .map((member) => {
+        const memberEntries = entriesInRange.filter((e) => e.user_id === member.id);
+        const seconds = sumEntriesSeconds(memberEntries, now);
+        const presentDates = new Set<string>();
+        for (const [dateKey, secs] of dailySeconds(memberEntries, now).entries()) {
+          if (secs > 0) presentDates.add(dateKey);
+        }
+        for (const log of logs) {
+          if (log.user_id !== member.id) continue;
+          if (!(log.sod_submitted_at || log.eod_submitted_at)) continue;
+          if (log.date >= fromKey && log.date < toKey) presentDates.add(log.date);
+        }
+        return {
+          id: member.id,
+          name: member.name,
+          daysPresent: presentDates.size,
+          entries: memberEntries.length,
+          seconds,
+        };
+      })
+      .sort((a, b) => b.seconds - a.seconds);
+  }, [teamMembers, entriesInRange, logs, range, now]);
+
+  const projectRows = useMemo(
+    () => groupEntriesSeconds(entriesInRange, (e) => e.project_name ?? 'No project', now),
+    [entriesInRange, now],
+  );
+
+  const teamTotalSeconds = useMemo(() => sumEntriesSeconds(entriesInRange, now), [entriesInRange, now]);
+  const activeMembers = memberRows.filter((r) => r.daysPresent > 0 || r.seconds > 0).length;
+
+  if (allEntries.length === 0 && logs.length === 0) {
+    return (
+      <div className="space-y-6">
+        {rangeControl}
+        <Card className="p-12 text-center">
+          <BarChart2 className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+          <h3 className="text-lg font-semibold text-foreground mb-2">No team time recorded yet</h3>
+          <p className="text-sm text-muted-foreground">Once team members track time, team reports will be available here.</p>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {rangeControl}
+        <div className="flex items-center gap-2">
+          <Button onClick={onGenerate}>
+            <BarChart2 className="w-4 h-4 mr-2" /> Generate Report
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!generated}
+            onClick={() => downloadCsv('team-time-report.csv', teamSummaryToCsv(memberRows.map((r) => ({ name: r.name, daysPresent: r.daysPresent, entries: r.entries, seconds: r.seconds }))))}
+          >
+            <Download className="w-4 h-4 mr-2" /> Download CSV
+          </Button>
         </div>
       </div>
 
-      {activeTab === 'my-time' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card className="p-4 glass-panel flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center"><Clock className="w-6 h-6" /></div>
-              <div>
-                <p className="text-sm text-muted-foreground">Daily Hours</p>
-                <p className="text-2xl font-bold text-foreground">{formatTime(seconds)}</p>
-              </div>
+      {!generated ? (
+        <Card className="p-12 text-center">
+          <BarChart2 className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
+          <h3 className="text-lg font-semibold text-foreground mb-2">Choose a range and generate the report</h3>
+          <p className="text-sm text-muted-foreground">Pick Today, This Week, This Month, or a custom range above, then select Generate Report to see team totals and download the CSV.</p>
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Card className="p-5">
+              <p className="text-sm text-muted-foreground mb-1">Team total</p>
+              <p className="text-2xl font-bold text-foreground">{formatHM(teamTotalSeconds)}</p>
             </Card>
-            <Card className="p-4 glass-panel flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center"><Activity className="w-6 h-6" /></div>
-              <div>
-                <p className="text-sm text-muted-foreground">Weekly Hours</p>
-                <p className="text-2xl font-bold text-foreground">32:15:00</p>
-              </div>
+            <Card className="p-5">
+              <p className="text-sm text-muted-foreground mb-1">Active members</p>
+              <p className="text-2xl font-bold text-foreground">{activeMembers}</p>
             </Card>
-            <Card className="p-4 glass-panel flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-green-500/10 text-green-500 flex items-center justify-center"><CheckCircle2 className="w-6 h-6" /></div>
-              <div>
-                <p className="text-sm text-muted-foreground">Monthly Hours</p>
-                <p className="text-2xl font-bold text-foreground">128:40:00</p>
-              </div>
-            </Card>
-            <Card className="p-4 glass-panel flex flex-col justify-center gap-2">
-              <p className="text-sm text-muted-foreground">Current Status</p>
-              <Select defaultValue="working">
-                <SelectTrigger className="w-full h-8 text-xs">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="working">🟢 Working</SelectItem>
-                  <SelectItem value="busy">🔴 Busy</SelectItem>
-                  <SelectItem value="meeting">🟠 In Meeting</SelectItem>
-                  <SelectItem value="away">🟡 Away</SelectItem>
-                  <SelectItem value="offline">⚫ Offline</SelectItem>
-                </SelectContent>
-              </Select>
+            <Card className="p-5">
+              <p className="text-sm text-muted-foreground mb-1">Entries</p>
+              <p className="text-2xl font-bold text-foreground">{entriesInRange.length}</p>
             </Card>
           </div>
 
-          <Card className="p-8 glass-panel max-w-2xl mx-auto mt-8">
-            {flow === 'sod' && (
-              <div className="space-y-6">
-                <div className="flex items-center gap-3 border-b border-border/50 pb-4 mb-6">
-                  <div className="w-10 h-10 rounded-full bg-blue-500/10 flex items-center justify-center text-blue-500"><Clock className="w-5 h-5" /></div>
-                  <div>
-                    <h2 className="text-xl font-bold text-foreground">Start of Day (SOD)</h2>
-                    <p className="text-sm text-muted-foreground">Plan your day before starting the tracker.</p>
-                  </div>
-                </div>
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <Label>Top 3 Goals for Today</Label>
-                    <Textarea value={sodData.goals} onChange={e => setSodData({...sodData, goals: e.target.value})} placeholder="1. Finish homepage&#10;2. Review PRs&#10;3. Client meeting" className="min-h-[100px]" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Key Priorities</Label>
-                    <Input value={sodData.priorities} onChange={e => setSodData({...sodData, priorities: e.target.value})} placeholder="E.g. Frontend deployment" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Blockers (Optional)</Label>
-                    <Input value={sodData.blockers} onChange={e => setSodData({...sodData, blockers: e.target.value})} placeholder="E.g. Waiting for API access" />
-                  </div>
-                  <Button onClick={submitSOD} className="w-full bg-primary hover:bg-primary/90 text-white h-12 text-lg mt-4">
-                    <Play className="w-5 h-5 mr-2" /> Submit SOD & Start Tracker
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {flow === 'tracking' && (
-              <div className="text-center space-y-8 py-8">
-                <div className="w-32 h-32 rounded-full border-4 border-primary/20 border-t-primary animate-spin mx-auto flex items-center justify-center">
-                  <div className="w-28 h-28 rounded-full bg-primary/5 flex items-center justify-center animate-none">
-                    <Clock className="w-10 h-10 text-primary" />
-                  </div>
-                </div>
-                <div>
-                  <h2 className="text-5xl font-bold text-foreground font-mono tracking-wider">{formatTime(seconds)}</h2>
-                  <p className="text-muted-foreground mt-2">Active Session</p>
-                </div>
-                <div className="flex justify-center gap-4">
-                  {trackerState === 'running' ? (
-                    <Button variant="outline" size="lg" onClick={() => setTrackerState('paused')} className="w-32 border-orange-500/50 text-orange-500 hover:bg-orange-500/10">
-                      <Pause className="w-5 h-5 mr-2" /> Pause
-                    </Button>
-                  ) : (
-                    <Button variant="outline" size="lg" onClick={() => setTrackerState('running')} className="w-32 border-green-500/50 text-green-500 hover:bg-green-500/10">
-                      <Play className="w-5 h-5 mr-2" /> Resume
-                    </Button>
-                  )}
-                  <Button size="lg" onClick={() => { setTrackerState('paused'); setFlow('eod'); }} className="w-32 bg-destructive hover:bg-destructive/90 text-white">
-                    <Square className="w-5 h-5 mr-2" /> Stop & EOD
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {flow === 'eod' && (
-              <div className="space-y-6">
-                <div className="flex items-center gap-3 border-b border-border/50 pb-4 mb-6">
-                  <div className="w-10 h-10 rounded-full bg-green-500/10 flex items-center justify-center text-green-500"><CheckCircle2 className="w-5 h-5" /></div>
-                  <div>
-                    <h2 className="text-xl font-bold text-foreground">End of Day (EOD)</h2>
-                    <p className="text-sm text-muted-foreground">Wrap up your day and summarize achievements.</p>
-                  </div>
-                </div>
-                <div className="space-y-4">
-                  <div className="p-4 bg-muted/50 rounded-xl mb-4 text-center">
-                    <p className="text-sm text-muted-foreground">Total Time Logged</p>
-                    <p className="text-3xl font-bold text-foreground font-mono">{formatTime(seconds)}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Completed Tasks</Label>
-                    <Textarea value={eodData.completed} onChange={e => setEodData({...eodData, completed: e.target.value})} placeholder="What did you finish today?" className="min-h-[100px]" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Pending for Tomorrow</Label>
-                    <Input value={eodData.pending} onChange={e => setEodData({...eodData, pending: e.target.value})} placeholder="What's left?" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Challenges / Blockers</Label>
-                    <Input value={eodData.challenges} onChange={e => setEodData({...eodData, challenges: e.target.value})} placeholder="Any issues faced?" />
-                  </div>
-                  <Button onClick={submitEOD} className="w-full bg-green-500 hover:bg-green-600 text-white h-12 text-lg mt-4">
-                    <CheckCircle2 className="w-5 h-5 mr-2" /> Submit EOD & Finish
-                  </Button>
-                </div>
+          <Card className="p-5">
+            <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">By Member</h3>
+            {memberRows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No team members found.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="py-2 pr-4 font-medium">Member</th>
+                      <th className="py-2 pr-4 font-medium">Days present</th>
+                      <th className="py-2 pr-4 font-medium">Entries</th>
+                      <th className="py-2 font-medium">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {memberRows.map((row) => (
+                      <tr key={row.id} className="border-b border-border last:border-0">
+                        <td className="py-2 pr-4 font-medium text-foreground">{row.name}</td>
+                        <td className="py-2 pr-4 text-muted-foreground">{row.daysPresent}</td>
+                        <td className="py-2 pr-4 text-muted-foreground">{row.entries}</td>
+                        <td className="py-2 font-medium text-foreground">{formatHM(row.seconds)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </Card>
-        </div>
-      )}
 
-      {activeTab === 'attendance' && (
-        <div className="flex flex-col lg:flex-row gap-6 h-full">
-          <div className="w-full lg:w-64 bg-card border border-border/50 rounded-xl p-4 flex flex-col">
-            <h3 className="font-semibold mb-4 text-foreground">Team Members</h3>
-            <div className="space-y-1 overflow-y-auto flex-1 custom-scrollbar">
-              {teamMembers.map(member => (
-                <button
-                  key={member.id}
-                  onClick={() => setSelectedMember(member.id)}
-                  className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors text-left ${selectedMember === member.id ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-foreground'}`}
-                >
-                  <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0 text-xs font-bold">
-                    {member.name.substring(0, 2).toUpperCase()}
-                  </div>
-                  <div className="truncate">
-                    <div className="text-sm font-medium truncate">{member.name}</div>
-                    <div className="text-xs text-muted-foreground truncate">{member.role}</div>
-                  </div>
-                </button>
-              ))}
-              {teamMembers.length === 0 && (
-                <div className="text-sm text-muted-foreground p-2">No team members found.</div>
-              )}
-            </div>
-          </div>
-          
-          <div className="flex-1 flex flex-col gap-6">
-            {!selectedMember ? (
-              <div className="flex-1 bg-card border border-border/50 rounded-xl flex items-center justify-center text-muted-foreground">
-                Select a team member to view their attendance.
-              </div>
+          <Card className="p-5">
+            <h3 className="text-sm font-bold tracking-wider text-muted-foreground uppercase mb-4">By Project</h3>
+            {projectRows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No time recorded in this range yet.</p>
             ) : (
-              <>
-                <div className="bg-card border border-border/50 rounded-xl p-6">
-                  <div className="flex items-center justify-between mb-6">
-                    <h3 className="text-lg font-bold text-foreground">Attendance Calendar</h3>
-                    <div className="flex gap-4 text-xs font-medium">
-                      <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-full bg-green-500"></div> Full Day</div>
-                      <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-full bg-yellow-500"></div> Short Day</div>
-                      <div className="flex items-center gap-1"><div className="w-3 h-3 rounded-full bg-red-500"></div> Absent</div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-7 gap-2">
-                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-                      <div key={day} className="text-center text-xs font-bold text-muted-foreground pb-2">{day}</div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="py-2 pr-4 font-medium">Project</th>
+                      <th className="py-2 pr-4 font-medium">Entries</th>
+                      <th className="py-2 font-medium">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {projectRows.map((row) => (
+                      <tr key={row.key} className="border-b border-border last:border-0">
+                        <td className="py-2 pr-4 font-medium text-foreground">{row.key}</td>
+                        <td className="py-2 pr-4 text-muted-foreground">{row.count}</td>
+                        <td className="py-2 font-medium text-foreground">{formatHM(row.seconds)}</td>
+                      </tr>
                     ))}
-                    {Array.from({ length: monthDays[0].date.getDay() }).map((_, i) => (
-                      <div key={`empty-${i}`} className="aspect-square rounded-lg bg-transparent"></div>
-                    ))}
-                    {monthDays.map(day => (
-                      <button
-                        key={day.day}
-                        onClick={() => !day.isWeekend && setSelectedDate(day.date)}
-                        className={`aspect-square rounded-lg flex flex-col items-center justify-center transition-all ${
-                          day.isWeekend 
-                            ? 'bg-muted/50 text-muted-foreground cursor-not-allowed' 
-                            : selectedDate?.getDate() === day.day
-                              ? 'ring-2 ring-primary bg-card border border-border'
-                              : 'bg-card border border-border hover:border-primary/50'
-                        }`}
-                      >
-                        <span className="font-medium text-sm">{day.day}</span>
-                        {!day.isWeekend && day.status !== 'none' && (
-                          <div className={`w-2 h-2 rounded-full mt-1 ${
-                            day.status === 'full' ? 'bg-green-500' : 
-                            day.status === 'short' ? 'bg-yellow-500' : 'bg-red-500'
-                          }`}></div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {selectedDate && (
-                  <div className="bg-card border border-border/50 rounded-xl p-6">
-                    <h3 className="text-lg font-bold text-foreground mb-4">Details for {selectedDate.toLocaleDateString()}</h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-4">
-                        <div className="flex justify-between items-center p-3 bg-muted/30 rounded-lg">
-                          <span className="text-muted-foreground text-sm">Start Time</span>
-                          <span className="font-medium">09:00 AM</span>
-                        </div>
-                        <div className="flex justify-between items-center p-3 bg-muted/30 rounded-lg">
-                          <span className="text-muted-foreground text-sm">End Time</span>
-                          <span className="font-medium">05:15 PM</span>
-                        </div>
-                        <div className="flex justify-between items-center p-3 bg-muted/30 rounded-lg">
-                          <span className="text-muted-foreground text-sm">Total Hours</span>
-                          <span className="font-medium text-primary">8h 15m</span>
-                        </div>
-                      </div>
-                      <div className="space-y-4">
-                        <div>
-                          <h4 className="text-sm font-semibold mb-2">SOD Notes</h4>
-                          <div className="p-3 bg-muted/30 rounded-lg text-sm text-muted-foreground">
-                            1. Finish UI redesign<br/>2. Review PRs
-                          </div>
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold mb-2">EOD Notes</h4>
-                          <div className="p-3 bg-muted/30 rounded-lg text-sm text-muted-foreground">
-                            UI redesign completed. PRs reviewed.
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </>
+                  </tbody>
+                </table>
+              </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'team-reports' && (
-        <div className="flex-1 bg-card border border-border/50 rounded-xl flex items-center justify-center p-12 text-center">
-          <div>
-            <BarChart2 className="w-16 h-16 text-muted-foreground mx-auto mb-4 opacity-20" />
-            <h3 className="text-xl font-bold text-foreground mb-2">Team Productivity Reports</h3>
-            <p className="text-muted-foreground max-w-md mx-auto">
-              Comprehensive charts and analytics for team productivity, project time distribution, and efficiency metrics.
-            </p>
-            <Button variant="outline" className="mt-6">Generate Report</Button>
-          </div>
-        </div>
+          </Card>
+        </>
       )}
     </div>
   );

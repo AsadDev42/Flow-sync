@@ -14,6 +14,7 @@ import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { motion } from "framer-motion";
 
 import { db } from "@/lib/db";
+import { localDateKey } from "@/lib/time";
 import { copyToClipboard } from "@/lib/utils";
 import { db as client } from "@/lib/backend";
 import { uploadFile } from "@/lib/storage";
@@ -61,7 +62,7 @@ export default function Messages() {
   const [sodOpen, setSodOpen] = useState(false);
   const [eodOpen, setEodOpen] = useState(false);
   const [sodData, setSodData] = useState({ goals: '', priorities: '', blockers: '' });
-  const [eodData, setEodData] = useState({ completed: '', pending: '', hours: '' });
+  const [eodData, setEodData] = useState({ completed: '', pending: '', challenges: '' });
   const [reportSubmitting, setReportSubmitting] = useState(false);
   // Video recording (B19)
   const [videoState, setVideoState] = useState<'idle' | 'recording' | 'preview'>('idle');
@@ -331,15 +332,7 @@ export default function Messages() {
     if (!activeWorkspace || !currentUser) return;
     setReportSubmitting(true);
     try {
-      const notes = [`Goals: ${sodData.goals}`, `Priorities: ${sodData.priorities}`, `Blockers: ${sodData.blockers}`].join('\n');
-      await db.timeEntries.create({
-        workspace_id: activeWorkspace.id,
-        user_id: currentUser.id,
-        type: 'sod',
-        start_time: new Date().toISOString(),
-        description: notes,
-        notes
-      });
+      await db.dailyLogs.submitSod(activeWorkspace.id, currentUser.id, localDateKey(new Date()), { goals: sodData.goals, priorities: sodData.priorities, blockers: sodData.blockers });
       toast.success('SOD Report submitted!');
       setSodData({ goals: '', priorities: '', blockers: '' });
       setSodOpen(false);
@@ -351,18 +344,9 @@ export default function Messages() {
     if (!activeWorkspace || !currentUser) return;
     setReportSubmitting(true);
     try {
-      const notes = [`Completed: ${eodData.completed}`, `Pending: ${eodData.pending}`, `Hours worked: ${eodData.hours}`].join('\n');
-      await db.timeEntries.create({
-        workspace_id: activeWorkspace.id,
-        user_id: currentUser.id,
-        type: 'eod',
-        start_time: new Date().toISOString(),
-        end_time: new Date().toISOString(),
-        description: notes,
-        notes
-      });
+      await db.dailyLogs.submitEod(activeWorkspace.id, currentUser.id, localDateKey(new Date()), { completed: eodData.completed, pending: eodData.pending, challenges: eodData.challenges });
       toast.success('EOD Report submitted!');
-      setEodData({ completed: '', pending: '', hours: '' });
+      setEodData({ completed: '', pending: '', challenges: '' });
       setEodOpen(false);
     } catch (e: any) {
       toast.error('Failed to submit EOD report: ' + (e?.message || String(e)));
@@ -1018,8 +1002,8 @@ export default function Messages() {
                           <Input value={eodData.pending} onChange={(e) => setEodData({ ...eodData, pending: e.target.value })} placeholder="What's left for tomorrow?" className="bg-background/50" />
                         </div>
                         <div className="space-y-2">
-                          <label className="text-sm font-medium">Hours Worked</label>
-                          <Input type="number" value={eodData.hours} onChange={(e) => setEodData({ ...eodData, hours: e.target.value })} placeholder="e.g. 8" className="bg-background/50" />
+                          <label className="text-sm font-medium">Challenges</label>
+                          <Input value={eodData.challenges} onChange={(e) => setEodData({ ...eodData, challenges: e.target.value })} placeholder="Any challenges?" className="bg-background/50" />
                         </div>
                         <Button className="w-full" disabled={reportSubmitting} onClick={submitEod}>Submit EOD Report</Button>
                       </div>

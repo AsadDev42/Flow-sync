@@ -32,7 +32,8 @@ export interface Database {
       ai_messages: { Row: AIMessage; Insert: Partial<AIMessage>; Update: Partial<AIMessage>; Relationships: [] };
       screen_recordings: { Row: ScreenRecording; Insert: Partial<ScreenRecording>; Update: Partial<ScreenRecording>; Relationships: [] };
       sop_documents: { Row: SopDocument; Insert: Partial<SopDocument>; Update: Partial<SopDocument>; Relationships: [] };
-      time_entries: { Row: any; Insert: any; Update: any; Relationships: [] };
+      time_entries: { Row: TimeEntry; Insert: Partial<TimeEntry>; Update: Partial<TimeEntry>; Relationships: [] };
+      daily_logs: { Row: DailyLog; Insert: Partial<DailyLog>; Update: Partial<DailyLog>; Relationships: [] };
       integrations: { Row: IntegrationRecord; Insert: Partial<IntegrationRecord>; Update: Partial<IntegrationRecord>; Relationships: [] };
     };
     Views: Record<string, never>;
@@ -418,6 +419,23 @@ export interface SopDocument {
   created_at?: string;
   updated_at?: string;
   profiles?: Profile;
+}
+
+export interface TimeEntry {
+  id: string; workspace_id: string; user_id: string;
+  task_id?: string | null; project_id?: string | null; description?: string | null;
+  start_time: string; end_time?: string | null;
+  paused_at?: string | null; paused_seconds?: number; duration_seconds?: number | null;
+  entry_type?: 'timer' | 'manual';
+  created_at?: string; updated_at?: string;
+  task_title?: string | null; project_name?: string | null; // repo-enriched, not stored
+}
+
+export interface DailyLog {
+  id: string; workspace_id: string; user_id: string; date: string; // 'YYYY-MM-DD' local
+  sod_goals?: string | null; sod_priorities?: string | null; sod_blockers?: string | null; sod_submitted_at?: string | null;
+  eod_completed?: string | null; eod_pending?: string | null; eod_challenges?: string | null; eod_submitted_at?: string | null;
+  created_at?: string; updated_at?: string;
 }
 
 export interface IntegrationRecord {

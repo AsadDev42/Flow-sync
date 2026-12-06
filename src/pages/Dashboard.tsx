@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useWorkspace, UserRole } from "@/contexts/WorkspaceContext";
 import { db as client } from "@/lib/backend";
 import { db } from "@/lib/db";
+import { dayRange, entryElapsedSeconds, filterEntriesByRange, formatHM, formatHMS, sumEntriesSeconds, weekRange } from "@/lib/time";
 
 // Widget Definitions
 type WidgetId = 'kpis' | 'ai' | 'action_center' | 'my_work' | 'schedule' | 'project_health' | 'team_capacity' | 'recent_activity' | 'recent_files' | 'recent_messages' | 'time_tracker' | 'db_health' | 'reminders';
@@ -116,6 +117,8 @@ export default function Dashboard() {
     messages: [] as any[],
     team: [] as any[],
     timers: [] as any[],
+    timeEntries: [] as any[],
+    capacityTasks: [] as any[],
     reminders: [] as any[],
     kpis: { completedTasks: 0, activeProjects: 0, onlineTeam: 0, hoursTracked: 0 }
   });
@@ -171,6 +174,24 @@ export default function Dashboard() {
             allTasks = allTasksRes.data || [];
         }
 
+        // Real time data (Phase 4e): all workspace entries, plus all
+        // workspace tasks for the capacity widget (data.tasks stays my tasks).
+        const timeEntries = await db.timeEntries.list(activeWorkspace.id).catch(() => [] as any[]);
+        const capacityRes = await client.from('tasks').select('id, assignee_id, status').eq('workspace_id', activeWorkspace.id);
+        const capacityTasks = capacityRes.data || [];
+
+        const myEntries = (timeEntries || []).filter((e: any) => e.user_id === userProfile.id);
+        const week = weekRange(new Date());
+        const myWeekSeconds = sumEntriesSeconds(filterEntriesByRange(myEntries, week.from, week.to));
+        const hoursTracked = Math.round((myWeekSeconds / 3600) * 10) / 10;
+
+        const nameByProfileId = new Map<string, string>(
+          (teamRes.data || []).map((m: any) => [m.profile_id, m.profiles?.name as string])
+        );
+        const openTimers = (timeEntries || [])
+          .filter((e: any) => !e.end_time)
+          .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || 'Team member' }));
+
         setData({
           projects: projectsRes.data || [],
           activity: activityRes.data || [],
@@ -180,12 +201,14 @@ export default function Dashboard() {
           tasks: tasksRes.data || [],
           meetings: meetingsData || [],
           reminders: remindersRes.data || [],
-          timers: [],
+          timers: openTimers,
+          timeEntries: timeEntries || [],
+          capacityTasks,
           kpis: {
             completedTasks: allTasks.filter((t: any) => t.status === 'Completed').length,
             activeProjects: projectsRes.data?.filter(p => p.status === 'Active').length || 0,
             onlineTeam: teamRes.data?.filter((m: any) => m.status === 'Online').length || 0,
-            hoursTracked: 124
+            hoursTracked
           }
         });
       } catch (error) {
@@ -264,23 +287,30 @@ export default function Dashboard() {
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
-      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.tasks} navigate={navigate} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} navigate={navigate} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
       case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
-      case 'time_tracker': return <TimeTrackerWidget timers={data.timers} navigate={navigate} />;
+      case 'time_tracker': {
+        const today = dayRange(new Date());
+        const myTodaySeconds = sumEntriesSeconds(filterEntriesByRange((data.timeEntries || []).filter((e: any) => e.user_id === userProfile?.id), today.from, today.to));
+        return <TimeTrackerWidget timers={data.timers} todaySeconds={myTodaySeconds} navigate={navigate} />;
+      }
       case 'reminders': return <RemindersWidget reminders={data.reminders} navigate={navigate} setReminders={(t: any) => setData(p => ({...p, reminders: typeof t === 'function' ? t(p.reminders) : t}))} />;
       case 'db_health': return <DatabaseHealthPanel />;
       default: return null;
     }
   };
 
+  const currentHour = new Date().getHours();
+  const greeting = currentHour < 12 ? "Good morning" : currentHour < 17 ? "Good afternoon" : "Good evening";
+
   return (
     <div className="space-y-6 pb-24 max-w-[1600px] mx-auto">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
         <div>
           <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">
-            {isEditMode ? "Customize Dashboard" : `Good Morning, ${userProfile?.name?.split(' ')[0] || 'User'} 👋`}
+            {isEditMode ? "Customize Dashboard" : `${greeting}, ${userProfile?.name?.split(' ')[0] || 'User'}`}
           </h1>
           {!isEditMode && (
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
@@ -392,11 +422,11 @@ export default function Dashboard() {
 }
 
 function KPIWidget({ data }: { data: any }) {
-  const kpis = [
-    { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-blue-500", bg: "bg-blue-500/10", trend: "+2 this week" },
-    { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-green-500", bg: "bg-green-500/10", trend: "+14 this week" },
-    { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-purple-500", bg: "bg-purple-500/10", trend: "Active now" },
-    { title: "Hours Tracked", value: data.hoursTracked, icon: Clock, color: "text-orange-500", bg: "bg-orange-500/10", trend: "This week" },
+  const kpis: Array<{ title: string; value: any; icon: any; color: string; bg: string; trend?: string }> = [
+    { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-primary", bg: "bg-primary/10" },
+    { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-secondary-foreground", bg: "bg-secondary" },
+    { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-muted-foreground", bg: "bg-muted" },
+    { title: "Hours Tracked", value: data.hoursTracked, icon: Clock, color: "text-accent-foreground", bg: "bg-accent", trend: "This week" },
   ];
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 h-full">
@@ -406,9 +436,11 @@ function KPIWidget({ data }: { data: any }) {
             <div className={`p-2.5 rounded-xl ${kpi.bg}`}>
               <kpi.icon className={`w-5 h-5 ${kpi.color}`} />
             </div>
-            <span className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" /> {kpi.trend}
-            </span>
+            {kpi.trend && (
+              <span className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <TrendingUp className="w-3 h-3" /> {kpi.trend}
+              </span>
+            )}
           </div>
           <div>
             <h3 className="text-3xl font-bold text-foreground mb-1">{kpi.value}</h3>
@@ -577,9 +609,9 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
 function TeamCapacityWidget({ team, tasks, navigate }: { team: any[], tasks: any[], navigate: any }) {
   const getWorkload = (memberId: string) => {
     const count = tasks.filter(t => t.assignee_id === memberId && t.status !== 'Completed').length;
-    if (count > 10) return { label: 'Overloaded', color: 'bg-red-500', width: '90%' };
-    if (count > 5) return { label: 'At Capacity', color: 'bg-yellow-500', width: '70%' };
-    return { label: 'Available', color: 'bg-green-500', width: '30%' };
+    if (count > 10) return { label: 'Overloaded', color: 'bg-destructive', width: '90%' };
+    if (count > 5) return { label: 'At Capacity', color: 'bg-primary', width: '70%' };
+    return { label: 'Available', color: 'bg-muted-foreground', width: '30%' };
   };
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
@@ -664,13 +696,59 @@ function RecentMessagesWidget({ messages, navigate }: { messages: any[], navigat
   );
 }
 
-function TimeTrackerWidget({ timers, navigate }: { timers: any[], navigate: any }) {
+function TimeTrackerWidget({ timers, todaySeconds, navigate }: { timers: any[], todaySeconds?: number, navigate: any }) {
+  const [, setTick] = useState(0);
+  const hasTimers = !!timers && timers.length > 0;
+  useEffect(() => {
+    if (!hasTimers) return;
+    const id = setInterval(() => setTick(t => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [hasTimers]);
+
+  const now = new Date();
+  const visible = (timers || []).slice(0, 4);
+  const extra = (timers || []).length - visible.length;
+
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between"><h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Clock className="w-4 h-4" /> Active Timers</h2><Button variant="ghost" size="sm" onClick={() => navigate('/reports')} className="text-xs h-8">Reports</Button></div>
-      <div className="flex-1 p-5 flex flex-col items-center justify-center">
-        <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><Button size="sm" onClick={() => navigate('/reports')}>View Reports</Button></div>
+      <div className="p-5 border-b border-border/50 flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Clock className="w-4 h-4" /> Active Timers</h2>
+          {typeof todaySeconds === 'number' && (
+            <p className="text-xs text-muted-foreground mt-1">Today: {formatHM(todaySeconds)}</p>
+          )}
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/time-tracker')} className="text-xs h-8">Open</Button>
       </div>
+      {visible.length === 0 ? (
+        <div className="flex-1 p-5 flex flex-col items-center justify-center">
+          <div className="text-center"><div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-4"><PlayCircle className="w-8 h-8 text-primary ml-1" /></div><p className="text-sm font-medium mb-1">No active timers</p><p className="text-xs text-muted-foreground mb-3">No time is being tracked right now.</p><Button size="sm" onClick={() => navigate('/time-tracker')}>Start tracking</Button></div>
+        </div>
+      ) : (
+        <div className="flex-1 p-5">
+          <div className="space-y-3">
+            {visible.map((timer) => {
+              const name = timer.user_name || 'Team member';
+              const label = timer.task_title || timer.project_name || timer.description || 'Time tracking';
+              return (
+                <div key={timer.id} className="flex items-center gap-3">
+                  <Avatar className="w-8 h-8 shrink-0"><AvatarFallback>{name.substring(0, 2).toUpperCase()}</AvatarFallback></Avatar>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate text-foreground">{name}</p>
+                    <p className="text-xs text-muted-foreground truncate">{label}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-medium text-foreground tabular-nums">{formatHMS(entryElapsedSeconds(timer, now))}</p>
+                    {timer.paused_at && <p className="text-[10px] text-muted-foreground">Paused</p>}
+                  </div>
+                </div>
+              );
+            })}
+            {extra > 0 && <p className="text-xs text-muted-foreground">+{extra} more active {extra === 1 ? 'timer' : 'timers'}</p>}
+          </div>
+          <Button variant="outline" size="sm" className="w-full mt-4" onClick={() => navigate('/reports')}>View Reports</Button>
+        </div>
+      )}
     </Card>
   );
 }
