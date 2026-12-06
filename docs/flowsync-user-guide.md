@@ -59,6 +59,10 @@ For every feature release, record **module**, **who can use it**, **start-to-suc
 - [Detailed A–Z flow checklist](end-to-end-flow-checklist.md)
 - [Role navigation and selected review themes](sidebar-and-workflow-priorities.md)
 
+### Settings
+
+In **Settings**, use the section rail on wide screens or the compact tabs above the content on smaller screens. In **General**, Workspace Details and Branding are separate cards, with **Save Changes** below both. The existing workspace deletion confirmation remains in its own **Danger Zone**. Workspace and Appearance group branding, layout and theme controls; Team Directory and Roles & Permissions keep people and permissions readable; My Profile, Language & Region and Security keep account controls together; Integrations links to the existing hub. All prior sections and links remain.
+
 ### More detail in Tasks and Projects
 
 - **Task Steps:** open a task from Tasks or Board. Add, rename, move, and check off steps; use the progress count for the whole checklist. Steps are not individually assigned subtasks. The browser-local demo is verified; hosted Steps are not yet a staging-certified flow.

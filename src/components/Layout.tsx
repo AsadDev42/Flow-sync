@@ -250,7 +250,7 @@ export default function Layout() {
     ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
     : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
   const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
-    <div key={title} className="mb-1 last:mb-0">
+    <div key={title} className="mb-2 last:mb-0">
       <h4 className="sr-only">{title}</h4>
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
@@ -258,32 +258,34 @@ export default function Layout() {
           const currentParams = new URLSearchParams(location.search);
           const onTeam = location.pathname === "/settings" && currentParams.get("tab") === "team";
           const queryMatches = !search || [...new URLSearchParams(search)].every(([key, value]) => currentParams.get(key) === value);
-          const isActive = location.pathname === path && queryMatches && (path !== "/settings" || !!search || !onTeam);
+          const exactPath = location.pathname === path;
+          const matchesSection = exactPath || (path === "/projects" && location.pathname.startsWith("/projects/"));
+          const isActive = matchesSection && queryMatches && (path !== "/settings" || !!search || !onTeam);
           const link = (
             <Link
               key={item.href}
               to={item.href}
               aria-label={compact ? item.title : undefined}
-              aria-current={isActive ? "page" : undefined}
+              aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
               onClick={() => {
                 setMobileNavOpen(false);
                 if (path === "/projects") {
                   setSelectedProjectId(null);
                 }
               }}
-              className={`group flex items-center min-h-10 rounded-lg py-2 text-sm transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${compact ? "justify-center px-1" : "gap-3 px-3"} ${
+              className={`group relative flex min-h-10 items-center rounded-lg py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${compact ? "justify-center px-1" : "gap-3 px-3"} ${
                 isActive 
-                  ? "active-nav-item bg-primary/10 text-primary font-semibold"
-                  : "text-foreground/70 font-semibold hover:bg-secondary/80 hover:text-foreground"
+                  ? "active-nav-item bg-primary/15 text-primary font-semibold"
+                  : "text-foreground/80 font-medium hover:bg-secondary/70 hover:text-foreground"
               }`}
             >
               <item.icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
-              {!compact && <span className="flex-1">{item.title}</span>}
+              {!compact && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
               {path === "/reminders" && remindersCount > 0 && (
                 <Badge aria-hidden="true" variant="secondary" className={navBadgeClass(compact)}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
               )}
               {isActive && (
-                <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-primary rounded-r-full" />
+                <span aria-hidden="true" className="absolute inset-y-3 left-1 w-0.5 rounded-full bg-primary" />
               )}
             </Link>
           );
@@ -448,7 +450,7 @@ export default function Layout() {
           </Button>
         </div>}
       </div>
-      <ScrollArea className="min-h-0 flex-1 py-4">
+      <ScrollArea className="min-h-0 flex-1 py-3">
         <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
           {navGroups.filter((group) => group.items.length > 0).map((group) => renderNavGroup(group, compact))}
         </nav>

@@ -16,12 +16,20 @@ describe("role-aware sidebar", () => {
     expect(new Set(hrefs)).toEqual(new Set(expected));
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
+  it.each(roles.filter((role) => role !== "Client"))("%s keeps daily work ahead of workspace setup", (role) => {
+    const work = role === "Member" ? ["/tasks?scope=mine", "/projects", "/kanban"] : ["/projects", "/tasks", "/kanban"];
+    expect(flattened(role).map(({ href }) => href)).toEqual([
+      "/dashboard", ...work, "/channels", "/messages", "/calendar", "/reminders",
+      "/sops", "/files", "/video-recording", "/ai", "/time-tracker", "/reports",
+      "/settings?tab=team", "/leave", "/payroll", "/integrations", "/billing", "/settings",
+    ]);
+  });
   it("makes existing personal payslips distinct from admin Payroll", () => {
     expect(flattened("Member").find(({ href }) => href === "/payroll")?.title).toBe("My payslips");
     expect(flattened("Manager").find(({ href }) => href === "/payroll")?.title).toBe("My payslips");
     expect(flattened("Admin").find(({ href }) => href === "/payroll")?.title).toBe("Payroll");
   });
   it("keeps client sidebar scoped to its previous shared routes without a duplicate Inbox shortcut", () => {
-    expect(flattened("Client").map(({ href }) => href)).toEqual(["/projects", "/kanban", "/messages", "/files", "/calendar"]);
+    expect(flattened("Client").map(({ href }) => href)).toEqual(["/projects", "/kanban", "/messages", "/calendar", "/files"]);
   });
 });
