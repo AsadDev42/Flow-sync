@@ -54,6 +54,11 @@ def verify(browser, base, width):
         expect(page.get_by_text("Workspace Details", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Save Changes", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Delete Workspace", exact=True)).to_be_visible()
+        nav.get_by_role("tab", name="Integrations", exact=True).click()
+        expect(page.get_by_role("heading", name="Integrations Hub", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Open Integrations Hub", exact=True).click()
+        expect(page).to_have_url(base + "integrations")
+        expect(page.get_by_role("heading", name="Integrations", exact=True, level=1)).to_be_visible()
         print(f"{width}px: {checks['rows']} aligned tab rows, no clipping, exact route/reload, keyboard and existing controls PASS")
 
 

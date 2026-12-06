@@ -61,7 +61,7 @@ For every feature release, record **module**, **who can use it**, **start-to-suc
 
 ### Settings
 
-In **Settings**, use the section rail on wide screens or the compact tabs above the content on smaller screens. In **General**, Workspace Details and Branding are separate cards, with **Save Changes** below both. The existing workspace deletion confirmation remains in its own **Danger Zone**. All prior sections and links remain.
+In **Settings**, use the section rail on wide screens or the compact tabs above the content on smaller screens. In **General**, Workspace Details and Branding are separate cards, with **Save Changes** below both. The existing workspace deletion confirmation remains in its own **Danger Zone**. Workspace and Appearance group branding, layout and theme controls; Team Directory and Roles & Permissions keep people and permissions readable; My Profile, Language & Region and Security keep account controls together; Integrations links to the existing hub. All prior sections and links remain.
 
 ### More detail in Tasks and Projects
 
