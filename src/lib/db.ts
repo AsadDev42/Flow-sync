@@ -1,3 +1,4 @@
+import { sortTaskSteps } from "./taskSteps";
 import { leaveRequestHandoffPath } from "./leaveRequestHandoff";
 import { backendMode, db as client } from './backend';
 import { isPagesDemo } from './appRouting';
@@ -7,7 +8,7 @@ import { resolveMentionedMembers } from './messageMentions';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
 import { extractStoragePath } from './storagePaths';
-import type { Reminder, ReminderSchedule, TimeEntry, DailyLog, LeaveType, LeaveRequest, LeaveBalance, LeaveBalanceSummary, PayProfile, SalaryComponent, PayrollRun, PayrollItem, PayrollItemLine, Payslip, Advance, SopDocument, Profile, AIConversation, AIMessage, IntegrationRecord, ApiKeyRecord } from './database.types';
+import type { Reminder, ReminderSchedule, Subtask, TimeEntry, DailyLog, LeaveType, LeaveRequest, LeaveBalance, LeaveBalanceSummary, PayProfile, SalaryComponent, PayrollRun, PayrollItem, PayrollItemLine, Payslip, Advance, SopDocument, Profile, AIConversation, AIMessage, IntegrationRecord, ApiKeyRecord } from './database.types';
 import { catalogueById, effectiveStatus, generateSecret, hashSecret, runVerification, type IntegrationDef, type IntegrationStatus, type VerificationOutcome } from './integrations';
 import { entryElapsedSeconds, localDateKey } from './time';
 import { DEFAULT_LEAVE_TYPES, computeBalances, computeLeaveDays, findBlockingOverlap, validateLeaveDates } from './leave';
@@ -493,26 +494,49 @@ export const db = {
     }
   },
 
-  // ── Subtasks ──────────────────────────────────────────────────────────────
+  // ── Subtasks ─────────────────────────────────────────────────────────
   subtasks: {
-    list: async (taskId: string) => {
-      const { data, error } = await client.from('subtasks').select('*').eq('task_id', taskId).order('position', { ascending: true });
+    list: async (taskId: string, workspaceId?: string) => {
+      // Firestore orderBy drops rows without the ordered field. Read all steps
+      // for this task in scope, then sort both newer and historical rows.
+      let query = client.from('subtasks').select('*').eq('task_id', taskId);
+      if (backendMode === 'firebase') {
+        if (!workspaceId) throw new Error("A workspace is required to load steps.");
+        query = query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query;
       if (error) throw error;
-      return data;
+      return sortTaskSteps((data ?? []).filter((row: Subtask) => !workspaceId || !row.workspace_id || row.workspace_id === workspaceId));
     },
     create: async (data: any) => {
       const { data: result, error } = await client.from('subtasks').insert([data]).select().single();
       if (error) throw error;
       return result;
     },
-    update: async (id: string, data: any) => {
-      const { data: result, error } = await client.from('subtasks').update(data).eq('id', id).select();
+    update: async (id: string, taskId: string, data: any, workspaceId?: string) => {
+      let query = client.from('subtasks').update(data).eq('task_id', taskId);
+      if (backendMode === 'firebase') {
+        if (!workspaceId) throw new Error("A workspace is required to update steps.");
+        query = query.eqDocumentId(id).eq('workspace_id', workspaceId);
+      } else {
+        query = query.eq('id', id);
+      }
+      const { data: result, error } = await query.select().maybeSingle();
       if (error) throw error;
-      return result?.[0];
+      if (!result) throw new Error("This step is no longer available.");
+      return result;
     },
-    delete: async (id: string) => {
-      const { error } = await client.from('subtasks').delete().eq('id', id);
+    delete: async (id: string, taskId: string, workspaceId?: string) => {
+      let query = client.from('subtasks').delete().eq('task_id', taskId);
+      if (backendMode === 'firebase') {
+        if (!workspaceId) throw new Error("A workspace is required to delete steps.");
+        query = query.eqDocumentId(id).eq('workspace_id', workspaceId);
+      } else {
+        query = query.eq('id', id);
+      }
+      const { error, count } = await query;
       if (error) throw error;
+      if (count === 0) throw new Error("This step is no longer available.");
     }
   },
 

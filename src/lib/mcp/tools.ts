@@ -1,3 +1,4 @@
+import { nextTaskStepPosition, sortTaskSteps, taskStepCompletionPatch } from "../taskSteps";
 import { z } from "zod";
 import { nextDueDate } from "../recurrence";
 import {
@@ -635,7 +636,7 @@ export const FLOWSYNC_MCP_TOOLS: McpToolDefinition[] = [
     mode: "read",
     inputSchema: { task_id: z.string().min(1) },
     sampleArgs: { task_id: "task_01" },
-    handler: async (args, ctx) => unwrap<any[]>(await ctx.client.from("subtasks").select("*").eq("task_id", args.task_id).order("position", { ascending: true })) ?? [],
+    handler: async (args, ctx) => sortTaskSteps(unwrap<any[]>(await ctx.client.from("subtasks").select("*").eq("task_id", args.task_id)) ?? []),
   },
   {
     name: "create_subtask",
@@ -651,14 +652,13 @@ export const FLOWSYNC_MCP_TOOLS: McpToolDefinition[] = [
     },
     sampleArgs: { task_id: "task_01", title: "Write unit tests" },
     handler: async (args, ctx) => {
-      const existing = unwrap<any[]>(await ctx.client.from("subtasks").select("id").eq("task_id", args.task_id)) ?? [];
+      const existing = unwrap<any[]>(await ctx.client.from("subtasks").select("id, position").eq("task_id", args.task_id)) ?? [];
       return createInTable(ctx.client, "subtasks", {
         task_id: args.task_id,
         workspace_id: resolveWs(args, ctx),
         title: args.title,
-        is_completed: args.is_completed ?? false,
-        is_done: args.is_completed ?? false,
-        position: existing.length,
+        ...taskStepCompletionPatch(args.is_completed ?? false),
+        position: nextTaskStepPosition(existing),
       });
     },
   },
@@ -676,7 +676,7 @@ export const FLOWSYNC_MCP_TOOLS: McpToolDefinition[] = [
     sampleArgs: { subtask_id: "sub_example", is_completed: true },
     handler: async (args, ctx) => {
       const patch = cleanPatch(args, ["title", "is_completed"]);
-      if (args.is_completed !== undefined) patch.is_done = args.is_completed;
+      if (args.is_completed !== undefined) Object.assign(patch, taskStepCompletionPatch(args.is_completed));
       return updateById(ctx.client, "subtasks", args.subtask_id, patch);
     },
   },

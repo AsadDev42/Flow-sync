@@ -204,7 +204,10 @@ export interface TaskAttachment {
 export interface Subtask {
   id: string;
   task_id: string;
+  workspace_id?: string;
   title: string;
+  completed?: boolean;
+  is_completed?: boolean;
   is_done?: boolean;
   position?: number;
   created_at?: string;

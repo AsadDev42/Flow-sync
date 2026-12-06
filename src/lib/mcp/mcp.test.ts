@@ -57,6 +57,10 @@ describe("Flow-sync MCP tool suite", () => {
 
     const sub = await run("create_subtask", { task_id: task.data.id, title: "Run Vitest" });
     expect(sub.ok).toBe(true);
+    expect(sub.data).toMatchObject({ completed: false, is_completed: false, is_done: false });
+    const updatedSub = await run("update_subtask", { subtask_id: sub.data.id, is_completed: true });
+    expect(updatedSub.ok).toBe(true);
+    expect(updatedSub.data).toMatchObject({ completed: true, is_completed: true, is_done: true });
     const comment = await run("add_task_comment", { task_id: task.data.id, content: "Verified via test" });
     expect(comment.ok).toBe(true);
 

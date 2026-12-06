@@ -1,3 +1,7 @@
+import { TaskCustomFields } from "@/components/TaskCustomFields";
+import { TaskSteps } from "@/components/TaskSteps";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { taskAccess } from "@/lib/taskAccess";
 import { TaskDependencies } from "@/components/TaskDependencies";
 import { backendMode } from "@/lib/backend";
 import { TaskMessageSource } from "@/components/TaskMessageSource";
@@ -7,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { ArrowRight, CheckSquare, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
+import { ArrowRight, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { db } from "@/lib/db";
 import { uploadFile, deleteFile, downloadFileBlob } from "@/lib/storage";
@@ -48,11 +52,10 @@ export function TaskDetailSheet({
   activeWorkspace,
   userProfile,
 }: TaskDetailSheetProps) {
-  const [subtasks, setSubtasks] = useState<any[]>([]);
+  const { userRole, rolePermissions } = useWorkspace();
   const [comments, setComments] = useState<any[]>([]);
   const [activities, setActivities] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
-  const [newSubtask, setNewSubtask] = useState("");
   const [newComment, setNewComment] = useState("");
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [mobilePane, setMobilePane] = useState<"details" | "activity">("details");
@@ -109,14 +112,12 @@ export function TaskDetailSheet({
 
   const loadDetails = useCallback(async (taskId: string) => {
     const results = await Promise.allSettled([
-      db.subtasks.list(taskId),
       db.taskComments.list(taskId),
       db.taskAttachments.list(taskId),
       db.activity.listForEntity(taskId),
     ]);
     if (taskIdRef.current !== taskId) return;
-    const [sub, com, att, act] = results;
-    if (sub.status === "fulfilled") setSubtasks(sub.value || []);
+    const [com, att, act] = results;
     if (com.status === "fulfilled") setComments(com.value || []);
     if (att.status === "fulfilled") setAttachments(att.value || []);
     if (act.status === "fulfilled") setActivities(act.value || []);
@@ -130,8 +131,6 @@ export function TaskDetailSheet({
     if (task?.id) {
       setMobilePane("details");
       setNewComment("");
-      setNewSubtask("");
-      setSubtasks([]);
       setComments([]);
       setAttachments([]);
       setActivities([]);
@@ -237,65 +236,6 @@ export function TaskDetailSheet({
     } finally {
       stageBusy.current = false;
       setChangingStage(false);
-    }
-  };
-
-  // ── Subtasks ────────────────────────────────────────────────────────────
-  const handleAddSubtask = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter" || !newSubtask.trim()) return;
-    const title = newSubtask.trim();
-    try {
-      const data: any = await db.subtasks.create({
-        task_id: task.id,
-        workspace_id: workspaceId,
-        title,
-      });
-      const row = Array.isArray(data) ? data[0] : data;
-      if (row) setSubtasks((prev) => [...prev, row]);
-      setNewSubtask("");
-      logActivity(`Added subtask: ${title}`, {});
-      refreshActivity();
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to add subtask");
-    }
-  };
-
-  const addSubtaskByTitle = async (title: string) => {
-    const data: any = await db.subtasks.create({
-      task_id: task.id,
-      workspace_id: workspaceId,
-      title,
-    });
-    const row = Array.isArray(data) ? data[0] : data;
-    if (row) setSubtasks((prev) => [...prev, row]);
-    return row;
-  };
-
-  const handleToggleSubtask = async (id: string, completed: boolean) => {
-    const previous = subtasks;
-    setSubtasks((prev) => prev.map((s) => (s.id === id ? { ...s, completed } : s)));
-    try {
-      await db.subtasks.update(id, { completed });
-      const st = subtasks.find((s) => s.id === id);
-      if (st) {
-        logActivity(`Marked subtask "${st.title}" as ${completed ? "completed" : "incomplete"}`, {});
-        refreshActivity();
-      }
-    } catch (err: any) {
-      setSubtasks(previous);
-      toast.error(err?.message || "Failed to update subtask");
-    }
-  };
-
-  const handleDeleteSubtask = async (id: string) => {
-    const previous = subtasks;
-    setSubtasks((prev) => prev.filter((s) => s.id !== id));
-    try {
-      await db.subtasks.delete(id);
-      toast.success("Subtask deleted");
-    } catch (err: any) {
-      setSubtasks(previous);
-      toast.error(err?.message || "Failed to delete subtask");
     }
   };
 
@@ -593,52 +533,22 @@ export function TaskDetailSheet({
                 />
               </div>
 
-              <div className="space-y-3">
-                <h3 className="text-sm font-medium text-foreground flex items-center justify-between">
-                  <span className="flex items-center gap-2"><CheckSquare className="w-4 h-4 text-muted-foreground" /> Subtasks</span>
-                  <Button variant="ghost" size="sm" className="h-6 text-xs text-primary hover:text-primary hover:bg-primary/10 px-2" onClick={async () => {
-                    try {
-                      toast.info("Generating subtasks...");
-                      const { generateAIResponse } = await import("@/lib/ai");
-                      const res = await generateAIResponse(`Generate 3-5 subtask titles for the task "${localTask.title}". Return ONLY a JSON array of strings, no markdown formatting, no backticks.`, workspaceId || "");
-                      const subtaskTitles = JSON.parse(res.replace(/```json/g, "").replace(/```/g, ""));
-                      for (const st of subtaskTitles) {
-                        await addSubtaskByTitle(st);
-                      }
-                      toast.success("Subtasks added by AI");
-                    } catch (e: any) { toast.error(e?.message || "AI generation failed"); }
-                  }}><Sparkles className="w-3 h-3 mr-1" /> Auto-Generate</Button>
-                </h3>
-                <div className="space-y-2">
-                  {subtasks.map((st) => (
-                    <div key={st.id} className="flex items-center gap-2 group">
-                      <input
-                        type="checkbox"
-                        checked={!!st.completed}
-                        onChange={(e) => handleToggleSubtask(st.id, e.target.checked)}
-                        className="rounded border-border text-primary focus:ring-primary bg-background"
-                      />
-                      <span className={`flex-1 text-sm ${st.completed ? "line-through text-muted-foreground" : "text-foreground"}`}>
-                        {st.title}
-                      </span>
-                      <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive" onClick={() => handleDeleteSubtask(st.id)}>
-                        <Trash className="w-3 h-3" />
-                      </Button>
-                    </div>
-                  ))}
-                  <div className="flex items-center gap-2">
-                    <input type="checkbox" disabled className="rounded border-border text-primary focus:ring-primary bg-background opacity-50" />
-                    <input
-                      type="text"
-                      value={newSubtask}
-                      onChange={(e) => setNewSubtask(e.target.value)}
-                      onKeyDown={handleAddSubtask}
-                      placeholder="Add a subtask and press Enter..."
-                      className="flex-1 bg-transparent border-none text-sm focus:outline-none text-foreground"
-                    />
-                  </div>
-                </div>
-              </div>
+              <TaskSteps
+                key={task.id}
+                taskId={task.id}
+                taskTitle={localTask.title || task.title}
+                workspaceId={workspaceId}
+                editable={!!userProfile?.id && workspaceId === activeWorkspace?.id && taskAccess(userRole, rolePermissions[userRole]).edit}
+                allowAI={userRole === "Owner" || userRole === "Super Admin" || !!rolePermissions[userRole]?.["Access AI Assistant"]}
+                onActivity={(action) => { logActivity(action); void refreshActivity(); }}
+              />
+
+              {workspaceId && workspaceId === activeWorkspace?.id && task.project_id && (
+                <TaskCustomFields
+                  workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
+                  role={userRole} canEditTask={taskAccess(userRole, rolePermissions[userRole]).edit}
+                />
+              )}
 
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-foreground flex items-center gap-2">

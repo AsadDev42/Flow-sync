@@ -5,7 +5,7 @@ import { taskAccess } from "@/lib/taskAccess";
 import { isProjectVisible as canOpenProject } from "@/lib/projectAccess";
 import { backendMode } from "@/lib/backend";
 import { isProjectVisible } from "@/lib/projectVisibility";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { addTaskTemplateNotes, taskTemplates } from "@/lib/taskTemplates";
 import { taskStage } from "@/lib/taskWorkflow";
 import { isOverdueTask as isOverdue, matchesTaskDueFilter, taskDateLocal, taskDueFilters, type TaskDueFilter } from "@/lib/taskStatus";
@@ -79,6 +79,7 @@ export default function Tasks() {
   const reduceMotion = useReducedMotion();
   const { activeWorkspace, userProfile, userRole, rolePermissions, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const scope = params.get("scope") || "all";
   const [preferredLayout, setPreferredLayout] = useState(readTaskLayout);
   const linkedLayout = params.get("view");
@@ -109,10 +110,13 @@ export default function Tasks() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<any>(null);
+  const [loadedCreationScope, setLoadedCreationScope] = useState<string | null>(null);
   const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<string | null>(null);
   const activeWorkspaceId = activeWorkspace?.id;
-  const workspaceRef = useRef(activeWorkspaceId);
-  workspaceRef.current = activeWorkspaceId;
+  const requestAccess = taskAccess(userRole, rolePermissions[userRole]);
+  const creationScope = JSON.stringify([activeWorkspaceId, userProfile?.id, userRole, requestAccess.create, requestAccess.viewAll]);
+  const currentCreationScope = useRef(creationScope);
+  currentCreationScope.current = creationScope;
   const linkedTaskId = params.get("task");
   const selectedTask = loadedWorkspaceId === activeWorkspaceId && linkedTaskId
     ? tasks.find((task) => task.id === linkedTaskId && (projectFilter === "All" || projectFilter === task.project_id))
@@ -178,21 +182,22 @@ export default function Tasks() {
         db.tasks.listWorkspaceTasks(activeWorkspace.id),
         db.projects.list(activeWorkspace.id),
       ]);
-      if (workspaceRef.current !== activeWorkspace.id) return;
+      if (currentCreationScope.current !== creationScope) return;
       const visibleProjects = (projectData ?? []).filter((item: any) => isProjectVisible(userRole, userProfile?.id, item));
       const visibleIds = new Set(visibleProjects.map((item: any) => item.id));
       setTasks((taskData ?? []).filter((item: any) => userRole !== "Client" || visibleIds.has(item.project_id)));
       setProjects(visibleProjects);
       setLoadedWorkspaceId(activeWorkspace.id);
+      setLoadedCreationScope(creationScope);
     } catch (err: any) {
-      if (workspaceRef.current !== activeWorkspace.id) return;
+      if (currentCreationScope.current !== creationScope) return;
       const message = err?.message || "Failed to load tasks";
       setLoadError(message);
       toast.error(message);
     } finally {
-      if (workspaceRef.current === activeWorkspace.id) setLoading(false);
+      if (currentCreationScope.current === creationScope) setLoading(false);
     }
-  }, [activeWorkspace?.id, userRole, userProfile?.id]);
+  }, [activeWorkspace?.id, userRole, userProfile?.id, creationScope]);
 
   useEffect(() => {
     loadTasks();
@@ -201,6 +206,18 @@ export default function Tasks() {
   // ── Create ──────────────────────────────────────────────────────────────
   const [isAddOpen, setIsAddOpen] = useState(false);
   const linkedCreate = params.get("new") === "1";
+  const assignedProjects = tasks.filter(task => task.assignee_id === userProfile?.id).map(task => task.project_id);
+  const requestProjects = projects.filter(project => !project.is_archived &&
+    !!project.id && canOpenProject(project, userProfile.id, requestAccess.viewAll, assignedProjects));
+  const projectOrigin = params.get("from") === "project";
+  const creationReady = !loading && !loadError && loadedCreationScope === creationScope;
+  const activeProject = creationReady ? requestProjects.find((p) => p.id === projectFilter) : undefined;
+  const scopedCreate = linkedCreate && projectOrigin;
+  const eligibleToCreate = creationReady && requestAccess.create && !!userProfile?.id;
+  const projectReturn = requestAccess.create && activeProject
+    ? `/projects/${encodeURIComponent(activeProject.id)}?tab=tasks`
+    : "/projects";
+  const formOpen = eligibleToCreate && (isAddOpen || (linkedCreate && (!projectOrigin || !!activeProject)));
   const clearLinkedCreate = () => {
     if (!linkedCreate) return;
     setParams((previous) => {
@@ -223,24 +240,41 @@ export default function Tasks() {
     tags: "",
   });
 
+  const directCreateScope = scopedCreate && eligibleToCreate ? activeProject?.id : undefined;
+  useEffect(() => {
+    if (!linkedCreate || !eligibleToCreate) return;
+    if (scopedCreate && !directCreateScope) return;
+    setNewTask((draft) => ({
+      ...draft,
+      project: directCreateScope || activeProject?.id || draft.project,
+      assignee: directCreateScope ? userProfile.id : draft.assignee,
+    }));
+  }, [linkedCreate, eligibleToCreate, scopedCreate, directCreateScope, activeProject?.id, userProfile.id]);
+
   const hasTemplateNotes = !!taskTemplate && newTask.description.includes(taskTemplate.notes);
 
   const openTaskForm = (open: boolean) => {
     if (creating) return;
-    if (open && projectFilter !== "All" && projects.some((project) => project.id === projectFilter)) {
+    if (open && !eligibleToCreate) return;
+    if (open && activeProject) {
       setNewTask((draft) => ({ ...draft, project: projectFilter }));
+    }
+    if (!open && scopedCreate) {
+      navigate(projectReturn, { replace: true });
+      return;
     }
     if (!open) clearLinkedCreate();
     setIsAddOpen(open);
   };
 
   const handleAddTask = async () => {
-    if (creating) return;
+    if (creating || !eligibleToCreate) return;
     if (!newTask.title.trim()) {
       toast.error("Please enter a task title");
       return;
     }
-    if (!newTask.project) {
+    const createProjectId = scopedCreate ? directCreateScope : newTask.project;
+    if (!createProjectId || !requestProjects.some((p) => p.id === createProjectId)) {
       toast.error("Please select a project. If you don't have any projects, create one first.");
       return;
     }
@@ -250,13 +284,26 @@ export default function Tasks() {
     }
     setCreating(true);
     try {
+      // Recheck project scope on submit. A project may have been archived,
+      // removed, or unassigned while the create dialog was already open.
+      const teamProjects = await db.projects.list(activeWorkspace.id);
+      const target = teamProjects?.find((p) => p.id === createProjectId && p.workspace_id === activeWorkspace.id);
+      let assigned = assignedProjects;
+      if (!requestAccess.viewAll && target && !canOpenProject(target, userProfile.id, false)) {
+        assigned = ((await db.tasks.list(createProjectId)) ?? []).filter((task) => task.assignee_id === userProfile.id).map((task) => task.project_id);
+      }
+      if (currentCreationScope.current !== creationScope) return;
+      if (!target || target.is_archived || !canOpenProject(target, userProfile.id, requestAccess.viewAll, assigned)) {
+        toast.error("This project is no longer available for new tasks.");
+        return;
+      }
       const tags = newTask.tags
         .split(",")
         .map((t) => t.trim())
         .filter(Boolean);
       const created: any = await db.tasks.create({
         workspace_id: activeWorkspace.id,
-        project_id: newTask.project,
+        project_id: createProjectId,
         title: newTask.title.trim(),
         description: newTask.description || null,
         status: newTask.status,
@@ -265,7 +312,8 @@ export default function Tasks() {
         due_date: newTask.due || null,
         tags,
       });
-      const project = projects.find((p) => p.id === newTask.project);
+      if (currentCreationScope.current !== creationScope) return;
+      const project = target;
       const assignee = teamMembers.find((m) => m.id === newTask.assignee);
       setTasks((prev) => [
         {
@@ -276,7 +324,11 @@ export default function Tasks() {
         ...prev,
       ]);
       setIsAddOpen(false);
-      clearLinkedCreate();
+      if (scopedCreate && created?.id) {
+        setParams(new URLSearchParams({ project: createProjectId, task: created.id, from: "project" }), { replace: true });
+      } else {
+        clearLinkedCreate();
+      }
       setTaskTemplateId("");
       setNewTask({ title: "", project: "", status: "To Do", priority: "Medium", due: "", description: "", assignee: "", tags: "" });
       toast.success("Task created successfully");
@@ -378,10 +430,6 @@ export default function Tasks() {
     profiles: { name: m.name, email: m.email },
   }));
 
-  const requestAccess = taskAccess(userRole, rolePermissions[userRole]);
-  const assignedProjects = tasks.filter(task => task.assignee_id === userProfile?.id).map(task => task.project_id);
-  const requestProjects = projects.filter(project => !project.is_archived &&
-    !!project.id && canOpenProject(project, userProfile.id, requestAccess.viewAll, assignedProjects));
   const shownTaskCount = Math.min(filteredTasks.length, visibleTaskLimit);
   const projectName = projects.find((project) => project.id === projectFilter)?.name;
   const reviewCount = tasks.filter((task) => taskStage(task.status) === "In Review" && (projectFilter === "All" || task.project_id === projectFilter)).length;
@@ -405,16 +453,16 @@ export default function Tasks() {
               <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{scope === "mine" || scope === "overdue" ? "My Tasks" : "Tasks"}</h1>
               {projectName && <p className="truncate text-xs font-medium text-muted-foreground sm:text-sm">{projectName}</p>}
             </div>
-          <Dialog open={isAddOpen || linkedCreate} onOpenChange={openTaskForm}>
+          <Dialog open={formOpen} onOpenChange={openTaskForm}>
             <DialogTrigger asChild>
-              <Button className="shrink-0 rounded-full" aria-label="New Task">
+              <Button className="shrink-0 rounded-full" aria-label="New Task" disabled={!eligibleToCreate || scopedCreate}>
                 <Plus className="mr-1 h-4 w-4" /> New task
               </Button>
             </DialogTrigger>
             <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 text-foreground sm:p-6">
               <DialogHeader>
                 <DialogTitle className="text-xl font-semibold text-foreground">Create New Task</DialogTitle>
-                <DialogDescription>Give the task a name and pick a project.</DialogDescription>
+                <DialogDescription>{directCreateScope ? `Add a task to ${activeProject?.name}.` : "Give the task a name and pick a project."}</DialogDescription>
               </DialogHeader>
               <form onSubmit={(event) => { event.preventDefault(); void handleAddTask(); }}>
                 <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:gap-5">
@@ -449,9 +497,9 @@ export default function Tasks() {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="task-project">Project <span className="text-destructive">*</span></Label>
-                    <select id="task-project" value={newTask.project} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
+                    <select id="task-project" value={directCreateScope || newTask.project} disabled={scopedCreate} onChange={(e) => setNewTask({ ...newTask, project: e.target.value })} className={`${selectClass} w-full`}>
                       <option value="">Select a project...</option>
-                      {projects.map((p) => (
+                      {requestProjects.map((p) => (
                         <option key={p.id} value={p.id}>{p.name}</option>
                       ))}
                     </select>
@@ -504,6 +552,15 @@ export default function Tasks() {
             </DialogContent>
           </Dialog>
           </div>
+          {projectOrigin && !linkedCreate && activeProject && (
+            <Button variant="link" className="h-auto px-0" asChild><Link to={projectReturn}>Back to project</Link></Button>
+          )}
+          {linkedCreate && !loading && !loadError && (!eligibleToCreate || (scopedCreate && !activeProject)) && (
+            <div role="alert" className="mt-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+              This project is unavailable for creating tasks.{" "}
+              <Link className="font-medium underline" to="/projects">Back to projects</Link>
+            </div>
+          )}
           <p className="mt-2 hidden text-sm text-muted-foreground sm:block">{scope === "review" ? "Open work waiting for feedback or sign-off." : "See what’s assigned, move work forward, and find what needs review."}</p>
           <div className="mt-3 grid grid-cols-2 gap-1.5 min-[620px]:flex min-[620px]:flex-wrap" aria-label="Task views">
             {[["all", "All tasks"], ["mine", "Assigned to me"], ["overdue", "My overdue"], ["review", "Review queue"]].map(([value, label]) => (
