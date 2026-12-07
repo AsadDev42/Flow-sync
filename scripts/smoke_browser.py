@@ -42,8 +42,8 @@ def notifications_from_header(browser, base, width):
         nav = page.get_by_role("navigation", name="Workspace pages")
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        expect(nav.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
-        expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
+        expect(nav.get_by_role("link", name="Overview", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Updates", exact=True)).to_have_count(1)
         if width < 1024:
             page.keyboard.press("Escape")
             expect(nav).to_be_hidden()
@@ -52,7 +52,7 @@ def notifications_from_header(browser, base, width):
         page.get_by_role("button", name="View All Notifications", exact=True).click()
         expect(page).to_have_url(base + "notifications")
         expect(page.get_by_role("heading", name="Notifications", exact=True, level=1)).to_be_visible()
-        print(f"{width}px: contextual desktop Inbox and header Notifications verified", flush=True)
+        print(f"{width}px: contextual desktop Updates and header Notifications verified", flush=True)
 
 
 def main():

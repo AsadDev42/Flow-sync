@@ -28,7 +28,7 @@ def check_browser(page, base, width):
     expect(page.get_by_role("heading", level=1)).to_be_visible()
     if width >= 1024:
         areas = page.get_by_role("navigation", name="Workspace areas")
-        page.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Projects", exact=True).click()
+        page.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Project hub", exact=True).click()
         expect(page).to_have_url(re.compile(r"#/projects$"))
         page.reload()
         expect(areas.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
@@ -41,7 +41,7 @@ def check_browser(page, base, width):
         menu.click()
         nav = page.get_by_role("dialog", name="Workspace navigation")
         expect(nav.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
-        nav.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Projects", exact=True).click()
+        nav.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Project hub", exact=True).click()
         expect(nav).to_be_hidden()
         expect(page).to_have_url(re.compile(r"#/projects$"))
 
