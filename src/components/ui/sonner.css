@@ -1,11 +1,9 @@
-/* Confirmation copy shouldn't trap a tap on the page underneath it.
-   On narrow screens, keep actual toast controls clickable. */
-@media (max-width: 600px) {
-  .toaster [data-sonner-toast][data-type="success"] {
-    pointer-events: none;
-  }
+/* Confirmation/progress copy must not trap a click, tap, or hover on the
+   control underneath. Keep real controls interactive on every viewport. */
+.toaster [data-sonner-toast]:is([data-type="success"], [data-type="info"]) {
+  pointer-events: none;
+}
 
-  .toaster [data-sonner-toast][data-type="success"][data-visible="true"] :is(button, a[href], [role="button"]) {
-    pointer-events: auto;
-  }
+.toaster [data-sonner-toast][data-visible="true"]:is([data-type="success"], [data-type="info"]) :is(button, a[href], [role="button"]) {
+  pointer-events: auto;
 }
