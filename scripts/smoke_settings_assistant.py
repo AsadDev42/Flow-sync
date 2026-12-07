@@ -74,6 +74,7 @@ def settings(page, base):
     expect(invite.get_by_role("alert")).to_have_text("This email already has a workspace member or invitation.")
     invite.get_by_role("button", name="Close", exact=True).click()
     page.get_by_role("button", name="Manage QA Team Member Edited", exact=True).click()
+    expect(page.get_by_role("menuitem", name="Cancel Invitation", exact=True)).to_have_count(0)
     page.get_by_role("menuitem", name="Revoke Invitation", exact=True).click()
     page.get_by_role("button", name="Revoke Invitation", exact=True).click()
     expect(page.get_by_text("No members match this search.", exact=True)).to_be_visible()

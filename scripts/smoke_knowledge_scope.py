@@ -40,6 +40,25 @@ def check(page, base):
     page.get_by_role("button", name="All Files", exact=True).press("Enter")
     page.get_by_role("button", name="List view").press("Enter")
     expect(page.get_by_role("button", name="List view")).to_have_attribute("aria-pressed", "true")
+    title = page.get_by_role("button", name="Preview FlowSync_Roadmap_2026.pdf")
+    expect(title).to_be_visible()
+    if page.viewport_size["width"] < 768:
+        assert title.bounding_box()["width"] >= 135, "file title is squeezed into an unreadable column"
+    title.click()
+    expect(page.get_by_role("dialog", name="FlowSync_Roadmap_2026.pdf")).to_be_visible()
+    page.get_by_role("dialog").get_by_role("button", name="Close").click()
+    title.press("Enter")
+    expect(page.get_by_role("dialog", name="FlowSync_Roadmap_2026.pdf")).to_be_visible()
+    page.get_by_role("dialog").get_by_role("button", name="Close").press("Enter")
+    # Both mobile and grid users have a direction toggle; observe actual list order.
+    sort = page.get_by_role("combobox", name="Sort files by")
+    sort.click()
+    page.get_by_role("option", name="Name", exact=True).click()
+    page.get_by_role("button", name="Change file sort to ascending").click()
+    expect(page.get_by_role("button", name="Change file sort to descending")).to_be_visible()
+    expect(page.get_by_role("button", name="Preview", exact=False).first).to_have_accessible_name("Preview FlowSync_Roadmap_2026.pdf")
+    page.get_by_role("button", name="Change file sort to descending").click()
+    expect(page.get_by_role("button", name="Preview", exact=False).first).to_have_accessible_name("Preview Platform_Architecture_Diagram.png")
     folder.press("Space")
     expect(page.get_by_role("heading", name="This folder is empty")).to_be_visible()
     page.goto(base + "files?file=file_01")
@@ -64,7 +83,23 @@ def check(page, base):
     expect(page.get_by_text("No documents match these filters.")).to_be_visible()
     page.get_by_role("button", name="Clear filters").press("Enter")
     expect(page.get_by_text("Sample SOP", exact=True)).to_be_visible()
-    page.goto(base + "sops/sample-sop")
+    read_sop = page.get_by_role("button", name="Read Sample SOP", exact=True)
+    actions = page.get_by_role("button", name="Actions for Sample SOP")
+    expect(actions).to_have_count(1)
+    assert not actions.evaluate("button => button.parentElement.closest('[role=button], button')"), "nested SOP action button"
+    actions.click()
+    expect(page.get_by_role("menuitem", name="Read", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    actions.click()
+    page.get_by_role("menuitem", name="Delete", exact=True).click()
+    page.get_by_role("alertdialog").get_by_role("button", name="Cancel").click()
+    # A modal menu competing with the confirmation dialog can leave pointer events disabled
+    # after Cancel. Require a real follow-up mouse click (not force-click or keyboard).
+    actions.click()
+    expect(page.get_by_role("menuitem", name="Read", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    read_sop.press("Enter")
+    expect(page).to_have_url(base + "sops/sample-sop")
     expect(page.get_by_role("heading", name="Sample SOP", exact=True)).to_be_visible()
     page.goto(base + "sops/other-sop")
     expect(page.get_by_role("heading", name="SOP not found", exact=True)).to_be_visible()
@@ -125,7 +160,7 @@ def main():
     try:
         with sync_playwright() as play:
             browser = play.chromium.launch(executable_path=args.chromium)
-            for width in (390, 1440):
+            for width in (320, 390, 1440):
                 page = browser.new_page(viewport={"width": width, "height": 850}, reduced_motion="reduce")
                 page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(host) else route.abort())
                 try:

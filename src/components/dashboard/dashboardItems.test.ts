@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openAssignmentsByMember, projectsNeedingAttention } from "./dashboardItems";
+import { dashboardProjectProgress, openAssignmentsByMember, projectsNeedingAttention } from "./dashboardItems";
 
 describe("dashboard data with actionable labels", () => {
   it("only calls out actual blockers and preserves date-only deadlines until the day ends", () => {
@@ -26,4 +26,18 @@ describe("dashboard data with actionable labels", () => {
       { assignee_id: null, status: "To Do" },
     ])]).toEqual([["a", 1], ["b", 2]]);
   });
+});
+
+it("uses done tasks from the exact project and ignores archived and unrelated rows", () => {
+  expect([...dashboardProjectProgress(["atlas", "empty"], [
+    { project_id: "atlas", status: "DONE" },
+    { project_id: "atlas", status: "In progress" },
+    { project_id: "atlas", status: "To do" },
+    { project_id: "atlas", status: "Done", is_archived: true },
+    { project_id: "other", status: "Done" },
+    { status: "Done" },
+  ])]).toEqual([
+    ["atlas", { done: 1, total: 3, percent: 33 }],
+    ["empty", { done: 0, total: 0, percent: 0 }],
+  ]);
 });

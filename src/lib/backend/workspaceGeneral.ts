@@ -1,6 +1,7 @@
-/** Explicit General Settings save values; not the live Appearance controls. */
+/** Explicit Workspace settings save values. Appearance never changes the workspace name. */
 export interface WorkspaceGeneralValues {
-  name: string;
+  name?: string;
+  appearance?: Record<string, string>;
   brandColor: string;
   accentColor: string;
   color: string;

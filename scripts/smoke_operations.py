@@ -246,6 +246,37 @@ def demo_payroll(page, base):
         expect(page.get_by_role("button", name=re.compile(re.escape(period)))).to_have_count(0)
 
 
+def demo_advance(page, base):
+    open_demo(page, base, "payroll")
+    page.get_by_role("tab", name="Advances", exact=True).click()
+    page.get_by_role("button", name="Record advance", exact=True).click()
+    form = page.get_by_role("dialog", name="Record advance", exact=True)
+    expect(form.get_by_label("Date", exact=True)).to_be_visible()
+    form.get_by_role("combobox", name="Team member", exact=True).click()
+    page.get_by_role("option").first.click()
+    form.get_by_role("spinbutton", name="Amount", exact=True).fill("20000")
+    form.get_by_role("textbox", name="Reason (optional)", exact=True).fill("Fictional equipment advance")
+    form.get_by_role("button", name="Record advance", exact=True).click()
+    row = page.get_by_role("row").filter(has_text="Fictional equipment advance")
+    expect(row).to_contain_text("Recorded")
+    row.get_by_role("button", name="Record recovery", exact=True).click()
+    recovery = page.get_by_role("dialog", name="Record recovery", exact=True)
+    recovery.get_by_role("spinbutton", name="Recovered amount", exact=True).fill("5000")
+    recovery.get_by_role("button", name="Record recovery", exact=True).click()
+    expect(row).to_contain_text("15,000")
+    row.get_by_role("button", name="Cancel", exact=True).click()
+    confirm = page.get_by_role("alertdialog", name="Cancel this advance?", exact=True)
+    confirm.get_by_role("button", name="Keep advance", exact=True).click()
+    expect(row).to_contain_text("Recorded")
+    row.get_by_role("button", name="Cancel", exact=True).click()
+    confirm.get_by_role("button", name="Cancel advance", exact=True).click()
+    expect(row).to_contain_text("Cancelled")
+    page.reload()
+    page.get_by_role("tab", name="Advances", exact=True).click()
+    expect(row).to_contain_text("Cancelled")
+    expect(row).to_contain_text("5,000")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
@@ -268,7 +299,7 @@ def main():
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     try:
-                        for flow in (time_to_report, manual_history_and_duration, requested_leave, demo_payroll):
+                        for flow in (time_to_report, manual_history_and_duration, requested_leave, demo_payroll, demo_advance):
                             flow(page, base)
                             assert not errors, errors
                             assert page.evaluate("document.documentElement.scrollWidth === innerWidth")

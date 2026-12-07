@@ -123,7 +123,7 @@ export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, 
   const oldRows = tables.workspace_settings.filter(row => row.workspace_id === workspaceId);
   const previousSettings = Object.assign({}, ...oldRows.map(row => workspaceSettingsRecord(row.settings)));
   const latestRow = oldRows.at(-1);
-  tables.workspaces = tables.workspaces.map(row => row.id === workspaceId ? { ...row, name } : row);
+  if (name !== undefined) tables.workspaces = tables.workspaces.map(row => row.id === workspaceId ? { ...row, name } : row);
   tables.workspace_settings = tables.workspace_settings
     .filter(row => row.workspace_id !== workspaceId)
     .concat({ ...latestRow, id: latestRow?.id ?? workspaceId, workspace_id: workspaceId, settings: { ...previousSettings, ...settings } });
