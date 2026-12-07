@@ -1317,7 +1317,7 @@ function WorkspaceSettings() {
               <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Default workspace theme</Label>
-                  <Select value={appearance.themeMode || 'system'} onValueChange={(val) => setAppearance({ themeMode: val as "light" | "dark" | "system" })}>
+                  <Select value={appearance.themeMode || 'light'} onValueChange={(val) => setAppearance({ themeMode: val as "light" | "dark" | "system" })}>
                     <SelectTrigger aria-label="Default workspace theme">
                       <SelectValue placeholder="Select theme" />
                     </SelectTrigger>
@@ -1327,7 +1327,7 @@ function WorkspaceSettings() {
                       <SelectItem value="system">System Mode</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">Applies unless someone picks a personal theme from the top bar.</p>
+                  <p className="text-xs text-muted-foreground">Applies to people who choose Use workspace theme from the account menu.</p>
                 </div>
                 <div className="space-y-2">
                   <Label>Font Selection</Label>

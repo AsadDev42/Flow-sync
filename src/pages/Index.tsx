@@ -1,4 +1,4 @@
-import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
+import { FlowSyncMark, FlowSyncWordmark } from "@/components/brand/FlowSyncMark";
 import { isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -187,7 +187,7 @@ export default function Index() {
         <div className="container mx-auto flex h-16 items-center justify-between px-4">
           <Link to="/" className="flex items-center gap-2">
             <FlowSyncMark />
-            <span className="text-xl font-bold">FlowSync</span>
+            <FlowSyncWordmark className="text-xl" />
           </Link>
           <div className="hidden items-center gap-6 md:flex">
             <Link to={{ pathname: "/", hash: "#features" }} className="text-sm font-medium text-muted-foreground hover:text-foreground">Features</Link>
@@ -368,7 +368,7 @@ export default function Index() {
         <div className="container mx-auto flex flex-col items-center gap-5 px-4 text-center">
           <Link to="/" className="flex items-center gap-2">
             <FlowSyncMark className="size-7" />
-            <span className="text-lg font-bold">FlowSync</span>
+            <FlowSyncWordmark className="text-lg" />
           </Link>
           <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-muted-foreground">
             <Link to={{ pathname: "/", hash: "#features" }} className="hover:text-foreground">Features</Link>

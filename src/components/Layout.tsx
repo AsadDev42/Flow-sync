@@ -34,9 +34,9 @@ type ThemePreference = "workspace" | "light" | "dark";
 function readThemePreference(): ThemePreference {
   try {
     const saved = localStorage.getItem(THEME_PREFERENCE);
-    return saved === "light" || saved === "dark" ? saved : "workspace";
+    return saved === "light" || saved === "dark" || saved === "workspace" ? saved : "light";
   } catch {
-    return "workspace";
+    return "light";
   }
 }
 
@@ -229,15 +229,14 @@ export default function Layout() {
     if (themePreference !== "workspace") {
       setTheme(themePreference);
     } else if (activeWorkspace) {
-      setTheme(activeWorkspace.appearance?.themeMode ?? "system");
+      setTheme(activeWorkspace.appearance?.themeMode ?? "light");
     }
   }, [activeWorkspace, themePreference, setTheme]);
 
   const chooseTheme = (preference: ThemePreference) => {
     setThemePreference(preference);
     try {
-      if (preference === "workspace") localStorage.removeItem(THEME_PREFERENCE);
-      else localStorage.setItem(THEME_PREFERENCE, preference);
+      localStorage.setItem(THEME_PREFERENCE, preference);
     } catch { /* The in-memory preference still works. */ }
   };
 
