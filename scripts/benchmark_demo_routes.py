@@ -9,6 +9,7 @@ from threading import Thread
 from time import perf_counter, sleep
 
 from playwright.sync_api import sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_workflows import Handler
 
@@ -55,7 +56,7 @@ def exercise(browser, base, args):
             page.goto(base + "dashboard")
             if args.width < 1024:
                 page.get_by_role("button", name="Open workspace navigation").click()
-            page.get_by_role("button", name="Scale demo", exact=True).click()
+            open_account_tool(page, "Scale demo")
             dialog = page.get_by_role("dialog", name="Explore a scale demo")
             dialog.get_by_text(f"{size:,} people", exact=False).click()
             dialog.get_by_role("button", name="Open sample workspace", exact=True).click()

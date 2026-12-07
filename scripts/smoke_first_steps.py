@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_workflows import Handler
 
@@ -19,14 +20,14 @@ def check(page, base, width):
 
     page.goto(base + "dashboard")
     open_menu()
-    page.get_by_role("button", name="Scale demo", exact=True).click()
+    open_account_tool(page, "Scale demo")
     scale = page.get_by_role("dialog", name="Explore a scale demo")
     scale.get_by_text("300 people", exact=False).click()
     scale.get_by_role("button", name="Open sample workspace", exact=True).click()
     page.get_by_role("button", name="Atlas Launch", exact=True).wait_for()
 
     open_menu()
-    page.get_by_role("button", name="Workspace guide", exact=True).click()
+    open_account_tool(page, "Workspace guide")
     page.get_by_label("Preview a demo role").select_option("Member")
     if width >= 1024:
         page.keyboard.press("Escape")
@@ -54,7 +55,7 @@ def check(page, base, width):
     expect(close).to_have_count(0)
 
     open_menu()
-    page.get_by_role("button", name="Workspace guide", exact=True).click()
+    open_account_tool(page, "Workspace guide")
     page.get_by_role("button", name="Stop role preview", exact=True).click()
     expect(page.get_by_label("Preview a demo role")).to_have_value("Owner")
     page.keyboard.press("Escape")

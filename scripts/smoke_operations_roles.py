@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_operations import Handler, open_demo
 
@@ -14,7 +15,7 @@ def set_demo_role(page, base, role):
     open_demo(page, base, "dashboard")
     if page.viewport_size["width"] < 1024:
         page.get_by_role("button", name="Open workspace navigation").click()
-    page.get_by_role("button", name="Workspace guide", exact=True).click()
+    open_account_tool(page, "Workspace guide")
     choice = page.get_by_label("Preview a demo role")
     choice.select_option(role)
     if page.viewport_size["width"] >= 1024:

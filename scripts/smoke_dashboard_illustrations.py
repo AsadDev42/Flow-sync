@@ -7,6 +7,7 @@ import re
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_dashboard_guide import exercise
 from smoke_theme_toggle import set_theme
@@ -21,7 +22,7 @@ def owner_cards(browser, base, width, reduced_motion, screenshots):
         page.goto(base + "dashboard")
         if phone:
             page.get_by_role("button", name="Open workspace navigation").click()
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         choice = page.get_by_label("Preview a demo role")
         choice.select_option("Owner")
         if phone:

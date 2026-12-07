@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_workflows import Handler
 
@@ -25,8 +26,7 @@ def exercise(browser, base, width, role):
     else:
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        guide_button = page.get_by_role("button", name="Workspace guide", exact=True)
-        guide_button.click()
+        guide_button = open_account_tool(page, "Workspace guide")
         role_choice = page.get_by_label("Preview a demo role")
         role_choice.select_option(role)
         if width >= 1024:
@@ -38,8 +38,9 @@ def exercise(browser, base, width, role):
             expect(page.get_by_role("dialog")).to_have_count(0)
             expect(guide_button).to_be_focused()
         else:
-            # The mobile app closes the parent Sheet when preview changes.
-            expect(page.get_by_role("dialog", name="Workspace navigation", exact=True)).to_be_hidden()
+            # Mobile dismisses the account guide after a role is chosen.
+            expect(role_choice).to_be_hidden()
+            expect(guide_button).to_be_focused()
     expect(region).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert region.evaluate("(region) => region.getBoundingClientRect().left >= 0 && region.getBoundingClientRect().right <= innerWidth")

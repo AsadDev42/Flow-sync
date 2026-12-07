@@ -1,4 +1,4 @@
-"""Check the workspace-first sidebar, grouped navigation, and mobile drawer."""
+"""Check the workspace-first sidebar, per-icon menus, and mobile drawer."""
 import argparse
 import re
 from functools import partial
@@ -6,6 +6,7 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -15,26 +16,42 @@ def verify(browser, base):
         page.set_default_timeout(7000)
         page.route("https://**/*", lambda route: route.abort())
         page.goto(base + "dashboard")
-        main = page.get_by_role("main")
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
-        hide_rail = sidebar.get_by_role("button", name="Hide section shortcuts", exact=True)
-        show_rail = sidebar.get_by_role("button", name="Show section shortcuts", exact=True)
-        close_nav = sidebar.get_by_role("button", name="Collapse sidebar", exact=True)
-        open_nav = sidebar.get_by_role("button", name="Expand sidebar", exact=True)
+        expected = (
+            ("Home", "dashboard", ["Inbox", "Dashboard"]),
+            ("Projects", "projects", ["Projects", "Tasks", "Project board", "My tasks"]),
+            ("Chat", "channels", ["Channels", "Direct Messages"]),
+            ("Planner", "calendar", ["Calendar", "Reminders"]),
+            ("Files", "files", ["Files", "Video Recording"]),
+            ("Time", "time-tracker", ["Time Tracker", "Reports", "Leave"]),
+            ("More", "integrations", ["Integrations", "Payroll"]),
+            ("Settings", "settings", ["General", "Workspace", "Team Directory", "My Profile",
+                                      "Appearance", "Roles & Permissions"]),
+        )
 
-        def verify_navigation(navigation):
-            labels = navigation.get_by_role("link").evaluate_all(
-                "items => items.map(item => item.getAttribute('aria-label') || item.querySelector('span.flex-1')?.textContent?.trim())"
-            )
-            assert labels[0] == "Home" and labels[-1] == "Settings", labels
-            assert len(labels) == 17 and len(set(labels)) == 17, labels
-            assert not {"Team Directory", "SOPs", "Billing"} & set(labels), labels
-            assert navigation.get_by_role("heading").all_text_contents() == [
-                "Work", "Chat", "Plan", "Resources", "Operations", "Workspace setup",
-            ]
-            expect(navigation.get_by_role("heading", name="Operations")).to_be_visible()
+        def verify_menu(areas, pages, title, path, labels):
+            link = areas.get_by_role("link", name=title, exact=True)
+            link.press("Enter")
+            expect(page).to_have_url(base + path)
+            expect(link).to_have_attribute("aria-current", "location")
+            expect(pages.locator("a > span:first-of-type")).to_have_text(labels)
+            expect(pages.get_by_role("heading")).to_have_count(0)
+            expect(pages.locator("[aria-current=page]")).to_have_count(1)
+
+        def verify_bottom_settings(areas, shell):
+            settings = areas.get_by_role("link", name="Settings", exact=True)
+            expect(settings).to_be_in_viewport(ratio=1)
+            expect(settings.locator("span.workspace-shell-icon svg")).to_have_count(1)
+            rail_bounds = areas.bounding_box()
+            settings_bounds = settings.bounding_box()
+            assert rail_bounds and settings_bounds
+            bottom_gap = (rail_bounds["y"] + rail_bounds["height"]) - (settings_bounds["y"] + settings_bounds["height"])
+            assert 0 <= bottom_gap <= 10, bottom_gap
+            assert areas.get_by_role("link").last.get_attribute("href").endswith("/settings")
+            for label in ("Workspace guide", "Scale demo"):
+                expect(shell.get_by_text(label, exact=True)).to_have_count(0)
 
         def verify_switcher(container, mobile=False):
             switcher = container.get_by_role("button", name="Switch workspace: FlowSync Workspace", exact=True)
@@ -49,24 +66,26 @@ def verify(browser, base):
             expect(switcher).to_be_focused()
 
         verify_switcher(sidebar)
-        expect(sidebar.get_by_role("heading", name="Home", exact=True)).to_be_visible()
-        expect(nav.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "page")
-        expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
-        expect(nav.get_by_role("heading", name="Channels", exact=True)).to_be_visible()
-        expect(nav.get_by_role("heading", name="Direct Messages", exact=True)).to_be_visible()
-        assert rail.get_by_role("link").all_text_contents() == ["Home", "Planner", "AI", "More"]
         assert sidebar.get_by_role("button", name=re.compile("Switch workspace:")).bounding_box()["y"] < rail.bounding_box()["y"]
-        rail.get_by_role("link", name="Planner", exact=True).press("Enter")
-        expect(page).to_have_url(base + "calendar")
-        expect(nav.get_by_role("link", name="Calendar", exact=True)).to_have_attribute("aria-current", "page")
+        assert rail.bounding_box()["width"] == 58
+        assert rail.locator(".workspace-shell-icon").first.bounding_box()["width"] == 38
+        assert sidebar.locator(".workspace-shell-panel").bounding_box()["width"] == 342
+        verify_bottom_settings(rail, sidebar)
+        for title, path, labels in expected:
+            verify_menu(rail, nav, title, path, labels)
+        expect(sidebar.get_by_role("button", name=re.compile("sidebar|section shortcuts", re.I))).to_have_count(0)
         rail.get_by_role("link", name="AI", exact=True).click()
         expect(page).to_have_url(base + "ai")
-        expect(nav.get_by_role("link", name="AI Assistant", exact=True)).to_be_visible()
+        expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+        expect(nav).to_have_count(0)
+        expect(sidebar).to_have_css("width", "66px")
+        page.reload()
+        expect(nav).to_have_count(0)
         rail.get_by_role("link", name="More", exact=True).click()
-        expect(page).to_have_url(base + "files")
-        expect(nav.get_by_role("link", name="Settings", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Integrations", exact=True)).to_be_visible()
         page.go_back()
         expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+        expect(nav).to_have_count(0)
         rail.get_by_role("link", name="Home", exact=True).click()
         sidebar.get_by_role("button", name="Create in workspace").click()
         page.get_by_role("menuitem", name="New task", exact=True).click()
@@ -74,30 +93,15 @@ def verify(browser, base):
         expect(page.get_by_role("dialog", name="Create New Task")).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.get_by_role("dialog", name="Create New Task")).to_be_hidden()
-        expect(hide_rail).to_have_attribute("aria-controls", "desktop-section-shortcuts")
-        expect(close_nav).to_have_attribute("aria-controls", "desktop-page-sidebar")
-        full_width = main.bounding_box()["width"]
-        hide_rail.press("Enter")
-        expect(show_rail).to_be_focused()
-        expect(rail).to_be_hidden()
-        verify_navigation(nav)
-        page.wait_for_function("w => document.querySelector('main').getBoundingClientRect().width === w", arg=full_width + 56)
+        def verify_scale_opener():
+            account = open_account_tool(page, "Scale demo")
+            scale = page.get_by_role("dialog", name="Explore a scale demo", exact=True)
+            expect(scale).to_be_visible()
+            scale.get_by_role("button", name="Cancel", exact=True).click()
+            expect(scale).to_be_hidden()
+            expect(account).to_be_focused()
 
-        close_nav.press("Enter")
-        expect(open_nav).to_be_focused()
-        expect(rail).to_be_hidden()
-        verify_switcher(sidebar)
-        page.reload()
-        expect(open_nav).to_be_visible()
-        expect(rail).to_be_hidden()
-        open_nav.press("Space")
-        expect(close_nav).to_be_focused()
-        expect(show_rail).to_be_visible()
-        expect(rail).to_be_hidden()
-        show_rail.press("Space")
-        expect(hide_rail).to_be_focused()
-        expect(rail).to_be_visible()
-
+        verify_scale_opener()
         page.goto(base + "projects")
         expect(nav.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "page")
         for width in (320, 390):
@@ -107,17 +111,33 @@ def verify(browser, base):
             drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
             verify_switcher(drawer, mobile=True)
             drawer_nav = drawer.get_by_role("navigation", name="Workspace pages")
-            verify_navigation(drawer_nav)
-            expect(drawer.get_by_role("button", name="Hide section shortcuts", exact=True)).to_have_count(0)
+            drawer_rail = drawer.get_by_role("navigation", name="Workspace areas")
             assert drawer.evaluate("el => el.scrollWidth <= el.clientWidth")
-            guide = drawer.get_by_role("button", name="Workspace guide", exact=True)
-            expect(guide).to_be_in_viewport(ratio=1)
-            expect(drawer.get_by_role("button", name="Scale demo", exact=True)).to_be_in_viewport(ratio=1)
-            drawer_nav.get_by_role("link", name="Home", exact=True).click()
+            for title, path, labels in expected:
+                verify_menu(drawer_rail, drawer_nav, title, path, labels)
+            verify_bottom_settings(drawer_rail, drawer)
+            drawer_rail.get_by_role("link", name="Home", exact=True).click()
+            drawer_nav.get_by_role("link", name="Inbox", exact=True).click()
             expect(drawer).to_be_hidden()
             expect(trigger).to_be_focused()
-            assert page.url.endswith("/dashboard")
+            assert page.url.endswith("/notifications")
+            trigger.click()
+            drawer_rail.get_by_role("link", name="AI", exact=True).click()
+            expect(page).to_have_url(base + "ai")
+            expect(drawer).to_be_hidden()
+            trigger.click()
+            expect(drawer_rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+            expect(drawer_nav).to_have_count(0)
+            drawer_rail.get_by_role("link", name="Projects", exact=True).click()
+            drawer_nav.get_by_role("link", name="Projects", exact=True).click()
+            expect(drawer).to_be_hidden()
+            verify_scale_opener()
 
+        trigger.click()
+        drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
+        drawer.get_by_role("button", name="Close", exact=True).click()
+        expect(drawer).to_be_hidden()
+        expect(trigger).to_be_focused()
         trigger.click()
         drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
         drawer.get_by_role("button", name="Switch workspace: FlowSync Workspace", exact=True).click()
@@ -143,25 +163,36 @@ def verify(browser, base):
         page.reload()
         expect(baseline_switcher).to_be_visible()
         for role in ("Member", "Manager", "Admin", "Super Admin", "Owner", "Team Lead", "Client"):
-            sidebar.get_by_role("button", name="Workspace guide", exact=True).click()
-            page.get_by_role("combobox", name="Preview a demo role", exact=True).select_option(role)
-            page.keyboard.press("Escape")
+            account = open_account_tool(page, "Workspace guide")
+            picker = page.get_by_role("combobox", name="Preview a demo role", exact=True)
+            picker.select_option(role)
+            picker.press("Escape")
+            expect(picker).to_be_hidden()
+            expect(account).to_be_focused()
             if role != "Owner":
                 expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
-            rail.get_by_role("link", name="Home", exact=True).click()
+            rail.get_by_role("link", name="Projects", exact=True).click()
             expect(nav.get_by_role("link", name="Projects", exact=True)).to_be_visible()
             if role == "Client":
                 expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(0)
                 expect(rail.get_by_role("link", name="AI", exact=True)).to_have_count(0)
             else:
                 expect(nav.get_by_role("link", name="My tasks", exact=True)).to_have_attribute("href", re.compile(r"/tasks\?scope=mine$"))
-            rail.get_by_role("link", name="More", exact=True).click()
             if role == "Client":
-                expect(nav.get_by_role("link", name="Settings", exact=True)).to_have_count(0)
+                expect(rail.get_by_role("link", name="More", exact=True)).to_have_count(0)
+                expect(rail.get_by_role("link", name="Settings", exact=True)).to_have_count(0)
             else:
+                rail.get_by_role("link", name="More", exact=True).click()
                 pay_link = "Payroll" if role in ("Admin", "Super Admin", "Owner") else "My payslips"
                 expect(nav.get_by_role("link", name=pay_link, exact=True)).to_have_attribute("href", re.compile(r"/payroll$"))
-        print("Desktop and 320/390px: workspace-first switcher, keyboard and rail collapse persistence, 17 unchanged links, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
+                rail.get_by_role("link", name="Settings", exact=True).click()
+                entered = "settings" if role in ("Admin", "Super Admin", "Owner") else "settings?tab=profile"
+                expect(page).to_have_url(base + entered)
+                expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_be_visible()
+                expect(nav.get_by_role("link", name="Appearance", exact=True)).to_have_count(
+                    1 if role in ("Admin", "Super Admin", "Owner") else 0
+                )
+        print("Desktop and 320/390px: workspace-first switcher, keyboard, 8 distinct menus, bottom Settings, account tools, and direct AI, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
 
 
 if __name__ == "__main__":

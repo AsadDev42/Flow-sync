@@ -7,6 +7,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -77,7 +78,7 @@ def role_flow(browser, base, role_name, allowed):
     with browser.new_context(viewport={"width": 1440, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "dashboard")
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         role = page.get_by_label("Preview a demo role")
         options = role.locator("option").all_text_contents()
         assert role_name in options, options

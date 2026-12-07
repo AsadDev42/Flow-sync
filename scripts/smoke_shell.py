@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 WORKSPACE_ROUTES = (
     "dashboard", "projects", "tasks", "kanban", "channels", "messages", "files",
@@ -26,35 +27,21 @@ def check_browser(page, base, width):
     page.goto(base + "dashboard")
     expect(page.get_by_role("heading", level=1)).to_be_visible()
     if width >= 1024:
-        main = page.get_by_role("main")
-        expanded_size = main.bounding_box()["width"]
-        collapse = page.get_by_role("button", name="Collapse sidebar", exact=True)
-        collapse.focus()
-        collapse.press("Enter")
-        expand = page.get_by_role("button", name="Expand sidebar", exact=True)
-        expect(expand).to_be_focused()
-        assert expand.get_attribute("aria-expanded") == "false"
-        assert main.bounding_box()["width"] > expanded_size + 90
-        page.get_by_role("navigation", name="Workspace pages").get_by_role(
-            "link", name="Projects", exact=True
-        ).click()
+        areas = page.get_by_role("navigation", name="Workspace areas")
+        areas.get_by_role("link", name="Projects", exact=True).click()
         expect(page).to_have_url(re.compile(r"#/projects$"))
         page.reload()
-        expect(expand).to_be_visible()
-        expect(page.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "page")
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        expect(areas.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "location")
+        open_account_tool(page, "Workspace guide")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
-        expand.click()
-        expect(collapse).to_be_focused()
-        assert main.bounding_box()["width"] == expanded_size
     else:
         expect(page.get_by_role("button", name="Collapse sidebar", exact=True)).to_have_count(0)
         menu = page.get_by_role("button", name="Open workspace navigation", exact=True)
         menu.click()
         nav = page.get_by_role("dialog", name="Workspace navigation")
-        expect(nav.get_by_role("link", name="Projects", exact=True)).to_be_visible()
-        nav.get_by_role("link", name="Projects", exact=True).click()
+        nav.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Projects", exact=True).click()
+        nav.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Projects", exact=True).click()
         expect(nav).to_be_hidden()
         expect(page).to_have_url(re.compile(r"#/projects$"))
 
@@ -81,7 +68,7 @@ def check_browser(page, base, width):
         if unnamed_count:
             unnamed[route] = unnamed_count
     assert not errors, errors
-    print(f"{width}px: navigation/collapse, dashboard customization, notification entry, {len(WORKSPACE_ROUTES)} routes; unnamed controls: {unnamed}", flush=True)
+    print(f"{width}px: contextual navigation, dashboard customization, notification entry, {len(WORKSPACE_ROUTES)} routes; unnamed controls: {unnamed}", flush=True)
 
 
 def main():

@@ -1,7 +1,5 @@
-import { useState } from "react";
-import { CircleHelp } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { UserRole } from "@/contexts/WorkspaceContext";
 
 const GUIDE: Record<UserRole, { heading: string; description: string; steps: string[] }> = {
@@ -42,25 +40,23 @@ const GUIDE: Record<UserRole, { heading: string; description: string; steps: str
   },
 };
 
-export default function RoleGuideDialog({ role, onPreviewRole, onStopPreview, compact = false }: { role: UserRole; compact?: boolean; onPreviewRole?: (role: UserRole) => void; onStopPreview?: () => void }) {
+export default function RoleGuideDialog({ role, open, onOpenChange, onPreviewRole, onStopPreview, returnFocus }: {
+  role: UserRole;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPreviewRole?: (role: UserRole) => void;
+  onStopPreview?: () => void;
+  returnFocus?: () => void;
+}) {
   const guide = GUIDE[role] ?? GUIDE.Member;
-  const [open, setOpen] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={compact ? "Workspace guide" : undefined} title={compact ? "Workspace guide" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`}>
-          <CircleHelp aria-hidden className="h-4 w-4" /> {!compact && "Workspace guide"}
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-h-[85dvh] overflow-y-auto"
-        onKeyDownCapture={(event) => {
-          // The phone navigation sheet is also a dialog. Close the inner
-          // guide directly when the keyboard is inside it.
-          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+        onCloseAutoFocus={(event) => {
+          if (returnFocus) {
             event.preventDefault();
-            event.stopPropagation();
-            setOpen(false);
+            returnFocus();
           }
         }}
       >

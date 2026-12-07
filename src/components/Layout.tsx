@@ -1,4 +1,4 @@
-import { getWorkspaceNavigation, getWorkspaceSections, type WorkspaceSection } from "./workspaceNavigation";
+import { getActiveWorkspaceSection, getWorkspaceSections } from "./workspaceNavigation";
 import { WorkspaceQuickFind } from "@/components/search/WorkspaceQuickFind";
 import { FlowSyncMark } from "@/components/brand/FlowSyncMark";
 import RouteBoundary from "./RouteBoundary";
@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, PanelLeftClose, PanelLeftOpen, ChevronsLeft, ChevronsRight, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, MessageSquare } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -16,19 +16,16 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import "./workspaceShell.css";
 import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
-const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
-const WORKSPACE_RAIL_PREFERENCE = "flowsync.workspaceRail.collapsed";
-const SECTION_RAIL_WIDTH = 56;
 const THEME_PREFERENCE = "flowsync.theme.preference";
 type ThemePreference = "workspace" | "light" | "dark";
 
@@ -73,19 +70,10 @@ export default function Layout() {
   useEffect(() => {
     if (!mobileNavOpen) setMobileWorkspaceSwitcherOpen(false);
   }, [mobileNavOpen]);
-  const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(() => {
-    try { return localStorage.getItem(SIDEBAR_PREFERENCE) === "true"; } catch { return false; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(SIDEBAR_PREFERENCE, String(desktopNavCollapsed)); } catch { /* In-memory preference still works. */ }
-  }, [desktopNavCollapsed]);
-  const [desktopWorkspaceRailCollapsed, setDesktopWorkspaceRailCollapsed] = useState(() => {
-    try { return localStorage.getItem(WORKSPACE_RAIL_PREFERENCE) === "true"; } catch { return false; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(WORKSPACE_RAIL_PREFERENCE, String(desktopWorkspaceRailCollapsed)); } catch { /* In-memory preference still works. */ }
-  }, [desktopWorkspaceRailCollapsed]);
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
+  const [roleGuideOpen, setRoleGuideOpen] = useState(false);
+  const accountMenuTrigger = useRef<HTMLButtonElement>(null);
+  const accountDialogRequested = useRef<"guide" | "scale" | null>(null);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
@@ -257,71 +245,11 @@ export default function Layout() {
   const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
   const themeAction = `Switch to ${nextTheme} theme`;
 
-  const navGroups = getWorkspaceNavigation(userRole);
   const sections = getWorkspaceSections(userRole);
-  const pathname = location.pathname;
-  const activeSection = sections.find((section) =>
-    section.groups.some(({ items }) => items.some(({ href }) => {
-      const path = href.split("?")[0];
-      return pathname === path || pathname.startsWith(path + "/");
-    })),
-  ) ?? sections[0];
-  const sectionIcons = { home: House, planner: CalendarDays, ai: Sparkles, more: Grid3X3 };
-
-  const navBadgeClass = (compact: boolean) => compact
-    ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
-    : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
-  const renderNavGroup = ({ id, title, items }: (typeof navGroups)[number], compact: boolean, desktop: boolean, dense = false) => (
-    <div key={id} id={desktop ? `workspace-section-${id}` : undefined} className={dense ? "mb-4 scroll-m-2 last:mb-0" : "mb-3 scroll-m-2 last:mb-0"}>
-      {!["home", "main-links"].includes(id) && <h3 className={compact ? "sr-only" : "px-4 pb-1 text-xs font-medium text-muted-foreground"}>{title}</h3>}
-      <div className="space-y-0.5 px-2">
-        {items.map((item) => {
-          const [path, search] = item.href.split("?");
-          const currentParams = new URLSearchParams(location.search);
-          const queryMatches = search
-            ? [...new URLSearchParams(search)].every(([key, value]) => currentParams.get(key) === value)
-            : !(dense && path === "/tasks" && currentParams.get("scope") === "mine");
-          const exactPath = location.pathname === path;
-          const matchesSection = exactPath || (path === "/projects" && location.pathname.startsWith("/projects/"));
-          const isActive = matchesSection && queryMatches;
-          const link = (
-            <Link
-              key={item.href}
-              to={item.href}
-              aria-label={compact ? item.title : undefined}
-              aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
-              onClick={() => {
-                setMobileNavOpen(false);
-                if (path === "/projects") {
-                  setSelectedProjectId(null);
-                }
-              }}
-              className={`group relative flex items-center rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${compact ? "min-h-9 justify-center px-1 py-2" : dense ? "min-h-8 gap-2.5 px-2.5 py-1" : "min-h-10 gap-3 px-3 py-2"} ${
-                isActive 
-                  ? dense ? "active-nav-item bg-slate-200 text-slate-950 font-semibold dark:bg-white/10 dark:text-white" : "active-nav-item bg-primary/15 text-primary font-semibold"
-                  : "text-foreground/80 font-medium hover:bg-secondary/70 hover:text-foreground"
-              }`}
-            >
-              <item.icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
-              {!compact && <span className="min-w-0 flex-1 truncate">{item.title}</span>}
-              {path === "/reminders" && remindersCount > 0 && (
-                <Badge aria-hidden="true" variant="secondary" className={navBadgeClass(compact)}>{compact && remindersCount > 99 ? "99+" : remindersCount}</Badge>
-              )}
-              {isActive && !dense && (
-                <span aria-hidden="true" className="absolute inset-y-3 left-1 w-0.5 rounded-full bg-primary" />
-              )}
-            </Link>
-          );
-          return compact ? (
-            <Tooltip key={item.href}>
-              <TooltipTrigger asChild>{link}</TooltipTrigger>
-              <TooltipContent side="right">{item.title}</TooltipContent>
-            </Tooltip>
-          ) : link;
-        })}
-      </div>
-    </div>
-  );
+  const activeSection = getActiveWorkspaceSection(sections, location.pathname);
+  const directArea = activeSection.id === "ai";
+  const sectionIcons = { home: House, projects: FolderKanban, chat: Hash, planner: CalendarDays,
+    files: FileText, time: Timer, ai: Sparkles, more: Grid3X3, settings: Settings };
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
@@ -392,33 +320,11 @@ export default function Layout() {
     </Dialog>
   );
 
-  const pageSidebarAction = desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar";
-  const renderPageSidebarToggle = (className: string) => (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={pageSidebarAction}
-      aria-expanded={!desktopNavCollapsed}
-      aria-controls="desktop-page-sidebar"
-      title={pageSidebarAction}
-      onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
-      className={`shrink-0 text-muted-foreground ${className}`}
-    >
-      {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
-    </Button>
-  );
-
-  const sectionRailAction = desktopWorkspaceRailCollapsed ? "Show section shortcuts" : "Hide section shortcuts";
-  const desktopNavigationWidth = desktopNavCollapsed ? 56 :
-    activeWorkspace?.appearance?.sidebarLayout === "Compact" ? 190 :
-    activeWorkspace?.appearance?.sidebarLayout === "Expanded" ? 332 : 294;
-
   const workspaceSwitcherLabel = `Switch workspace: ${activeWorkspace?.name || "FlowSync"}`;
   const renderWorkspaceIdentity = (compact: boolean, desktop: boolean) => <>
     {activeWorkspace?.logoUrl
-      ? <img src={activeWorkspace.logoUrl} alt="" className="size-6 shrink-0 rounded-md bg-white object-cover" />
-      : <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md [&>svg]:size-6"><FlowSyncMark /></span>}
+      ? <img src={activeWorkspace.logoUrl} alt="" className="size-5 shrink-0 rounded-[5px] bg-white object-cover" />
+      : <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-[5px] [&>svg]:size-5"><FlowSyncMark /></span>}
     {!compact && <>
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-semibold">{activeWorkspace?.name || "FlowSync"}</span>
@@ -441,7 +347,7 @@ export default function Layout() {
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
     return (
-      <div className={`relative z-50 shrink-0 border-b border-border ${desktop ? "bg-white dark:bg-background" : ""}`}
+      <div className="relative z-50 shrink-0 border-b border-border bg-white dark:bg-background"
         onBlur={(event) => {
           if (desktop && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
         }}
@@ -452,19 +358,13 @@ export default function Layout() {
           trigger.current?.focus();
         }}
       >
-        <div className={`flex items-center ${compact ? "flex-col gap-1 px-1 py-2" : desktop ? "h-12 gap-1 px-2" : "h-16 gap-1 pl-2 pr-12"}`}>
+        <div className={`flex items-center ${compact ? (desktop ? "h-11 justify-center gap-0 px-1" : "h-11 px-2") : desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
-            className={`min-w-0 gap-2 ${compact ? "size-10 p-0" : desktop ? "h-8 max-w-[13rem] flex-1 justify-start rounded-lg bg-muted/65 px-2" : "h-11 flex-1 justify-start px-2"}`}
+            className={`min-w-0 gap-2 ${compact ? "size-7 p-0" : "h-[30px] max-w-[15rem] justify-start rounded-lg bg-neutral-100 px-2 dark:bg-white/10"}`}
             onClick={() => setOpen(!open)}>
             {renderWorkspaceIdentity(compact, desktop)}
           </Button>
-          {desktop && renderPageSidebarToggle("h-8 w-8")}
-          {desktop && !compact && <Button type="button" variant="ghost" size="icon"
-            aria-label={sectionRailAction} aria-expanded={!desktopWorkspaceRailCollapsed} aria-controls="desktop-section-shortcuts"
-            title={sectionRailAction} className="size-8 shrink-0 text-muted-foreground"
-            onClick={() => setDesktopWorkspaceRailCollapsed((collapsed) => !collapsed)}
-          >{desktopWorkspaceRailCollapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}</Button>}
         </div>
         <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
           <div className={`max-h-[min(44vh,20rem)] space-y-0.5 overflow-y-auto p-2 ${desktop ? "rounded-lg border border-border bg-popover shadow-lg" : "border-t border-border bg-muted/30"}`}>
@@ -489,66 +389,76 @@ export default function Layout() {
     );
   };
 
-  const renderSectionRail = () => (
-    <nav id="desktop-section-shortcuts" aria-label="Workspace areas" hidden={desktopWorkspaceRailCollapsed || desktopNavCollapsed}
-      className="shrink-0 p-1.5" style={{ width: SECTION_RAIL_WIDTH }}>
-      <div className="flex h-full flex-col items-center gap-1.5 overflow-y-auto rounded-[12px] bg-[#14141b] px-1 py-2 text-zinc-300 dark:bg-[#09090e]">
-        {sections.map(({ id, title, href }) => {
-          const Icon = sectionIcons[id];
-          const selected = id === activeSection.id;
-          return (
-            <Link key={id} to={href} aria-current={selected ? "location" : undefined}
-              className={`group flex min-h-[50px] w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[9px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300 ${selected ? "text-white" : "hover:bg-white/10 hover:text-white"}`}>
-              <span className={`grid size-7 place-items-center rounded-[9px] ${selected ? "bg-gradient-to-br from-indigo-500 to-violet-600 shadow-[0_0_13px_#8b5cf6aa]" : ""}`}>
-                <Icon aria-hidden className="size-4" />
-              </span>
-              <span>{title}</span>
-            </Link>
-          );
-        })}
-      </div>
+  const renderSectionRail = (desktop: boolean) => (
+    <nav id={desktop ? "desktop-section-shortcuts" : undefined} aria-label="Workspace areas" className="workspace-shell-rail">
+      {sections.map(({ id, title, href }) => {
+        const Icon = sectionIcons[id];
+        const selected = id === activeSection.id;
+        return (
+          <Link key={id} to={href} aria-current={selected ? "location" : undefined}
+            onClick={!desktop && id === "ai" ? () => setMobileNavOpen(false) : undefined}
+            className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300`}>
+            <span className="workspace-shell-icon"><Icon aria-hidden /></span>
+            <span>{title}</span>
+          </Link>
+        );
+      })}
     </nav>
   );
 
-  const renderCreateMenu = (section: WorkspaceSection) => userRole !== "Client" && (
+  const renderCreateMenu = () => userRole !== "Client" && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" aria-label="Create in workspace"
-          className="h-8 gap-0.5 rounded-lg bg-background px-2 shadow-sm">
+          className="h-8 gap-0.5 rounded-[10px] bg-background px-2 shadow-sm">
           <Plus aria-hidden className="size-4" /><ChevronDown aria-hidden className="size-3 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => navigate("/tasks?new=1")}><ListTodo className="mr-2 size-4" />New task</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate("/channels")}><Hash className="mr-2 size-4" />Open channels</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate("/messages")}><MessageSquare className="mr-2 size-4" />Open direct messages</DropdownMenuItem>
-        {section.id === "ai" && <DropdownMenuItem onSelect={() => navigate("/ai")}><Sparkles className="mr-2 size-4" />Open AI Assistant</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={() => {
+          setMobileNavOpen(false);
+          navigate("/tasks?new=1");
+        }}><ListTodo className="mr-2 size-4" />New task</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 
-  const renderNavigationSidebar = (compact = false, desktop = false) => {
-    const contextual = desktop && !compact && !desktopWorkspaceRailCollapsed;
-    const groups = contextual ? activeSection.groups : navGroups;
-    return (
-    <div id={desktop ? "desktop-page-sidebar" : undefined} className={`sidebar-container flex min-h-0 min-w-0 flex-1 flex-col ${contextual ? "border-l border-border bg-slate-50/80 dark:bg-slate-950/35" : "bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))]"}`}>
-      {contextual && <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="truncate text-base font-semibold tracking-tight">{activeSection.title}</h2>
-        {renderCreateMenu(activeSection)}
-      </div>}
-      <ScrollArea className={`min-h-0 flex-1 ${contextual ? "py-1" : "py-3"}`}>
-        <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
-          {groups.filter((group) => group.items.length > 0).map((group) => renderNavGroup(group, compact, desktop, contextual))}
+  const renderNavigationSidebar = () => !directArea && (
+    <div className="workspace-shell-panel">
+      <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
+        <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
+        {renderCreateMenu()}
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <nav aria-label="Workspace pages" className="px-2.5 pb-2">
+          {activeSection.items.map((item) => {
+            const [path, search] = item.href.split("?");
+            const params = new URLSearchParams(location.search);
+            const queryMatches = search
+              ? [...new URLSearchParams(search)].every(([key, value]) => params.get(key) === value)
+              : !(path === "/tasks" && params.get("scope") === "mine")
+                && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
+            const exactPath = location.pathname === path;
+            const isActive = queryMatches && (exactPath || (path === "/projects" && location.pathname.startsWith("/projects/")));
+            return (
+              <Link key={item.href} to={item.href} aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  if (path === "/projects") setSelectedProjectId(null);
+                }}
+                className="workspace-shell-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <item.icon aria-hidden className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                {path === "/reminders" && remindersCount > 0 && (
+                  <Badge variant="secondary" className="min-w-5 bg-primary/10 px-1.5 py-0 text-xs text-primary">{remindersCount}</Badge>
+                )}
+              </Link>
+            );
+          })}
         </nav>
       </ScrollArea>
-      <div className={`shrink-0 space-y-0.5 border-t border-border p-2 ${contextual ? "bg-slate-50 dark:bg-slate-950/35" : ""}`}>
-        {isPagesDemo && backendMode === "local" && <Button variant="ghost" aria-label={compact ? "Scale demo" : undefined} title={compact ? "Scale demo" : undefined} className={`w-full gap-2 text-muted-foreground ${compact ? "px-0" : "justify-start"}`} onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
-          <Database aria-hidden className="h-4 w-4" /> {!compact && "Scale demo"}
-        </Button>}
-        <RoleGuideDialog compact={compact} role={userRole} onStopPreview={isPreviewingRole ? clearRolePreview : undefined} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
-      </div>
-    </div>);
-  };
+    </div>
+  );
 
   if (isLoadingWorkspaces) {
     return (
@@ -598,7 +508,7 @@ export default function Layout() {
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="flex w-[min(320px,100vw)] flex-col gap-0 p-0" onEscapeKeyDown={(event) => {
+        <SheetContent side="left" className={`flex flex-col gap-0 p-0 [&>button]:z-[55] ${directArea && !mobileWorkspaceSwitcherOpen ? "w-[94px]" : "w-[min(320px,100vw)]"}`} onEscapeKeyDown={(event) => {
           if (!mobileWorkspaceSwitcherOpen) return;
           event.preventDefault();
           setMobileWorkspaceSwitcherOpen(false);
@@ -606,21 +516,25 @@ export default function Layout() {
         }}>
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
-          {renderWorkspaceSwitcher(false)}
-          {renderNavigationSidebar()}
+          {renderWorkspaceSwitcher(false, directArea && !mobileWorkspaceSwitcherOpen)}
+          <div className="workspace-shell-body">
+            {renderSectionRail(false)}
+            {renderNavigationSidebar()}
+          </div>
         </SheetContent>
       </Sheet>
 
       {/* Desktop Sidebar */}
       <div
         id="desktop-workspace-sidebar"
-        className="sidebar-container hidden h-full shrink-0 flex-col border-r border-border bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] lg:flex"
-        style={{ width: desktopNavigationWidth + (desktopWorkspaceRailCollapsed || desktopNavCollapsed ? 0 : SECTION_RAIL_WIDTH) }}
+        className="workspace-shell-desktop hidden h-full shrink-0 flex-col lg:flex"
+        data-layout={(activeWorkspace.appearance?.sidebarLayout || "default").toLowerCase()}
+        data-direct={directArea}
       >
-        {renderWorkspaceSwitcher(true, desktopNavCollapsed)}
-        <div className="flex min-h-0 flex-1">
-          {renderSectionRail()}
-          {renderNavigationSidebar(desktopNavCollapsed, true)}
+        {renderWorkspaceSwitcher(true, directArea)}
+        <div className="workspace-shell-body">
+          {renderSectionRail(true)}
+          {renderNavigationSidebar()}
         </div>
       </div>
 
@@ -720,9 +634,9 @@ export default function Layout() {
             </PopoverContent>
           </Popover>
           
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label="Account menu" className="relative ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button ref={accountMenuTrigger} type="button" aria-label="Account menu" className="relative ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <Avatar className="h-8 w-8 border border-primary/20">
                   <AvatarImage src={userProfile?.avatarUrl || undefined} alt="" />
                   <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
@@ -732,7 +646,14 @@ export default function Layout() {
                 <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-background rounded-full ${SHIFT_STATUSES.find(s => s.label === shiftStatus)?.dotClass || "bg-green-500"}`}></span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
+            <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(event) => {
+              const tool = accountDialogRequested.current;
+              accountDialogRequested.current = null;
+              if (!tool) return;
+              event.preventDefault();
+              if (tool === "guide") setRoleGuideOpen(true);
+              else setWorkloadDemoOpen(true);
+            }}>
               <div className="flex items-center justify-start gap-2 p-2">
                 <div className="flex flex-col space-y-1 leading-none">
                   <p className="font-medium">{userProfile?.name || "User"}</p>
@@ -780,6 +701,19 @@ export default function Layout() {
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => {
+                accountDialogRequested.current = "guide";
+              }}>
+                <CircleHelp aria-hidden className="mr-2 size-4" /> Workspace guide
+              </DropdownMenuItem>
+              {isPagesDemo && backendMode === "local" && (
+                <DropdownMenuItem onSelect={() => {
+                  accountDialogRequested.current = "scale";
+                }}>
+                  <Database aria-hidden className="mr-2 size-4" /> Scale demo
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
                 await db.auth.signOut();
                 navigate('/');
@@ -802,9 +736,20 @@ export default function Layout() {
           </Suspense>
         </div>
       </main>
+      <RoleGuideDialog
+        role={userRole}
+        open={roleGuideOpen}
+        onOpenChange={setRoleGuideOpen}
+        returnFocus={() => accountMenuTrigger.current?.focus()}
+        onStopPreview={isPreviewingRole ? clearRolePreview : undefined}
+        onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => {
+          setUserRole(nextRole);
+          if (window.matchMedia("(max-width: 1023px)").matches) setRoleGuideOpen(false);
+        } : undefined}
+      />
       {workloadDemoOpen && (
         <Suspense fallback={null}>
-          <WorkloadDemoDialog open onOpenChange={setWorkloadDemoOpen} />
+          <WorkloadDemoDialog open onOpenChange={setWorkloadDemoOpen} returnFocus={() => accountMenuTrigger.current?.focus()} />
         </Suspense>
       )}
     </div>

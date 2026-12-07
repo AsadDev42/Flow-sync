@@ -1,0 +1,103 @@
+/* The same compact sidebar tokens apply to the desktop shell and mobile drawer. */
+.workspace-shell-desktop {
+  --workspace-rail-width: 58px;
+  --workspace-panel-width: clamp(250px, calc(100vw - 860px), 342px);
+  width: calc(var(--workspace-rail-width) + 8px + var(--workspace-panel-width));
+  background: hsl(var(--background));
+}
+
+.workspace-shell-desktop[data-layout="compact"] { --workspace-panel-width: 216px; }
+.workspace-shell-desktop[data-layout="expanded"] { --workspace-panel-width: clamp(282px, calc(100vw - 860px), 380px); }
+.workspace-shell-desktop[data-direct="true"] { width: calc(var(--workspace-rail-width) + 8px); }
+
+.workspace-shell-body {
+  --workspace-rail-width: 58px;
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-height: 0;
+  padding: 0 0 6px 2px;
+}
+
+.workspace-shell-rail {
+  display: flex;
+  flex: 0 0 var(--workspace-rail-width);
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 3px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #45454b transparent;
+  color: #d1d1d4;
+  background: #080809;
+  border-radius: 10px;
+}
+
+.workspace-shell-shortcut {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 61px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+.workspace-shell-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid #343439;
+  border-radius: 10px;
+  background: #202023;
+}
+
+.workspace-shell-icon svg { width: 20px; height: 20px; }
+.workspace-shell-shortcut:hover, .workspace-shell-shortcut[aria-current] { color: #fff; }
+.workspace-shell-shortcut:hover .workspace-shell-icon { background: #35353a; }
+
+.workspace-shell-shortcut[aria-current] .workspace-shell-icon {
+  border-color: #ada4ff;
+  background: linear-gradient(145deg, #69a9ff -20%, #7550e9 54%, #dc4ba7 120%);
+  box-shadow: 0 0 12px #a179fb9c;
+}
+
+.workspace-shell-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #e4e4e4;
+  border-radius: 9px 0 0 9px;
+  background: #f7f7f7;
+}
+
+
+.workspace-shell-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 33px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  color: #52525b;
+  font-size: 14px;
+}
+
+.workspace-shell-row:hover, .workspace-shell-row[aria-current] { background: #e9e9e9; color: #18181b; }
+.workspace-shell-row[aria-current] { font-weight: 500; }
+.dark .workspace-shell-panel { background: #19191d; border-color: #35353b; }
+.dark .workspace-shell-row { color: #cccbd1; }
+.dark .workspace-shell-row:hover, .dark .workspace-shell-row[aria-current] { background: #303037; color: #fff; }
+
+@media (max-width: 1023px) {
+  .workspace-shell-shortcut { min-height: 53px; }
+  .workspace-shell-icon { width: 34px; height: 34px; }
+  .workspace-shell-row { min-height: 40px; }
+}

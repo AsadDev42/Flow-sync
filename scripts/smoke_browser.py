@@ -13,6 +13,7 @@ from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_workspace_rail import verify as workspace_rail
+from smoke_task_detail_height import verify as task_detail_height
 from smoke_settings_layout import verify as settings_layout
 from smoke_settings_general_polish import verify as settings_general
 from smoke_settings_people_polish import verify as settings_people
@@ -41,18 +42,11 @@ def notifications_from_header(browser, base, width):
         nav = page.get_by_role("navigation", name="Workspace pages")
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
-        if width >= 1024:
-            expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
-        else:
-            expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
+        expect(nav.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
         if width < 1024:
             page.keyboard.press("Escape")
             expect(nav).to_be_hidden()
-        else:
-            page.get_by_role("button", name="Collapse sidebar").click()
-            expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
-            expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
 
         page.get_by_role("button", name="Notifications", exact=True).click()
         page.get_by_role("button", name="View All Notifications", exact=True).click()
@@ -80,6 +74,9 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
+                for width, height in ((904, 1254), (390, 750)):
+                    with browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce") as sheet_context:
+                        task_detail_height(sheet_context.new_page(), base, width, height)
                 for width in args.widths:
                     notifications_from_header(browser, base, width)
                     settings_layout(browser, base, width)
