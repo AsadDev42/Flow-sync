@@ -384,11 +384,11 @@ export default function Layout() {
           trigger.current?.focus();
         }}
       >
-        <div className={`flex items-center ${desktop ? "h-full gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
+        <div className={`workspace-shell-switcher-row ${desktop ? "" : "workspace-shell-switcher-mobile"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
             title={compact ? workspaceSwitcherLabel : undefined}
-            className={`h-[30px] min-w-0 max-w-[15rem] gap-2 rounded-lg bg-secondary text-secondary-foreground ${compact ? "w-full justify-center px-1" : "justify-start px-2"}`}
+            className={`h-[30px] min-w-0 max-w-[15rem] gap-2 rounded-lg bg-secondary text-secondary-foreground workspace-shell-switcher-button ${compact ? "w-full justify-center px-1" : "justify-start px-2"}`}
             onClick={() => setOpen(!open)}>
             {compact ? (
               <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded text-xs font-semibold">
@@ -476,7 +476,7 @@ export default function Layout() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" aria-label="Create in workspace"
-          className="workspace-shell-create h-8 gap-0.5 rounded-lg px-2 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0">
+          className="workspace-shell-create h-8 shrink-0 gap-0.5 rounded-lg px-2 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0">
           <Plus aria-hidden className="size-4" /><ChevronDown aria-hidden className="size-3 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -518,23 +518,23 @@ export default function Layout() {
     const assistant = activeSection.items.find((item) => item.href === "/ai");
     return (
       <div id={desktop ? "desktop-workspace-panel" : undefined} className="workspace-shell-panel">
-        <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
-          <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
+        <div className="workspace-shell-panel-heading">
+          <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
           {renderCreateMenu()}
         </div>
         <nav aria-label="Workspace pages" className="flex min-h-0 flex-1 flex-col">
           <ScrollArea className="min-h-0 flex-1">
-            <div className="px-2.5 pb-2">
+            <div className="workspace-shell-panel-rows">
               {activeSection.items.filter((item) => item !== assistant).map(renderNavigationRow)}
             </div>
           </ScrollArea>
           {desktop && (
-            <div className="flex shrink-0 justify-end px-2.5 pb-2 pt-1">
+            <div className="workspace-shell-panel-controls">
               {renderPanelToggle(true)}
             </div>
           )}
           {assistant && (
-            <div className="workspace-shell-panel-bottom shrink-0 border-t px-2.5 py-2">
+            <div className="workspace-shell-panel-bottom shrink-0 border-t">
               {renderNavigationRow(assistant)}
             </div>
           )}
@@ -587,11 +587,11 @@ export default function Layout() {
         setMobileNavOpen(open);
       }}>
         <SheetTrigger asChild>
-          <Button ref={mobileNavTrigger} variant="ghost" size="icon" aria-label="Open workspace navigation" className="lg:hidden absolute top-3 left-3 z-50">
+          <Button ref={mobileNavTrigger} variant="ghost" size="icon" aria-label="Open workspace navigation" className="workspace-mobile-trigger absolute z-50 lg:hidden">
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="flex w-[min(320px,100vw)] flex-col gap-0 p-0 [&>button]:z-[55]" onEscapeKeyDown={(event) => {
+        <SheetContent side="left" className="workspace-shell-mobile flex w-[min(320px,100vw)] flex-col gap-0 p-0" onEscapeKeyDown={(event) => {
           if (!mobileWorkspaceSwitcherOpen) return;
           event.preventDefault();
           setMobileWorkspaceSwitcherOpen(false);
@@ -624,8 +624,8 @@ export default function Layout() {
       {renderWorkspaceCreateDialog()}
 
       {/* Main Content */}
-      <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative bg-background">
-        <header className="header-container workspace-content-toolbar z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-card pl-14 pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)] md:px-4 lg:px-6">
+      <main data-density={activeWorkspace.appearance?.density ?? "Default"} className="workspace-main-pane min-w-0 flex-1 flex flex-col overflow-hidden relative bg-background">
+        <header className="header-container workspace-content-toolbar z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-card shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)]">
           <div className="min-w-0 justify-self-center md:col-start-2 md:row-start-1 md:w-full">
             <WorkspaceQuickFind />
           </div>
@@ -788,12 +788,8 @@ export default function Layout() {
           </DropdownMenu>
           </div>
         </header>
-        {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
-        <div id="workspace-main-content" ref={mainContentRef} tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-          activeWorkspace?.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
-          activeWorkspace?.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 
-          'p-4 md:p-8'
-        }`}>
+        {isPagesDemo && <p className="workspace-demo-notice shrink-0 border-b border-border bg-muted py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
+        <div id="workspace-main-content" ref={mainContentRef} tabIndex={-1} className="workspace-main-scroll min-h-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
           <Suspense fallback={<p className="py-4 text-sm text-muted-foreground" role="status">Loading workspace page…</p>}>
             <RouteBoundary><Outlet /></RouteBoundary>
           </Suspense>
