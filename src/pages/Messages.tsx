@@ -1,3 +1,4 @@
+import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { MessageReactionPicker, MessageReactionChips } from "@/components/chat/MessageReactions";
@@ -795,12 +796,44 @@ export default function Messages() {
                       <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                     )}
                   </Avatar>
-                  <div className="flex min-w-0 max-w-[85%] flex-col items-start">
-                    <div className="flex items-baseline gap-2 mb-1 px-1">
-                      <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
-                      <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
+                  <div className="flex w-fit min-w-0 max-w-full flex-col items-start sm:max-w-[85%]">
+                    <div className="mb-1 flex min-h-9 w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-1">
+                        <span className="font-[600] text-foreground text-sm break-words [overflow-wrap:anywhere]">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
+                        <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
+                      </div>
+                      <MessageActionBar>
+                        <MessageReactionPicker {...reactionProps(msg)} />
+                        <Button aria-label="Reply to message" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
+                        <DropdownMenu modal={false}>
+                          <DropdownMenuTrigger asChild>
+                            <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="rounded-xl">
+                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
+                              {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
+                            </DropdownMenuItem>}
+                            {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
+                              setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "dm", scope: "personal" });
+                            }}>Create task</DropdownMenuItem>}
+                            <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
+                              {msg.is_pinned ? "Unpin Message" : "Pin Message"}
+                            </DropdownMenuItem>
+                            {msg.isMe && msg.type === 'text' && (
+                              <DropdownMenuItem onClick={() => {
+                                setEditingMessage(msg);
+                                setNewMessage(msg.content);
+                              }}>
+                                Edit
+                              </DropdownMenuItem>
+                            )}
+                            {msg.isMe && <DropdownMenuItem onClick={() => setMessageToDelete(msg)} className="text-destructive">Delete</DropdownMenuItem>}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </MessageActionBar>
                     </div>
-                    <div className={`p-3.5 rounded-2xl shadow-sm border ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
+                    <div data-message-bubble className={`w-full p-3.5 rounded-2xl shadow-sm border ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
                       {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-800 dark:text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
                       {msg.replyTo && (
                         <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg border-l-2 border-accent text-xs">
@@ -834,37 +867,7 @@ export default function Messages() {
 
                     <MessageReactionChips {...reactionProps(msg)} />
                   </div>
-                  
-                  <div className="absolute right-0 top-0 opacity-100 sm:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
-                    <MessageReactionPicker {...reactionProps(msg)} />
-                    <Button variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger asChild>
-                        <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="rounded-xl">
-                        <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
-                        {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
-                          {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
-                        </DropdownMenuItem>}
-                        {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
-                          setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "dm", scope: "personal" });
-                        }}>Create task</DropdownMenuItem>}
-                        <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
-                          {msg.is_pinned ? "Unpin Message" : "Pin Message"}
-                        </DropdownMenuItem>
-                        {msg.isMe && msg.type === 'text' && (
-                          <DropdownMenuItem onClick={() => {
-                            setEditingMessage(msg);
-                            setNewMessage(msg.content);
-                          }}>
-                            Edit
-                          </DropdownMenuItem>
-                        )}
-                        {msg.isMe && <DropdownMenuItem onClick={() => setMessageToDelete(msg)} className="text-destructive">Delete</DropdownMenuItem>}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
+
                 </motion.div>
               ))}
             </div>

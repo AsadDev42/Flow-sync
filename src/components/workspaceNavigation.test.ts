@@ -4,12 +4,12 @@ import type { UserRole } from "@/contexts/WorkspaceContext";
 
 const roles: UserRole[] = ["Super Admin", "Owner", "Admin", "Manager", "Team Lead", "Member", "Client"];
 const existing = ["/dashboard", "/projects", "/kanban", "/tasks", "/channels", "/messages", "/calendar", "/reminders", "/leave",
-  "/payroll", "/sops", "/files", "/video-recording", "/time-tracker", "/reports", "/ai", "/settings?tab=team",
-  "/integrations", "/billing", "/settings"];
+  "/payroll", "/files", "/video-recording", "/time-tracker", "/reports", "/ai",
+  "/integrations", "/settings"];
 const flattened = (role: UserRole) => getWorkspaceNavigation(role).flatMap((group) => group.items);
 
 describe("role-aware sidebar", () => {
-  it.each(roles.filter((role) => role !== "Client"))("%s retains every previous route and starts at Home without a duplicate Inbox shortcut", (role) => {
+  it.each(roles.filter((role) => role !== "Client"))("%s starts at Home and keeps Team Directory, SOPs and Billing out of the sidebar", (role) => {
     const hrefs = flattened(role).map(({ href }) => href);
     expect(hrefs[0]).toBe("/dashboard");
     const expected = role === "Member" ? existing.map((href) => href === "/tasks" ? "/tasks?scope=mine" : href) : existing;
@@ -20,8 +20,8 @@ describe("role-aware sidebar", () => {
     const work = role === "Member" ? ["/tasks?scope=mine", "/projects", "/kanban"] : ["/projects", "/tasks", "/kanban"];
     expect(flattened(role).map(({ href }) => href)).toEqual([
       "/dashboard", ...work, "/channels", "/messages", "/calendar", "/reminders",
-      "/sops", "/files", "/video-recording", "/ai", "/time-tracker", "/reports",
-      "/settings?tab=team", "/leave", "/payroll", "/integrations", "/billing", "/settings",
+      "/files", "/video-recording", "/ai", "/time-tracker", "/reports",
+      "/leave", "/payroll", "/integrations", "/settings",
     ]);
   });
   it("makes existing personal payslips distinct from admin Payroll", () => {

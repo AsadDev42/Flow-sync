@@ -27,10 +27,11 @@ def verify(browser, base):
             links = navigation.get_by_role("link")
             labels = links.evaluate_all("items => items.map(item => item.getAttribute('aria-label') || item.querySelector('span.flex-1')?.textContent?.trim())")
             for first, second in (("Channels", "Messages"), ("Calendar", "Reminders"),
-                                  ("Time Tracker", "Reports"), ("Integrations", "Billing"), ("Billing", "Settings")):
+                                  ("Time Tracker", "Reports"), ("Integrations", "Settings")):
                 assert labels.index(second) == labels.index(first) + 1, labels
             assert labels[0] == "Home" and labels[-1] == "Settings", labels
-            assert len(labels) == 20 and len(set(labels)) == 20, labels
+            assert len(labels) == 17 and len(set(labels)) == 17, labels
+            assert not {"Team Directory", "SOPs", "Billing"} & set(labels), labels
             expect(navigation.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "page")
             categories = navigation.get_by_role("heading")
             assert categories.count() > 0

@@ -1,3 +1,4 @@
+import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { newReplyCount, newestReply } from "@/components/chat/followedThreads";
@@ -1059,12 +1060,19 @@ export default function Channels() {
                           <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                         )}
                       </Avatar>
-                      <div className="flex w-full min-w-0 max-w-[85%] flex-col items-start">
-                        <div className="flex items-baseline gap-2 mb-1 px-1">
-                          <span className="font-[600] text-foreground text-sm">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
-                          <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
+                      <div className="flex w-fit min-w-0 max-w-full flex-col items-start sm:max-w-[85%]">
+                        <div className="mb-1 flex min-h-9 w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-1">
+                            <span className="font-[600] text-foreground text-sm break-words [overflow-wrap:anywhere]">{msg.isMe ? userProfile?.name || 'You' : msg.user}</span>
+                            <span className="text-xs dark:text-[11px] text-muted-foreground">{msg.time}</span>
+                          </div>
+                          <MessageActionBar>
+                            <MessageReactionPicker {...reactionProps(msg)} />
+                            <Button aria-label="Reply in channel" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
+                            {renderMessageActions(msg)}
+                          </MessageActionBar>
                         </div>
-                        <div className={`max-w-full p-3.5 rounded-2xl shadow-sm border [overflow-wrap:anywhere] ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
+                        <div data-message-bubble className={`max-w-full w-full p-3.5 rounded-2xl shadow-sm border [overflow-wrap:anywhere] ${msg.isMe ? 'bg-primary/5 dark:bg-primary/10 border-primary/20 text-foreground rounded-tl-sm' : 'bg-card border-border text-foreground rounded-tl-sm'}`}>
                           {msg.is_pinned && <div className="text-[10px] uppercase font-bold text-amber-800 dark:text-amber-500 mb-1 flex items-center gap-1"><Info className="w-3 h-3" /> Pinned</div>}
                           {msg.replyTo && (
                             <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg border-l-2 border-primary text-xs">
@@ -1107,13 +1115,7 @@ export default function Channels() {
                         )}
                         <MessageReactionChips {...reactionProps(msg)} />
                       </div>
-                      
-                      {/* Hover Actions */}
-                      <div className="absolute right-0 top-0 opacity-100 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-card border border-border/50 rounded-xl shadow-sm p-1 z-10">
-                        <MessageReactionPicker {...reactionProps(msg)} />
-                        <Button aria-label="Reply in channel" variant="ghost" size="icon" onClick={() => setReplyingTo(msg)} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><Reply className="h-4 w-4" /></Button>
-                        {renderMessageActions(msg)}
-                      </div>
+
                     </motion.div>
                   ))}
                 </div>
@@ -1385,19 +1387,19 @@ export default function Channels() {
           originalUnavailable={isThreadOnlyReply(activeThread)}
           threadOnlySupported={backendMode === "local"}
           focusedMessageId={thread?.focusedMessageId}
-          renderReplyActions={(message) => renderMessageActions(message, true)}
+          renderReplyActions={(message, isOriginal) => (
+            <MessageActionBar alwaysVisible>
+              <MessageReactionPicker {...reactionProps(message)} />
+              {(!isOriginal || isThreadOnlyReply(message)) && renderMessageActions(message, true)}
+            </MessageActionBar>
+          )}
           onClose={closeThread}
           onSend={sendThreadReply}
           follow={follows.enabled ? {
             selected: Object.prototype.hasOwnProperty.call(follows.rows, activeThread.id),
             toggle: () => follows.save(activeThread.id, Object.prototype.hasOwnProperty.call(follows.rows, activeThread.id) ? null : openNewest, true),
           } : undefined}
-          renderReactions={(message) => (
-            <div className="flex flex-wrap items-center gap-1">
-              <MessageReactionPicker {...reactionProps(message)} />
-              <MessageReactionChips {...reactionProps(message)} />
-            </div>
-          )}
+          renderReactions={(message) => <MessageReactionChips {...reactionProps(message)} />}
           renderContent={(message) => (
             <div className="min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]">
               {message.content && <p className="whitespace-pre-wrap">{renderMessageContent(message.content)}</p>}
