@@ -20,7 +20,7 @@
 import { firestore, firebaseAuth, firebaseStorage, isFirebaseConfigured } from '../firebase';
 import { isPagesDemo } from '../appRouting';
 import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel, saveFirestoreWorkspaceGeneral } from './firestore';
-import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalWorkspaceGeneral } from './local';
+import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral } from './local';
 
 export type BackendMode = 'firebase' | 'local';
 
@@ -69,4 +69,19 @@ export async function saveWorkspaceGeneral(workspaceId: string, actorId: string,
     throw new Error("Workspace settings can only be saved with a verified session.");
   }
   return saveFirestoreWorkspaceGeneral(firestore, workspaceId, values);
+}
+
+
+/** Real Firebase identity, never the prototype adapter's demo account. */
+export async function getHostedPayrollAccountId(): Promise<string | null> {
+  if (backendMode !== "firebase" || !firebaseAuth) return null;
+  await firebaseAuth.authStateReady();
+  const account = firebaseAuth.currentUser;
+  return account?.emailVerified ? account.uid : null;
+}
+
+/** Hosted support is deliberately not enabled without verified persistence. */
+export function saveTaskPlanning(target: Parameters<typeof saveLocalTaskPlanning>[0], start: string | null, estimate: string) {
+  if (backendMode !== "local") throw new Error("Planning is available only in the local demo.");
+  return saveLocalTaskPlanning(target, start, estimate);
 }

@@ -20,6 +20,8 @@ export interface TimerStartOptions {
 
 interface TimerPanelProps {
   entry: TimeEntry | null;
+  initialTaskId?: string;
+  initialProjectId?: string;
   tasks: Task[];
   projects: Project[];
   onStart: (opts: TimerStartOptions) => void | Promise<void>;
@@ -29,11 +31,11 @@ interface TimerPanelProps {
   busy?: boolean;
 }
 
-export default function TimerPanel({ entry, tasks, projects, onStart, onPause, onResume, onStop, busy = false }: TimerPanelProps) {
+export default function TimerPanel({ entry, initialTaskId, initialProjectId, tasks, projects, onStart, onPause, onResume, onStop, busy = false }: TimerPanelProps) {
   const reduceMotion = useReducedMotion();
   const [description, setDescription] = useState("");
-  const [taskId, setTaskId] = useState(NONE);
-  const [projectId, setProjectId] = useState(NONE);
+  const [taskId, setTaskId] = useState(initialTaskId ?? NONE);
+  const [projectId, setProjectId] = useState(initialProjectId ?? NONE);
   const [now, setNow] = useState(() => new Date());
 
   // The tick only drives `now`; elapsed is always derived from the entry
@@ -52,8 +54,8 @@ export default function TimerPanel({ entry, tasks, projects, onStart, onPause, o
       project_id: projectId === NONE ? undefined : projectId,
     });
     setDescription("");
-    setTaskId(NONE);
-    setProjectId(NONE);
+    setTaskId(initialTaskId ?? NONE);
+    setProjectId(initialProjectId ?? NONE);
   };
 
   return (
@@ -69,7 +71,7 @@ export default function TimerPanel({ entry, tasks, projects, onStart, onPause, o
               <h2 className="text-lg font-semibold text-foreground">Start tracking</h2>
               <p className="text-sm text-muted-foreground mt-1">Start a timer for what you are working on right now.</p>
             </div>
-            <div className="grid gap-4 md:grid-cols-[1fr_220px_220px_auto] md:items-end">
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
               <div className="grid gap-2">
                 <Label htmlFor="timer-description">Description</Label>
                 <Input
@@ -80,9 +82,9 @@ export default function TimerPanel({ entry, tasks, projects, onStart, onPause, o
                 />
               </div>
               <div className="grid gap-2">
-                <Label>Task (optional)</Label>
+                <Label htmlFor="timer-task">Task (optional)</Label>
                 <Select value={taskId} onValueChange={setTaskId}>
-                  <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                  <SelectTrigger id="timer-task"><SelectValue placeholder="None" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>None</SelectItem>
                     {tasks.map((task) => (
@@ -92,9 +94,9 @@ export default function TimerPanel({ entry, tasks, projects, onStart, onPause, o
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label>Project (optional)</Label>
+                <Label htmlFor="timer-project">Project (optional)</Label>
                 <Select value={projectId} onValueChange={setProjectId}>
-                  <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                  <SelectTrigger id="timer-project"><SelectValue placeholder="None" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>None</SelectItem>
                     {projects.map((project) => (

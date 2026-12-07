@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AlertTriangle, Clock, Pencil, Plus, Sunrise, Sunset } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { taskAccess, visibleTaskScope } from "@/lib/taskAccess";
 import { backendMode } from "@/lib/backend";
 import { toast } from "sonner";
 import type { DailyLog, Project, Task, TimeEntry } from "@/lib/database.types";
@@ -91,10 +92,10 @@ function ReadField({ label, value }: { label: string; value?: string | null }) {
 
 export default function TimeTracker() {
   const workspace = useWorkspace();
-  return <TimeTrackerWorkspace key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id])} {...workspace} />;
+  return <TimeTrackerWorkspace key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole])} {...workspace} />;
 }
 
-function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeof useWorkspace>) {
+function TimeTrackerWorkspace({ activeWorkspace, userProfile, userRole, rolePermissions }: ReturnType<typeof useWorkspace>) {
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [dailyLog, setDailyLog] = useState<DailyLog | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -124,7 +125,17 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
       return next;
     }, { replace: true });
   };
+  const viewAll = taskAccess(userRole, rolePermissions[userRole]).viewAll;
   const runningEntry = entries.find((e) => !e.end_time) ?? null;
+  const requestedTask = params.get("task");
+  const linkedTask = requestedTask && userRole !== "Client" ? tasks.find((task) => task.id === requestedTask) : undefined;
+  const linkedProject = linkedTask?.project_id ? projects.find((project) => project.id === linkedTask.project_id) : undefined;
+  const taskContext = linkedTask && (!linkedTask.project_id || linkedProject) ? linkedTask : undefined;
+  const clearTaskContext = () => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    next.delete("task");
+    return next;
+  }, { replace: true });
 
   const fetchAll = useCallback(async () => {
     if (!activeWorkspace || !userProfile?.id) return;
@@ -152,8 +163,9 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
           challenges: log.eod_challenges ?? "",
         });
       }
-      setTasks((taskData ?? []) as Task[]);
-      setProjects((projectData ?? []) as Project[]);
+      const scope = visibleTaskScope(projectData ?? [], taskData ?? [], [], userProfile.id, viewAll);
+      setTasks(scope.tasks);
+      setProjects(scope.projects);
     } catch (err) {
       console.error(err);
       setLoadError(errMessage(err));
@@ -161,7 +173,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspace, userProfile?.id]);
+  }, [activeWorkspace, userProfile?.id, viewAll]);
 
   useEffect(() => {
     fetchAll();
@@ -178,6 +190,12 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
     if (!activeWorkspace || !userProfile?.id) return;
     setTimerBusy(true);
     try {
+      const existing = await db.timeEntries.getRunning(activeWorkspace.id, userProfile.id);
+      if (existing) {
+        await refreshEntries();
+        toast.info("A timer is already active. Stop it before starting a new one.");
+        return;
+      }
       await db.timeEntries.start(activeWorkspace.id, userProfile.id, opts);
       await refreshEntries();
       toast.success("Timer started");
@@ -436,8 +454,32 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
             ))}
           </div>
 
+          {requestedTask && (
+            <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="min-w-0 space-y-1">
+                <p className="break-words font-medium">
+                  {taskContext ? `Tracking time for ${taskContext.title}` : "This task is unavailable in this workspace."}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {!taskContext ? "Choose another task or continue without linking one."
+                    : runningEntry && runningEntry.task_id !== taskContext.id
+                      ? "Your existing timer is unchanged. Stop it before starting a timer for this task, or add a manual entry."
+                      : "Time is only recorded when you start the timer or save a manual entry."}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {taskContext && <Button asChild variant="outline" size="sm">
+                  <Link to={`/tasks?${new URLSearchParams({ task: taskContext.id })}`}>Back to task</Link>
+                </Button>}
+                <Button variant="ghost" size="sm" onClick={clearTaskContext}>Clear task link</Button>
+              </div>
+            </Card>
+          )}
           <TimerPanel
+            key={taskContext?.id ?? "unlinked"}
             entry={runningEntry}
+            initialTaskId={taskContext?.id}
+            initialProjectId={taskContext ? linkedProject?.id : undefined}
             tasks={tasks}
             projects={projects}
             onStart={handleStart}
@@ -600,6 +642,8 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile }: ReturnType<typeo
         }}
         entry={editingEntry}
         initialDate={entryDate}
+        initialTaskId={taskContext?.id}
+        initialProjectId={taskContext ? linkedProject?.id : undefined}
         tasks={tasks}
         projects={projects}
         onSave={handleManualSave}

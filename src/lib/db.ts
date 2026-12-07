@@ -1,6 +1,7 @@
 import { sortTaskSteps } from "./taskSteps";
 import { leaveRequestHandoffPath } from "./leaveRequestHandoff";
 import { backendMode, db as client } from './backend';
+import { listLocalProjectsWithMembers } from "./backend/localProjectMembers";
 import { isPagesDemo } from './appRouting';
 import { canPlanSopReview, isSopReviewDate, type SopReviewInput } from './sopReview';
 import { verifyWorkspaceRole } from './backend/workspaceMembership';
@@ -344,6 +345,7 @@ export const db = {
   // ── Projects ──────────────────────────────────────────────────────────────
   projects: {
     list: async (workspaceId: string) => {
+      if (backendMode === "local") return listLocalProjectsWithMembers(workspaceId);
       const { data, error } = await client.from('projects').select('*, project_members(user_id, profiles(name, avatar_url))').eq('workspace_id', workspaceId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
@@ -2152,9 +2154,17 @@ export const db = {
         }
         if (slip.status !== 'paid') {
           const { data: saved, error: slipError } = await client.from('payslips')
-            .update({ status: 'paid', paid_at: updated.paid_at ?? now }).eq('id', slip.id).select();
+            .update({ status: 'paid', paid_at: updated.paid_at ?? now,
+              ...(backendMode === 'local' ? { payslip_email_delivery: { status: 'demo_preview', checked_at: now } } : {}),
+            }).eq('id', slip.id).eq('status', 'issued').select();
           if (slipError) throw slipError;
-          if (!saved?.length) throw new Error('The payment was recorded but the payslip did not update. Retry to sync the payslip.');
+          if (!saved?.length) {
+            const { data: currentSlip, error: currentSlipError } = await client.from('payslips')
+              .select('status').eq('id', slip.id).maybeSingle();
+            if (currentSlipError || currentSlip?.status !== 'paid') {
+              throw new Error('The payment was recorded but the payslip did not update. Retry to sync the payslip.');
+            }
+          }
         }
 
         // Complete only once and only when every item has a paid payslip.

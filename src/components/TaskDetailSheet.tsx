@@ -1,3 +1,9 @@
+import { Link } from "react-router-dom";
+import { TaskPlanningFields } from "@/components/TaskPlanningFields";
+import { TaskChildTasks } from "@/components/TaskChildTasks";
+import { localChildTasks } from "@/lib/backend/local";
+import { TaskCommentThread } from "@/components/TaskCommentThread";
+import { TaskRelated } from "@/components/TaskRelated";
 import { TaskCustomFields } from "@/components/TaskCustomFields";
 import { TaskSteps } from "@/components/TaskSteps";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -11,7 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { ArrowRight, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
+import { ArrowRight, Clock, MoreHorizontal, Copy, Archive, Trash, AlertCircle, Sparkles, FileText, Pencil, Paperclip, MessageSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { db } from "@/lib/db";
 import { uploadFile, deleteFile, downloadFileBlob } from "@/lib/storage";
@@ -138,7 +144,16 @@ export function TaskDetailSheet({
     }
   }, [task?.id, loadDetails]);
 
-  if (!task || !localTask) return null;
+  if (!task || !localTask || task.id !== localTask.id) return null;
+  let assigneeOptions = workspaceMembers;
+  if (backendMode === "local" && task.parent_task_id) {
+    assigneeOptions = [];
+    if (workspaceId && workspaceId === task.workspace_id && workspaceId === activeWorkspace?.id) {
+      try {
+        assigneeOptions = localChildTasks.read({ workspaceId, projectId: task.project_id, taskId: task.id }).people;
+      } catch { /* Never show workspace-wide assignment options on a subtask. */ }
+    }
+  }
 
   const logActivity = (action: string, details: any = {}) => {
     if (workspaceId) {
@@ -374,10 +389,17 @@ export function TaskDetailSheet({
           <div className="min-w-0 flex-1 flex flex-col md:border-r border-border/50">
             <div className="border-b border-border/50 p-4 sm:p-6">
               <div className="mb-3 flex items-center justify-between gap-2 pr-8">
-                <Badge variant="outline" className="bg-background border-border text-muted-foreground">
+                <Badge variant="outline" className="block min-w-0 truncate bg-background border-border text-muted-foreground">
                   {localTask.projects?.name || localTask.project_name || "No Project"}
                 </Badge>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
+                  {userRole !== "Client" && userProfile?.id && workspaceId && activeWorkspace?.id === workspaceId && (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/time-tracker?${new URLSearchParams({ task: task.id })}`}>
+                        <Clock className="mr-1.5 h-4 w-4" /> Track time
+                      </Link>
+                    </Button>
+                  )}
                   <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Task options">
@@ -448,14 +470,16 @@ export function TaskDetailSheet({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <span className="text-muted-foreground text-xs font-medium">Assignee</span>
-                  <select
+                  <label htmlFor="task-detail-assignee" className="text-muted-foreground text-xs font-medium">Assignee</label>
+                  <select id="task-detail-assignee"
                     className={`${selectClass} text-xs`}
                     value={localTask.assignee_id || ""}
                     onChange={(e) => saveFieldNow("assignee_id", e.target.value || null, "Updated assignee")}
                   >
                     <option value="">Unassigned</option>
-                    {workspaceMembers.map((m) => (
+                    {localTask.assignee_id && !assigneeOptions.some(member => memberId(member) === localTask.assignee_id) &&
+                      <option value={localTask.assignee_id} disabled>{task.parent_task_id ? "Former project member" : "Previous assignee"}</option>}
+                    {assigneeOptions.map((m) => (
                       <option key={memberId(m)} value={memberId(m)}>{memberName(m)}</option>
                     ))}
                   </select>
@@ -464,12 +488,29 @@ export function TaskDetailSheet({
                   <span className="text-muted-foreground text-xs font-medium">Due Date</span>
                   <input
                     type="date"
+                    aria-label="Due Date"
                     value={localTask.due_date ? new Date(localTask.due_date).toISOString().split("T")[0] : ""}
                     onChange={(e) => saveFieldNow("due_date", e.target.value || null, "Updated due date")}
                     className="flex h-8 w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
                   />
                 </div>
               </div>
+
+              {backendMode === "local" && workspaceId && workspaceId === activeWorkspace?.id && task.project_id && (
+                <TaskPlanningFields
+                  key={JSON.stringify([workspaceId, task.project_id, task.id, userRole])}
+                  target={{ workspaceId, projectId: task.project_id, taskId: task.id }}
+                  startDate={localTask.planned_start_date}
+                  estimateMinutes={localTask.estimate_minutes}
+                  editable={!!userProfile?.id && !localTask.is_archived && taskAccess(userRole, rolePermissions[userRole]).edit}
+                  onSaved={(patch) => {
+                    committedRef.current = { ...committedRef.current, ...patch };
+                    const next = { ...localTask, ...patch };
+                    setLocalTask(next);
+                    onUpdate(next);
+                  }}
+                />
+              )}
 
               {workspaceId && workspaceId === activeWorkspace?.id && userProfile?.id && (
                 <TaskMessageSource key={localTask.id} storedSource={localTask.source_channel_message}
@@ -495,6 +536,12 @@ export function TaskDetailSheet({
                 <TaskDependencies key={JSON.stringify([workspaceId, task.project_id, task.id])}
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
                   reportBlocked={reportBlocked} />
+              )}
+              {backendMode === "local" && userRole !== "Client" && !!userProfile?.id && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
+                <TaskRelated key={JSON.stringify([workspaceId, task.project_id, task.id, userProfile.id, userRole])}
+                  workspaceId={workspaceId} projectId={task.project_id} taskId={task.id} userId={userProfile.id}
+                  viewAll={taskAccess(userRole, rolePermissions[userRole]).viewAll}
+                  editable={taskAccess(userRole, rolePermissions[userRole]).edit} />
               )}
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-foreground flex items-center justify-between">
@@ -542,6 +589,13 @@ export function TaskDetailSheet({
                 allowAI={userRole === "Owner" || userRole === "Super Admin" || !!rolePermissions[userRole]?.["Access AI Assistant"]}
                 onActivity={(action) => { logActivity(action); void refreshActivity(); }}
               />
+
+              {backendMode === "local" && workspaceId === task.workspace_id && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
+                <TaskChildTasks key={JSON.stringify([workspaceId, task.project_id, task.id, userRole])}
+                  workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
+                  isChild={!!task.parent_task_id}
+                  editable={!!userProfile?.id && taskAccess(userRole, rolePermissions[userRole]).create} />
+              )}
 
               {workspaceId && workspaceId === activeWorkspace?.id && task.project_id && (
                 <TaskCustomFields
@@ -601,7 +655,7 @@ export function TaskDetailSheet({
                         {item.profiles?.name?.substring(0, 2).toUpperCase() || "U"}
                       </div>
                     )}
-                    <div className="flex-1">
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between mb-1">
                         <div className="flex items-baseline gap-2">
                           <span className="text-sm font-medium text-foreground">{item.profiles?.name || "User"}</span>
@@ -616,7 +670,13 @@ export function TaskDetailSheet({
                       {isActivity ? (
                         <p className="text-sm text-muted-foreground italic">{item.action}</p>
                       ) : (
-                        <p className="text-sm text-muted-foreground bg-background p-3 rounded-xl border border-border whitespace-pre-wrap">{item.content}</p>
+                        <>
+                          <p className="text-sm text-muted-foreground bg-background p-3 rounded-xl border border-border whitespace-pre-wrap break-words">{item.content}</p>
+                          {backendMode === "local" && userRole !== "Client" && userProfile?.id && workspaceId
+                            && workspaceId === activeWorkspace?.id && task.project_id && (
+                            <TaskCommentThread target={{ actorId: userProfile.id, workspaceId, projectId: task.project_id, taskId: task.id, commentId: item.id }} />
+                          )}
+                        </>
                       )}
                     </div>
                   </div>

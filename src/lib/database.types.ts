@@ -680,6 +680,7 @@ export interface Payslip {
   total_deductions: number;
   net: number;
   status: 'issued' | 'paid';
+  payslip_email_delivery?: { status: 'demo_preview' | 'processing' | 'accepted' | 'not_configured' | 'recipient_unverified' | 'failed'; checked_at: string };
   issued_at: string;
   paid_at?: string | null;
   created_at?: string;

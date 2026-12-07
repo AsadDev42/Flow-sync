@@ -207,6 +207,7 @@ def demo_payroll(page, base):
     expect(payslip).to_contain_text(name)
     payslip.get_by_role("button", name="Close", exact=True).first.click()
     expect(page.get_by_text("0 paid · 2 awaiting payment", exact=True)).to_be_visible()
+    expect(page.get_by_text("Email preview only · no email sent", exact=True)).to_have_count(0)
     page.get_by_role("textbox", name="Find employee in this run").fill(name)
     expect(page.get_by_role("row").filter(has_text=other)).to_have_count(0)
     row.get_by_role("button", name="Mark paid", exact=True).click()
@@ -216,6 +217,7 @@ def demo_payroll(page, base):
     payment.get_by_role("button", name="Mark paid", exact=True).click()
     expect(page.get_by_text("1 paid · 1 awaiting payment", exact=True)).to_be_visible()
     expect(row).to_contain_text("Bank transfer")
+    expect(row).to_contain_text("Email preview only · no email sent")
     page.get_by_role("textbox", name="Find employee in this run").clear()
     status = page.get_by_role("combobox", name="Filter payment status")
     status.click()
@@ -232,9 +234,26 @@ def demo_payroll(page, base):
     page.get_by_role("tab", name="Payroll Runs", exact=True).click()
     page.get_by_role("button", name=re.compile(re.escape(period))).click()
     expect(page.get_by_text("2 paid · 0 awaiting payment", exact=True)).to_be_visible()
+    expect(page.get_by_text("Email preview only · no email sent", exact=True)).to_have_count(2)
     row.get_by_role("button", name=f"View payslip for {name}", exact=True).click()
     expect(payslip).to_contain_text("Paid")
     payslip.get_by_role("button", name="Close", exact=True).first.click()
+    # Exact links must only use My Payslips, even for administrators.
+    test_slips = page.evaluate("""() => {
+        const db = JSON.parse(localStorage.getItem('flowsync_local_db_v1'));
+        const own = db.payslips.find((slip) => slip.user_id === 'usr_asad_01' && slip.status === 'paid');
+        const other = db.payslips.find((slip) => slip.user_id !== 'usr_asad_01' && slip.status === 'paid');
+        return { own: own.id, other: other.id, workspace: own.workspace_id };
+    }""")
+    open_demo(page, base, f"payroll?workspace={test_slips['workspace']}&slip={test_slips['own']}")
+    expect(payslip).to_contain_text("Paid")
+    payslip.get_by_role("button", name="Close", exact=True).first.click()
+    expect(payslip).to_have_count(0)
+    assert "slip=" not in page.url
+    open_demo(page, base, f"payroll?workspace={test_slips['workspace']}&slip={test_slips['other']}")
+    expect(page.get_by_text("This payslip is not available to this account.", exact=True)).to_be_visible()
+    expect(payslip).to_have_count(0)
+    open_demo(page, base, "payroll")
     if page.viewport_size["width"] >= 1024:
         page.locator("button.border-dashed:has(.lucide-plus)").click()
         new_workspace = page.get_by_role("dialog", name="Create Workspace", exact=True)
@@ -242,7 +261,7 @@ def demo_payroll(page, base):
         new_workspace.get_by_role("button", name="Create Workspace", exact=True).click()
         expect(page.get_by_role("heading", name="Sample QA workspace", exact=True)).to_be_visible()
         page.get_by_role("tab", name="Payroll Runs", exact=True).click()
-        expect(page.get_by_text("No payroll runs yet.", exact=False)).to_be_visible()
+        expect(page.get_by_text("No payroll runs yet", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name=re.compile(re.escape(period)))).to_have_count(0)
 
 

@@ -65,11 +65,14 @@ def exercise(browser, base, width):
     nav = page.get_by_role("button", name="Open workspace navigation", exact=True)
     if nav.is_visible():
         nav.click()
-    other = page.get_by_role("button", name="Switch to Separate scope", exact=True)
-    expect(other).to_be_visible()
-    if other.get_attribute("aria-pressed") != "true":
-        other.click()
-    expect(other).to_have_attribute("aria-pressed", "true")
+    page.get_by_role("button", name="Switch workspace: FlowSync Workspace", exact=True).click()
+    page.get_by_role("button", name="Separate scope", exact=True).click()
+    current = page.get_by_role("button", name="Switch workspace: Separate scope", exact=True)
+    expect(current).to_be_visible()
+    current.click()
+    selected = page.get_by_role("button", name="Separate scope", exact=True)
+    expect(selected).to_have_attribute("aria-current", "true")
+    selected.press("Escape")
     if page.get_by_role("dialog", name="Workspace navigation").is_visible():
         page.keyboard.press("Escape")
         expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
