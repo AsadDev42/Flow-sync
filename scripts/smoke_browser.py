@@ -14,6 +14,11 @@ from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_workspace_rail import verify as workspace_rail
+from smoke_workspace_panel_collapse import exercise as workspace_panel_collapse
+from smoke_audit_work_filters import verify as audit_work_filters
+from smoke_audit_comms_calendar import exercise as audit_comms_calendar
+from smoke_audit_comms_chat import exercise as audit_comms_chat
+from smoke_audit_operations import exercise as audit_operations
 from smoke_task_detail_height import verify as task_detail_height
 from smoke_task_grid_click import verify as task_grid_click
 from smoke_kanban_warning_contrast import exercise as kanban_warning_contrast
@@ -25,6 +30,7 @@ from smoke_settings_workspace_appearance import verify as settings_workspace
 from smoke_quick_find_header import check as quick_find_header
 from smoke_reports_date_range import check as reports_date_range
 from smoke_project_task_create import exercise as project_task_create
+from smoke_project_empty import verify as project_empty
 from smoke_project_discussion import exercise as project_discussion
 from smoke_project_starter import owner_flow as starter_project
 from smoke_settings_preview_roles import exercise as settings_preview
@@ -77,7 +83,12 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
+                workspace_panel_collapse(browser, base)
                 compact_chat_layout(browser, base)
+                audit_comms_calendar(browser, base, 320)
+                audit_comms_chat(browser, base, 320)
+                audit_work_filters(browser, base, 1180)
+                audit_operations(browser, base, 320)
                 kanban_warning_contrast(browser, base)
                 for width, height in ((904, 1254), (390, 750)):
                     with browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce") as sheet_context:
@@ -95,6 +106,7 @@ def main():
                     task_grid_click(browser, base, width)
                     project_task_create(browser, base, width)
                     if width == 390:
+                        project_empty(browser, base, width)
                         starter_project(browser, base, width)
                         project_discussion(browser, base, width)
                         settings_preview(browser, base, width)

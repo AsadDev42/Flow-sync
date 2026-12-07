@@ -37,7 +37,14 @@ def verify(browser, base, width):
         expect(filtered).to_be_visible()
         expect(new_project).to_have_count(1)
         expect(filtered.locator("..").get_by_role("button", name="New Project", exact=True)).to_have_count(0)
-        page.get_by_role("button", name="Clear filters", exact=True).click()
+        if width <= 600:
+            confirmation = page.locator('[data-sonner-toast][data-type="success"]').filter(has_text="Project created")
+            expect(confirmation).to_be_visible()
+            expect(confirmation).to_have_css("pointer-events", "none")
+            expect(confirmation.get_by_role("button", name="Open project")).to_have_css("pointer-events", "auto")
+        page.get_by_role("button", name="Clear filters", exact=True).click(timeout=1800)
+        if width <= 600:
+            expect(confirmation).to_be_visible()
         expect(search).to_have_value("")
         expect(page.get_by_role("heading", name="First project QA", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

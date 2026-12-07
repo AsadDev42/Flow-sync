@@ -747,7 +747,7 @@ function AttendanceTab({
                 <p className="text-sm text-muted-foreground">No time recorded yet for {selectedMember?.name} in this month.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-7 gap-2">
+              <div className="grid grid-cols-7 gap-1 [container-type:inline-size] sm:gap-2">
                 {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
                   <div key={day} className="text-center text-xs font-bold text-muted-foreground pb-2">{day}</div>
                 ))}
@@ -764,20 +764,23 @@ function AttendanceTab({
                   const derivedStatus = deriveAttendanceStatus({ date: dateObj, seconds, hasLog, now });
                   const status = displayStatusFor(dateKey, derivedStatus);
                   const isSelected = selectedDayKey === dateKey;
+                  const dayLabel = `${formatDayLabel(dateKey)} — ${DISPLAY_STATUS_LABEL[status]}`;
                   return (
                     <button
                       key={dateKey}
                       onClick={() => onSelectDay(dateKey)}
-                      title={`${formatDayLabel(dateKey)} — ${DISPLAY_STATUS_LABEL[status]}`}
-                      className={`aspect-square rounded-lg flex flex-col items-center justify-center transition-colors border ${isSelected ? 'ring-2 ring-primary bg-card border-border' : status === 'weekend' ? 'bg-muted text-muted-foreground border-transparent' : 'bg-card border-border hover:border-primary/50'}`}
+                      title={dayLabel}
+                      aria-label={dayLabel}
+                      aria-pressed={isSelected}
+                      className={`aspect-square min-h-8 min-w-0 rounded-lg flex flex-col items-center justify-center transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isSelected ? 'ring-2 ring-primary bg-card border-border' : status === 'weekend' ? 'bg-muted text-muted-foreground border-transparent' : 'bg-card border-border hover:border-primary/50'}`}
                     >
                       <span className="font-medium text-sm">{dayNum}</span>
                       <span className={`w-2 h-2 rounded-full mt-1 ${DISPLAY_STATUS_DOT[status]}`} />
                       {(status === 'full' || status === 'short' || status === 'absent') && (
-                        <span className="text-[10px] text-muted-foreground mt-0.5">{DISPLAY_STATUS_LABEL[status].split(' ')[0]}</span>
+                        <span className="mt-0.5 hidden text-[10px] text-muted-foreground [@container_(min-width:340px)]:inline">{DISPLAY_STATUS_LABEL[status].split(' ')[0]}</span>
                       )}
                       {status === 'leave' && (
-                        <span className="text-[10px] text-muted-foreground mt-0.5">Leave</span>
+                        <span className="mt-0.5 hidden text-[10px] text-muted-foreground [@container_(min-width:340px)]:inline">Leave</span>
                       )}
                     </button>
                   );

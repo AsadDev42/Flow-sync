@@ -1201,7 +1201,7 @@ export default function Channels() {
                             
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
+                                <Button variant="ghost" size="icon" aria-label="Attach files" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
                                   <Plus className="h-4 w-4" />
                                 </Button>
                               </DropdownMenuTrigger>
@@ -1217,7 +1217,7 @@ export default function Channels() {
 
                             <Popover>
                               <PopoverTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
+                                <Button variant="ghost" size="icon" aria-label="Add emoji" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
                                   <Smile className="h-4 w-4" />
                                 </Button>
                               </PopoverTrigger>
@@ -1269,8 +1269,8 @@ export default function Channels() {
             )}
 
             {activeTab === 'tasks' && (
-              <div className="flex-1 p-6 overflow-y-auto bg-background">
-                <div className="flex items-center justify-between mb-6">
+              <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
                   <Button asChild className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
                 </div>
@@ -1291,8 +1291,8 @@ export default function Channels() {
             )}
 
             {activeTab === 'files' && (
-              <div className="flex-1 p-6 overflow-y-auto bg-background">
-                <div className="flex items-center justify-between mb-6">
+              <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
                   <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
                 </div>
@@ -1304,7 +1304,7 @@ export default function Channels() {
                     <div className="space-y-2">
                       {files.map((f: any, i: number) => (
                         <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors">
-                          <FileText className="w-4 h-4 text-primary" /><span className="text-sm font-medium text-foreground">{f.name}</span><span className="text-xs text-muted-foreground ml-auto">{f.from} · {f.time}</span>
+                          <FileText className="w-4 h-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 break-all text-sm font-medium text-foreground">{f.name}</span><span className="ml-auto max-w-[35%] shrink-0 break-words text-right text-xs text-muted-foreground">{f.from} · {f.time}</span>
                         </ResolvedAnchor>
                       ))}
                     </div>
@@ -1314,8 +1314,8 @@ export default function Channels() {
             )}
 
             {activeTab === 'reports' && (
-              <div className="flex-1 p-6 overflow-y-auto bg-background">
-                <div className="flex items-center justify-between mb-6">
+              <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Channel Reports</h3>
                 </div>
                 {(() => {

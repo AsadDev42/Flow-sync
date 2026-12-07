@@ -16,6 +16,7 @@ import { format, addDays, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMo
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
+import { backendMode } from "@/lib/backend";
 import { effectiveStatus } from "@/lib/integrations";
 import type { IntegrationRecord } from "@/lib/database.types";
 import { calendarEventStart, calendarReminderDelay } from "@/lib/calendarTime";
@@ -770,7 +771,7 @@ function CalendarWorkspace() {
         days.push(
           <div
             key={cloneDay.toString()}
-            className={`min-h-[100px] p-2 border-r border-b border-border/50 transition-colors hover:bg-accent/50 ${!isSameMonth(cloneDay, monthStart) ? "text-muted-foreground bg-muted/30" : "bg-background/50"}`}
+            className={`min-h-[72px] min-w-0 p-1 sm:min-h-[100px] sm:p-2 border-r border-b border-border/50 transition-colors hover:bg-accent/50 ${!isSameMonth(cloneDay, monthStart) ? "text-muted-foreground bg-muted/30" : "bg-background/50"}`}
             onClick={() => {
               setCurrentDate(cloneDay);
               setView("Day");
@@ -815,7 +816,7 @@ function CalendarWorkspace() {
       <div className="border border-border/50 rounded-xl overflow-hidden bg-card">
         <div className="grid grid-cols-7 bg-muted/50 border-b border-border/50">
           {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-            <div key={d} className="py-2 text-center text-sm font-medium text-muted-foreground border-r border-border/50 last:border-0">{d}</div>
+            <div key={d} className="py-2 text-center text-xs font-medium text-muted-foreground border-r border-border/50 last:border-0 sm:text-sm">{d}</div>
           ))}
         </div>
         {rows}
@@ -949,31 +950,31 @@ function CalendarWorkspace() {
     const occurrences = expandOccurrences(startDate, addDays(startDate, 7));
 
     return (
-      <div className="border border-border/50 rounded-xl overflow-hidden bg-card flex flex-col h-[600px]">
-        <div className="grid grid-cols-8 bg-muted/50 border-b border-border/50">
-          <div className="py-2 text-center text-sm font-medium text-muted-foreground border-r border-border/50">Time</div>
-          {days.map(day => (
-            <div key={day.toString()} className="py-2 text-center border-r border-border/50 last:border-0">
-              <div className="text-xs text-muted-foreground uppercase">{format(day, 'EEE')}</div>
-              <div className={`text-sm font-medium mt-1 inline-flex w-6 h-6 items-center justify-center rounded-full ${isSameDay(day, new Date()) ? 'bg-primary text-primary-foreground' : 'text-foreground'}`}>
-                {format(day, 'd')}
-              </div>
-            </div>
-          ))}
-        </div>
-        {days.some(day => leaveForDay(day).length > 0) && (
-          <div className="grid grid-cols-8 border-b border-border/50 bg-muted/30">
-            <div className="py-1.5 text-center text-xs font-medium text-muted-foreground border-r border-border/50">All day</div>
+      <div role="region" aria-label="Weekly schedule" tabIndex={0} className="isolate h-[min(65dvh,600px)] min-h-72 overflow-auto rounded-xl border border-border/50 bg-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+        <div className="min-w-[42rem]">
+          <div className="sticky top-0 z-20 grid grid-cols-[3.75rem_repeat(7,minmax(0,1fr))] border-b border-border bg-card">
+            <div className="sticky left-0 z-10 border-r border-border bg-card py-2 text-center text-sm font-medium text-muted-foreground">Time</div>
             {days.map(day => (
-              <div key={`leave-${day.toString()}`} className="p-1 space-y-1 border-r border-border/50 last:border-0">
-                {leaveForDay(day).map(request => renderLeaveChip(request, day))}
+              <div key={day.toString()} className="py-2 text-center border-r border-border/50 last:border-0">
+                <div className="text-xs text-muted-foreground uppercase">{format(day, 'EEE')}</div>
+                <div className={`text-sm font-medium mt-1 inline-flex w-6 h-6 items-center justify-center rounded-full ${isSameDay(day, new Date()) ? 'bg-primary text-primary-foreground' : 'text-foreground'}`}>
+                  {format(day, 'd')}
+                </div>
               </div>
             ))}
           </div>
-        )}
-        <div className="flex-1 overflow-y-auto relative">
-          <div className="grid grid-cols-8 min-h-[800px]">
-            <div className="border-r border-border/50">
+          {days.some(day => leaveForDay(day).length > 0) && (
+            <div className="grid grid-cols-[3.75rem_repeat(7,minmax(0,1fr))] border-b border-border/50 bg-muted/30">
+              <div className="sticky left-0 z-10 border-r border-border/50 bg-card py-1.5 text-center text-xs font-medium text-muted-foreground">All day</div>
+              {days.map(day => (
+                <div key={`leave-${day.toString()}`} className="p-1 space-y-1 border-r border-border/50 last:border-0">
+                  {leaveForDay(day).map(request => renderLeaveChip(request, day))}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-[3.75rem_repeat(7,minmax(0,1fr))]">
+            <div className="sticky left-0 z-10 border-r border-border/50 bg-card">
               {Array.from({ length: 24 }).map((_, i) => (
                 <div key={i} className="h-16 border-b border-border/50 text-xs text-muted-foreground text-right pr-2 pt-1">
                   {i === 0 ? '12 AM' : i < 12 ? `${i} AM` : i === 12 ? '12 PM' : `${i - 12} PM`}
@@ -1131,28 +1132,6 @@ function CalendarWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* External calendar sync — state driven by the real google_calendar record */}
-      <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-            <CalendarIcon className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h3 className="text-sm font-medium text-foreground">Connect your calendar</h3>
-            <p className="text-xs text-muted-foreground">
-              {effectiveStatus(googleCalendarRecord) === 'verified'
-                ? 'Google Calendar is connected and verified.'
-                : googleCalendarRecord
-                  ? 'Google Calendar is configured but not verified — open Integrations to run the check.'
-                  : "External calendar sync isn't connected. Google Calendar connects with OAuth, which needs the live backend — it can't be connected in demo mode."}
-            </p>
-          </div>
-        </div>
-        <Button variant="outline" size="sm" asChild>
-          <Link to="/integrations">View Integrations</Link>
-        </Button>
-      </div>
-
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-4xl font-bold tracking-tight text-foreground mb-2">Calendar</h1>
@@ -1404,10 +1383,10 @@ function CalendarWorkspace() {
         </div>
       </div>
 
-      <Card className="glass-panel p-6">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-4">
-            <h2 className="text-2xl font-bold text-foreground">
+      <Card className="glass-panel p-3 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 sm:mb-6">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-foreground sm:text-2xl">
               {view === "Month" && format(currentDate, 'MMMM yyyy')}
               {view === "Week" && `${format(startOfWeek(currentDate), 'MMM d')} - ${format(endOfWeek(currentDate), 'MMM d, yyyy')}`}
               {view === "Day" && format(currentDate, 'MMMM d, yyyy')}
@@ -1415,7 +1394,7 @@ function CalendarWorkspace() {
             </h2>
           </div>
           {view !== "Agenda" && (
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <Button variant="outline" size="sm" onClick={() => setCurrentDate(new Date())}>Today</Button>
               <Button variant="outline" size="icon" aria-label={`Previous ${view.toLowerCase()}`} onClick={prev}><ChevronLeft className="w-4 h-4" /></Button>
               <Button variant="outline" size="icon" aria-label={`Next ${view.toLowerCase()}`} onClick={next}><ChevronRight className="w-4 h-4" /></Button>
@@ -1432,7 +1411,12 @@ function CalendarWorkspace() {
             transition={spring}
           >
             {view === "Month" && renderMonthView()}
-            {view === "Week" && renderWeekView()}
+            {view === "Week" && (
+              <>
+                <p className="mb-2 text-xs text-muted-foreground md:hidden">Swipe the week to see more days.</p>
+                {renderWeekView()}
+              </>
+            )}
             {view === "Day" && renderDayView()}
             {view === "Agenda" && renderAgendaView()}
           </motion.div>
@@ -1492,6 +1476,30 @@ function CalendarWorkspace() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* External calendar sync — state driven by the real google_calendar record */}
+      <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+            <CalendarIcon className="w-5 h-5 text-primary" />
+          </div>
+          <div>
+            <h3 className="text-sm font-medium text-foreground">Calendar sync</h3>
+            <p className="text-xs text-muted-foreground">
+              {effectiveStatus(googleCalendarRecord) === 'verified'
+                ? 'Google Calendar is connected and verified.'
+                : googleCalendarRecord
+                  ? 'Google Calendar is configured but not verified. See Integrations for status and requirements.'
+                  : backendMode === "local"
+                    ? "Google Calendar can’t be connected in the demo."
+                    : "Google Calendar isn’t connected. See Integrations for setup requirements."}
+            </p>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/integrations">View Integrations</Link>
+        </Button>
       </div>
 
       {/* Event Details Modal */}

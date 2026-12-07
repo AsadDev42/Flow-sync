@@ -143,6 +143,36 @@
 
 .workspace-shell-panel-bottom { border-color: var(--panel-edge); }
 
+.workspace-shell-desktop[data-panel-collapsed="true"] {
+  width: calc(var(--workspace-rail-width) + 8px);
+}
+
+.workspace-shell-desktop[data-panel-collapsed="true"] .workspace-shell-panel {
+  display: none;
+}
+
+.workspace-panel-toggle-inline {
+  color: var(--panel-text);
+  border: 1px solid var(--panel-edge);
+  background: var(--panel-fill);
+}
+
+.workspace-panel-toggle-inline:hover {
+  color: var(--panel-active);
+  background: var(--panel-glass);
+}
+
+.workspace-panel-toggle-rail {
+  margin-inline: auto;
+  color: #d9d9d9;
+}
+
+.workspace-panel-toggle-rail:hover {
+  color: white;
+  background: rgb(255 255 255 / 12%);
+}
+
+
 .workspace-shell-row {
   display: flex;
   align-items: center;
