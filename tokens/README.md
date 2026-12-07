@@ -10,10 +10,9 @@ and motion in Flow-sync.
 
 - Edit tokens **only** in `tokens/*.json` (Style Dictionary / DTCG format:
   `$value` + `$type`):
-  - `color.json` — M3 colour roles for the light (white) theme, seeded from the
-    indigo/violet brand seed (`primary` #4F46E5). Semantic roles only
-    (`primary`, `surface`, `onSurface`, `outlineVariant`, …), never raw palette
-    values in components.
+  - `color.json` — neutral light and charcoal dark colour roles. Use the
+    ribbon violet for primary actions, links and focus, not entire surfaces.
+    Component styles consume semantic roles, not raw palette values.
   - `typography.json` — M3 type scale (display / headline / title / body /
     label), Inter + system font stack.
   - `spacing.json` — 4-pt scale only: 0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64.
@@ -24,14 +23,13 @@ and motion in Flow-sync.
     spring-ish cubic-beziers; real springs live in framer-motion code).
 - `style-dictionary.config.mjs` (repo root) builds the tokens to:
   - `src/styles/tokens.css` — CSS custom properties under `:root`
-    (`--fs-color-primary`, `--fs-space-4`, `--fs-radius-medium`,
+    (`--fs-color-primary`, `--fs-hsl-primary`, `--fs-space-4`, `--fs-radius-medium`,
     `--fs-type-body-large-size`, `--fs-elevation-level1`, …)
   - `src/styles/tokens.ts` — a typed `tokens` export consumed by
     `tailwind.config.ts` and available to app code.
 - `src/index.css` maps the M3 tokens onto the shadcn/ui CSS variables
   (`--background`, `--primary`, `--sidebar-*`, `--radius`, …) that components
-  already consume. Light theme is the default; a derived `.dark` block is kept
-  so nothing breaks.
+  already consume, with mode-specific aliases for the dark palette.
 
 ### Rebuild
 

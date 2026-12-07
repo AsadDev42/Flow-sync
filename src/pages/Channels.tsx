@@ -702,10 +702,10 @@ export default function Channels() {
     const parts = text.split(/(@\w+|https?:\/\/[^\s]+)/g);
     return parts.map((part, i) => {
       if (part.startsWith('@')) {
-        return <span key={i} className="text-primary dark:text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
+        return <span key={i} className="text-primary font-semibold bg-primary/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary dark:text-accent hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary hover:underline">{part}</a>;
       }
       return part;
     });
@@ -891,7 +891,7 @@ export default function Channels() {
                             className="h-8 text-sm"
                           />
                         </div>
-                        <Button onClick={handleCreateChannel} className="w-full h-8 text-xs bg-primary text-white dark:text-primary-foreground">Create</Button>
+                        <Button onClick={handleCreateChannel} className="w-full h-8 text-xs bg-primary text-primary-foreground">Create</Button>
                       </div>
                     </PopoverContent>
                   </Popover>
@@ -916,14 +916,14 @@ export default function Channels() {
                       key={channel.id}
                       aria-current={activeChat?.id === channel.id ? "true" : undefined}
                       onClick={() => openChannel(channel)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === channel.id ? 'bg-accent/10 text-primary dark:text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === channel.id ? 'bg-accent text-accent-foreground font-[600]' : 'text-muted-foreground font-[500] hover:bg-accent hover:text-foreground'}`}
                     >
                       <span className="flex items-center">
-                        <Hash className={`h-4 w-4 mr-2 ${activeChat?.id === channel.id ? 'text-primary dark:text-accent' : 'text-muted-foreground'}`} />
+                        <Hash className={`h-4 w-4 mr-2 ${activeChat?.id === channel.id ? 'text-primary' : 'text-muted-foreground'}`} />
                         <span className={unread > 0 ? 'font-bold text-foreground' : ''}>{channel.name}</span>
                       </span>
                       {unread > 0 && (
-                        <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground dark:bg-accent dark:text-white border-0">{unread}</Badge>
+                        <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground border-0">{unread}</Badge>
                       )}
                     </button>
                     );
@@ -1058,7 +1058,7 @@ export default function Channels() {
                         {msg.isMe && userProfile?.avatarUrl ? (
                           <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
                         ) : (
-                          <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
+                          <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-secondary text-secondary-foreground'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                         )}
                       </Avatar>
                       <div className="flex w-fit min-w-0 max-w-full flex-col items-start sm:max-w-[85%]">
@@ -1223,7 +1223,7 @@ export default function Channels() {
                               </PopoverTrigger>
                               <PopoverContent side="top" align="start" className="w-64 p-2 grid grid-cols-5 gap-1 rounded-xl">
                                 {emojis.map(e => (
-                                  <button key={e} onClick={() => setNewMessage(prev => prev + e)} className="w-10 h-10 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xl transition-colors">
+                                  <button key={e} onClick={() => setNewMessage(prev => prev + e)} className="w-10 h-10 flex items-center justify-center hover:bg-accent rounded-lg text-xl transition-colors">
                                     {e}
                                   </button>
                                 ))}
@@ -1272,7 +1272,7 @@ export default function Channels() {
               <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
-                  <Button asChild className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
+                  <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
                 </div>
                 {workspaceTasks.length === 0 ? (
                   <div className="p-12 text-center text-muted-foreground border border-dashed border-border/50 rounded-2xl">No tasks in this workspace yet.</div>
@@ -1294,7 +1294,7 @@ export default function Channels() {
               <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
+                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
                 </div>
                 {(() => {
                   const files = messages.flatMap((m: any) => (m.attachments || []).map((a: any) => ({ ...a, from: m.user, time: m.time })));

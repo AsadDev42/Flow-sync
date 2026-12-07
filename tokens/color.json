@@ -1,1 +1,188 @@
-{"color":{"background":{"$type":"color","$value":"#F3F2F7"},"error":{"$type":"color","$value":"#BA1A1A"},"errorContainer":{"$type":"color","$value":"#FFDAD6"},"inverseOnSurface":{"$type":"color","$value":"#F4EFF4"},"inversePrimary":{"$type":"color","$value":"#A5B4FC"},"inverseSurface":{"$type":"color","$value":"#313033"},"onBackground":{"$type":"color","$value":"#1C1B21"},"onError":{"$type":"color","$value":"#FFFFFF"},"onErrorContainer":{"$type":"color","$value":"#410002"},"onPrimary":{"$type":"color","$value":"#FFFFFF"},"onPrimaryContainer":{"$type":"color","$value":"#312E81"},"onSecondary":{"$type":"color","$value":"#FFFFFF"},"onSecondaryContainer":{"$type":"color","$value":"#2E2A3F"},"onSurface":{"$type":"color","$value":"#1C1B21"},"onSurfaceVariant":{"$type":"color","$value":"#403B4C"},"onTertiary":{"$type":"color","$value":"#FFFFFF"},"onTertiaryContainer":{"$type":"color","$value":"#4C1D95"},"outline":{"$type":"color","$value":"#716A80","$description":"Visible light-mode control boundary on the workspace canvas and white panels."},"outlineVariant":{"$description":"Subtle non-interactive separators and card edges on the light theme.","$type":"color","$value":"#B9B4C6"},"primary":{"$description":"M3 primary — indigo brand seed (#4F46E5). Primary actions, active nav, links, focus rings.","$type":"color","$value":"#4F46E5"},"primaryContainer":{"$type":"color","$value":"#E0E7FF"},"secondary":{"$description":"M3 secondary — muted violet-slate derived from the seed.","$type":"color","$value":"#5F5C7A"},"secondaryContainer":{"$type":"color","$value":"#E4E1F2"},"surface":{"$description":"Material light workspace canvas. White is reserved for cards and popovers.","$type":"color","$value":"#F3F2F7"},"surfaceContainer":{"$type":"color","$value":"#E6E4EE"},"surfaceContainerHigh":{"$type":"color","$value":"#DEDBE9"},"surfaceContainerHighest":{"$type":"color","$value":"#D7D3E5"},"surfaceContainerLow":{"$description":"Tinted light sidebar, visually separate from the workspace canvas.","$type":"color","$value":"#EBE9F2"},"surfaceContainerLowest":{"$type":"color","$value":"#FFFFFF"},"surfaceVariant":{"$type":"color","$value":"#E5E1EE"},"tertiary":{"$description":"M3 tertiary — violet accent, used sparingly for highlights.","$type":"color","$value":"#7C3AED"},"tertiaryContainer":{"$type":"color","$value":"#EDE9FE"}}}
+{
+  "color": {
+    "background": {
+      "$type": "color",
+      "$value": "#F7F7F7"
+    },
+    "error": {
+      "$type": "color",
+      "$value": "#B42327"
+    },
+    "errorContainer": {
+      "$type": "color",
+      "$value": "#FFDAD6"
+    },
+    "inverseOnSurface": {
+      "$type": "color",
+      "$value": "#F5F5F5"
+    },
+    "inversePrimary": {
+      "$type": "color",
+      "$value": "#A69AFF",
+      "$description": "The exact FlowSync ribbon violet, used in dark mode."
+    },
+    "inverseSurface": {
+      "$type": "color",
+      "$value": "#303030"
+    },
+    "onBackground": {
+      "$type": "color",
+      "$value": "#171717"
+    },
+    "onError": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "onErrorContainer": {
+      "$type": "color",
+      "$value": "#410002"
+    },
+    "onPrimary": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "onPrimaryContainer": {
+      "$type": "color",
+      "$value": "#332571"
+    },
+    "onSecondary": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "onSecondaryContainer": {
+      "$type": "color",
+      "$value": "#292929"
+    },
+    "onSurface": {
+      "$type": "color",
+      "$value": "#171717"
+    },
+    "onSurfaceVariant": {
+      "$type": "color",
+      "$value": "#545454"
+    },
+    "onTertiary": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "onTertiaryContainer": {
+      "$type": "color",
+      "$value": "#3E297C"
+    },
+    "outline": {
+      "$type": "color",
+      "$value": "#757575",
+      "$description": "Visible light-mode control boundary on the workspace canvas and white panels."
+    },
+    "outlineVariant": {
+      "$description": "Subtle non-interactive separators and card edges on the light theme.",
+      "$type": "color",
+      "$value": "#D1D1D1"
+    },
+    "primary": {
+      "$description": "Deeper ribbon violet for accessible light-mode actions, links, and focus.",
+      "$type": "color",
+      "$value": "#5544B7"
+    },
+    "primaryContainer": {
+      "$type": "color",
+      "$value": "#EBE7FF"
+    },
+    "secondary": {
+      "$description": "Neutral secondary action tone.",
+      "$type": "color",
+      "$value": "#555555"
+    },
+    "secondaryContainer": {
+      "$type": "color",
+      "$value": "#EAEAEA"
+    },
+    "surface": {
+      "$description": "Neutral workspace canvas. White is reserved for cards and popovers.",
+      "$type": "color",
+      "$value": "#F7F7F7"
+    },
+    "surfaceContainer": {
+      "$type": "color",
+      "$value": "#F0F0F0"
+    },
+    "surfaceContainerHigh": {
+      "$type": "color",
+      "$value": "#EAEAEA"
+    },
+    "surfaceContainerHighest": {
+      "$type": "color",
+      "$value": "#E0E0E0"
+    },
+    "surfaceContainerLow": {
+      "$description": "Neutral submenu and contextual sidebar surface.",
+      "$type": "color",
+      "$value": "#F8F8F8"
+    },
+    "surfaceContainerLowest": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "surfaceVariant": {
+      "$type": "color",
+      "$value": "#EBEBEB"
+    },
+    "tertiary": {
+      "$description": "Companion violet for occasional illustrations and visualizations.",
+      "$type": "color",
+      "$value": "#6B56C9"
+    },
+    "tertiaryContainer": {
+      "$type": "color",
+      "$value": "#F0EBFF"
+    },
+    "darkSurface": {
+      "$type": "color",
+      "$value": "#191919"
+    },
+    "darkOnSurface": {
+      "$type": "color",
+      "$value": "#F2F2F2"
+    },
+    "darkSurfaceContainerLowest": {
+      "$type": "color",
+      "$value": "#222222"
+    },
+    "darkSurfaceContainerLow": {
+      "$type": "color",
+      "$value": "#202020"
+    },
+    "darkSurfaceContainer": {
+      "$type": "color",
+      "$value": "#2C2C2C"
+    },
+    "darkSurfaceContainerHigh": {
+      "$type": "color",
+      "$value": "#323232"
+    },
+    "darkPopover": {
+      "$type": "color",
+      "$value": "#272727"
+    },
+    "darkOnSurfaceVariant": {
+      "$type": "color",
+      "$value": "#BCBCBC"
+    },
+    "darkOutline": {
+      "$type": "color",
+      "$value": "#828282"
+    },
+    "darkOutlineVariant": {
+      "$type": "color",
+      "$value": "#3D3D3D"
+    },
+    "darkError": {
+      "$type": "color",
+      "$value": "#FFB4AB"
+    },
+    "darkOnError": {
+      "$type": "color",
+      "$value": "#350D10"
+    }
+  }
+}

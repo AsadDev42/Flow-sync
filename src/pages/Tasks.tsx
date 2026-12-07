@@ -610,7 +610,7 @@ export default function Tasks() {
           <p className="mt-2 hidden text-sm text-muted-foreground sm:block">{scope === "review" ? "Open work waiting for feedback or sign-off." : "See what’s assigned, move work forward, and find what needs review."}</p>
           <div className="mt-3 grid grid-cols-2 gap-1.5 min-[620px]:flex min-[620px]:flex-wrap" aria-label="Task views">
             {[["all", "All tasks"], ["mine", "Assigned to me"], ["overdue", "My overdue"], ["review", "Review queue"]].map(([value, label]) => (
-              <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} className="min-h-9 rounded-full" onClick={() => selectScope(value)}>
+              <Button key={value} size="sm" variant={scope === value ? "secondary" : "outline"} aria-pressed={scope === value} className="min-h-9 rounded-full" onClick={() => selectScope(value)}>
                 {label}{value === "review" && reviewCount > 0 && <span aria-hidden="true" className="ml-1 opacity-75">{reviewCount}</span>}
               </Button>
             ))}
