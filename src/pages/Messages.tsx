@@ -570,10 +570,10 @@ export default function Messages() {
     const parts = text.split(/(@\w+|https?:\/\/[^\s]+)/g);
     return parts.map((part, i) => {
       if (part.startsWith('@')) {
-        return <span key={i} className="text-primary dark:text-accent font-semibold bg-accent/10 px-1 rounded">{part}</span>;
+        return <span key={i} className="text-primary font-semibold bg-primary/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary dark:text-accent hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary hover:underline">{part}</a>;
       }
       return part;
     });
@@ -726,19 +726,19 @@ export default function Messages() {
                     key={dm.id}
                     aria-current={activeChat?.id === dm.id ? "true" : undefined}
                     onClick={() => { if (openConversation(dm)) setSearchParams({ chat: dm.id }); }}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent/10 text-primary dark:text-accent font-[600]' : 'text-muted-foreground font-[500] hover:bg-black/5 dark:hover:bg-white/5 hover:text-foreground'}`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all text-sm text-left ${activeChat?.id === dm.id ? 'bg-accent text-accent-foreground font-[600]' : 'text-muted-foreground font-[500] hover:bg-accent hover:text-foreground'}`}
                   >
                     <span className="flex items-center">
                       <div className="relative mr-2">
                         <Avatar className="h-5 w-5">
-                          <AvatarFallback className="text-[8px] bg-accent/20 text-primary dark:text-accent">{dm.avatar}</AvatarFallback>
+                          <AvatarFallback className="text-[8px] bg-accent/20 text-primary">{dm.avatar}</AvatarFallback>
                         </Avatar>
                         <span title={presence.status} className={`absolute bottom-0 right-0 w-1.5 h-1.5 rounded-full border border-background ${presence.cls}`} />
                       </div>
                       <span className={unread > 0 ? 'font-bold text-foreground' : ''}>{dm.displayName}</span>
                     </span>
                     {unread > 0 && (
-                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground dark:bg-accent dark:text-white border-0">{unread}</Badge>
+                      <Badge variant="default" className="h-5 min-w-5 px-1 flex items-center justify-center rounded-full text-[10px] bg-primary text-primary-foreground border-0">{unread}</Badge>
                     )}
                   </button>
                   );
@@ -767,10 +767,10 @@ export default function Messages() {
             </div>
             {threadSearchOpen && <div className="px-3 pb-2 sm:px-5"><Input autoFocus value={threadSearch} onChange={(e) => setThreadSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setThreadSearch(""); setThreadSearchOpen(false); } }} aria-label="Search conversation messages" placeholder="Search the loaded messages…" /></div>}
             <div className="flex h-10 items-center gap-4 overflow-x-auto px-3 sm:gap-6 sm:px-5">
-              <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
-              <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
-              <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
-              <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary dark:text-accent border-b-2 border-primary dark:border-accent' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
+              <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
+              <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
+              <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
+              <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
             </div>
           </div>
 
@@ -797,7 +797,7 @@ export default function Messages() {
                     {msg.isMe && userProfile?.avatarUrl ? (
                       <img src={userProfile.avatarUrl} alt="Avatar" className="w-full h-full object-cover rounded-full" />
                     ) : (
-                      <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
+                      <AvatarFallback className={`${msg.isMe ? 'bg-primary/20 text-primary' : 'bg-secondary text-secondary-foreground'} font-bold text-xs`}>{msg.isMe ? (userProfile?.name?.substring(0, 2).toUpperCase() || 'ME') : msg.avatar}</AvatarFallback>
                     )}
                   </Avatar>
                   <div className="flex w-fit min-w-0 max-w-full flex-col items-start sm:max-w-[85%]">
@@ -851,7 +851,7 @@ export default function Messages() {
                             <ResolvedImage value={att.path ?? att.url} alt="attachment" className="max-w-xs rounded-lg border border-border/50" />
                           ) : (
                             <ResolvedAnchor value={att.path ?? att.url} className="flex items-center gap-2 p-2 rounded-lg bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors">
-                              <FileText className="w-4 h-4 text-primary dark:text-accent" />
+                              <FileText className="w-4 h-4 text-primary" />
                               <span className="text-sm underline">{att.name}</span>
                             </ResolvedAnchor>
                           )}
@@ -892,7 +892,7 @@ export default function Messages() {
                   <>
                     {videoUrl && <video src={videoUrl} controls className="w-full max-w-sm rounded-xl bg-black aspect-video" />}
                     <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={sendVideo} disabled={sending} className="rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white">Send Video <Send className="h-3 w-3 ml-2" /></Button>
+                      <Button size="sm" onClick={sendVideo} disabled={sending} className="rounded-lg bg-primary text-primary-foreground">Send Video <Send className="h-3 w-3 ml-2" /></Button>
                       <Button size="sm" variant="ghost" onClick={cancelVideo} className="rounded-lg">Discard</Button>
                     </div>
                   </>
@@ -903,7 +903,7 @@ export default function Messages() {
               {editingMessage ? (
                 <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg flex items-center justify-between border-l-4 border-accent">
                   <div className="flex flex-col text-sm overflow-hidden">
-                    <span className="font-semibold text-primary dark:text-accent">Editing message</span>
+                    <span className="font-semibold text-primary">Editing message</span>
                     <span className="truncate text-muted-foreground">{editingMessage.content}</span>
                   </div>
                   <Button variant="ghost" size="icon" onClick={() => { setEditingMessage(null); setNewMessage(""); }} className="h-6 w-6"><X className="w-4 h-4" /></Button>
@@ -911,7 +911,7 @@ export default function Messages() {
               ) : replyingTo ? (
                 <div className="mb-2 p-2 bg-black/5 dark:bg-white/5 rounded-lg flex items-center justify-between border-l-4 border-accent">
                   <div className="flex flex-col text-sm overflow-hidden">
-                    <span className="font-semibold text-primary dark:text-accent">Replying to {replyingTo.user}</span>
+                    <span className="font-semibold text-primary">Replying to {replyingTo.user}</span>
                     <span className="truncate text-muted-foreground">{replyingTo.content}</span>
                   </div>
                   <Button variant="ghost" size="icon" onClick={() => setReplyingTo(null)} className="h-6 w-6"><X className="w-4 h-4" /></Button>
@@ -987,7 +987,7 @@ export default function Messages() {
                         
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" aria-label="Attach files" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" aria-label="Attach files" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-accent/10">
                               <Plus className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -1006,13 +1006,13 @@ export default function Messages() {
 
                         <Popover>
                           <PopoverTrigger asChild>
-                            <Button variant="ghost" size="icon" aria-label="Add emoji" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" aria-label="Add emoji" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-accent/10">
                               <Smile className="h-4 w-4" />
                             </Button>
                           </PopoverTrigger>
                           <PopoverContent side="top" align="start" className="w-64 p-2 grid grid-cols-5 gap-1 rounded-xl">
                             {emojis.map(e => (
-                              <button key={e} onClick={() => setNewMessage(prev => prev + e)} className="w-10 h-10 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xl transition-colors">
+                              <button key={e} onClick={() => setNewMessage(prev => prev + e)} className="w-10 h-10 flex items-center justify-center hover:bg-accent rounded-lg text-xl transition-colors">
                                 {e}
                               </button>
                             ))}
@@ -1025,16 +1025,16 @@ export default function Messages() {
                   
                   <div className="flex items-center gap-2">
                     {recordingState === 'preview' ? (
-                      <Button onClick={sendRecording} disabled={sending} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4">
+                      <Button onClick={sendRecording} disabled={sending} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground shadow-sm hover:shadow-md transition-all px-4">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     ) : (
-                      <Button onClick={() => handleSendMessage()} aria-label="Send direct message" disabled={sending || (!newMessage.trim() && attachments.length === 0)} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground dark:bg-accent dark:text-white shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
+                      <Button onClick={() => handleSendMessage()} aria-label="Send direct message" disabled={sending || (!newMessage.trim() && attachments.length === 0)} size="sm" className="h-8 rounded-lg bg-primary text-primary-foreground shadow-sm hover:shadow-md transition-all px-4 disabled:opacity-50">
                         Send <Send className="h-3 w-3 ml-2" />
                       </Button>
                     )}
                     {recordingState === 'idle' && !newMessage.trim() && attachments.length === 0 && (
-                      <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                      <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-accent/10">
                         <Mic className="h-4 w-4" />
                       </Button>
                     )}
@@ -1054,7 +1054,7 @@ export default function Messages() {
             <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6 flex flex-col">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
-                <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
+                <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
               </div>
               
               {workspaceTasks.length === 0 ? (
@@ -1077,7 +1077,7 @@ export default function Messages() {
             <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6 flex flex-col">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
+                <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
               </div>
               
               {(() => {
@@ -1087,7 +1087,7 @@ export default function Messages() {
                 ) : (
                   <div className="space-y-2">
                     {files.map((f: any, i: number) => (
-                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 shrink-0 text-primary dark:text-accent" /><span className="min-w-0 flex-1 break-all text-sm font-medium text-foreground">{f.name}</span><span className="ml-auto max-w-[35%] shrink-0 break-words text-right text-xs text-muted-foreground">{f.from} · {f.time}</span></ResolvedAnchor>
+                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 break-all text-sm font-medium text-foreground">{f.name}</span><span className="ml-auto max-w-[35%] shrink-0 break-words text-right text-xs text-muted-foreground">{f.from} · {f.time}</span></ResolvedAnchor>
                     ))}
                   </div>
                 );

@@ -22,28 +22,18 @@
 
 .workspace-shell-body {
   --workspace-rail-width: 58px;
-  --panel-glass: rgb(255 255 255 / 62%);
-  --panel-edge: rgb(0 0 0 / 11%);
-  --panel-text: #4b4b4b;
-  --panel-active: #161616;
-  --panel-fill: rgb(0 0 0 / 7%);
-  --panel-focus: #454545;
+  --panel-glass: hsl(var(--sidebar-background) / 94%);
+  --panel-edge: hsl(var(--sidebar-border) / 78%);
+  --panel-text: hsl(var(--muted-foreground));
+  --panel-active: hsl(var(--sidebar-foreground));
+  --panel-fill: hsl(var(--sidebar-accent));
+  --panel-focus: hsl(var(--sidebar-ring));
   display: flex;
   flex: 1;
   gap: 6px;
   min-height: 0;
   padding: 0 0 6px 2px;
-  background: radial-gradient(ellipse at 85% 0%, #fff 0%, transparent 69%), linear-gradient(160deg, #d9d9d9, #f1f1f1 54%, #e8e8e8);
-}
-
-.dark .workspace-shell-body {
-  --panel-glass: rgb(24 24 24 / 77%);
-  --panel-edge: rgb(255 255 255 / 17%);
-  --panel-text: #d6d6d6;
-  --panel-active: #fff;
-  --panel-fill: rgb(255 255 255 / 11%);
-  --panel-focus: #e2e2e2;
-  background: radial-gradient(ellipse at 88% 0%, #323232 0%, transparent 66%), #1c1c1c;
+  background: linear-gradient(150deg, hsl(var(--card)), hsl(var(--muted)));
 }
 
 .workspace-shell-rail {
@@ -193,7 +183,7 @@
 .workspace-shell-row[aria-current] { font-weight: 600; }
 
 .dark .workspace-shell-row[aria-current] {
-  background: linear-gradient(90deg, hsl(var(--primary) / 12%), var(--panel-fill) 74%);
+  background: var(--panel-fill);
   box-shadow: inset 2px 0 0 hsl(var(--primary));
 }
 

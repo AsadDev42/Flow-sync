@@ -252,9 +252,9 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
       <div className="space-y-2.5">
         <div className="flex min-w-0 flex-col items-start gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex max-w-full flex-wrap items-center rounded-lg border border-border bg-card p-1">
-            <button onClick={() => setActiveTab('my-time')} aria-pressed={activeTab === 'my-time'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
-            <button onClick={() => setActiveTab('attendance')} aria-pressed={activeTab === 'attendance'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
-            {showTeamReports && <button onClick={() => setActiveTab('team-reports')} aria-pressed={activeTab === 'team-reports'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>}
+            <button onClick={() => setActiveTab('my-time')} aria-pressed={activeTab === 'my-time'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'my-time' ? 'bg-accent text-accent-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>My Time</button>
+            <button onClick={() => setActiveTab('attendance')} aria-pressed={activeTab === 'attendance'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'attendance' ? 'bg-accent text-accent-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>Attendance</button>
+            {showTeamReports && <button onClick={() => setActiveTab('team-reports')} aria-pressed={activeTab === 'team-reports'} className={`px-4 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'team-reports' ? 'bg-accent text-accent-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>Team Reports</button>}
           </div>
           {showRange && (
             <Select value={preset} onValueChange={(value) => {

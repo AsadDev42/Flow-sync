@@ -583,7 +583,7 @@ function WorkspaceSettings() {
             <Button variant="outline" onClick={() => setDeleteWorkspaceOpen(false)} disabled={isDeletingWorkspace}>Cancel</Button>
             <Button
               variant="destructive"
-              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground dark:bg-red-500 dark:hover:bg-red-600 dark:text-white"
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
               disabled={isDeletingWorkspace}
               onClick={async () => {
                 if (!isOwner) return;
@@ -629,7 +629,7 @@ function WorkspaceSettings() {
           className="flex h-auto w-full flex-wrap justify-start gap-1 bg-card/70 p-1.5 xl:sticky xl:top-3 xl:flex-col xl:flex-nowrap xl:items-stretch xl:self-start">
           {SETTINGS_SECTIONS.filter(({ value }) => permittedTab(value)).map(({ value, label, icon: Icon }) => (
             <TabsTrigger key={value} value={value}
-              className="min-h-10 max-w-full gap-2 whitespace-normal text-left hover:bg-muted/40 dark:data-[state=active]:bg-primary/15 dark:data-[state=active]:text-primary xl:justify-start">
+              className="min-h-10 max-w-full gap-2 whitespace-normal text-left hover:bg-muted/40 xl:justify-start">
               <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />
               {label}
             </TabsTrigger>
@@ -1135,7 +1135,7 @@ function WorkspaceSettings() {
                   <p className="text-xs text-muted-foreground">Recommended size: 256x256px. PNG or JPG.</p>
                   <input type="file" ref={profileFileRef} className="hidden" accept="image/jpeg, image/png, image/webp" onChange={handleProfileUpload} />
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" disabled={isUploadingProfile} className="border-border/50 bg-background/50 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => profileFileRef.current?.click()}>
+                    <Button variant="outline" size="sm" disabled={isUploadingProfile} className="border-border/50 bg-background/50 hover:bg-accent" onClick={() => profileFileRef.current?.click()}>
                       {isUploadingProfile ? "Uploading..." : "Upload Photo"}
                     </Button>
                     {localProfile.avatarUrl && (

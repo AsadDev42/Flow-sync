@@ -34,104 +34,55 @@
   }
 }
 
-/* Definition of the design system.
-   Values below are DERIVED from the Material Design 3 tokens in tokens/*.json
-   (built by Style Dictionary to src/styles/tokens.css / tokens.ts).
-   Light is the default: a tinted canvas with white cards and popovers.
-   All colors MUST be HSL. Variable names are the shadcn/ui contract —
-   do not rename them; components consume them.
-*/
-
+/* Map generated colors to the existing Tailwind and component roles. */
 @layer base {
-  :root {
-    /* M3 surface / onSurface */
-    --background: 252.0 23.8% 95.9%;
-    --foreground: 250 10% 11.8%;
-
-    /* M3 surfaceContainerLowest / onSurface */
-    --card: 0 0% 100%;
-    --card-foreground: 250 10% 11.8%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 250 10% 11.8%;
-
-    /* M3 primary (#4F46E5 indigo seed) / onPrimary */
-    --primary: 243 75.4% 58.6%;
-    --primary-foreground: 0 0% 100%;
-
-    /* M3 secondaryContainer / onSecondaryContainer */
-    --secondary: 251 39.5% 91.6%;
-    --secondary-foreground: 251 20% 20.6%;
-
-    /* M3 surfaceContainer / onSurfaceVariant */
-    --muted: 252.0 22.7% 91.4%;
-    --muted-foreground: 257.6 12.6% 26.5%;
-
-    /* M3 secondaryContainer / onSecondaryContainer */
-    --accent: 251 39.5% 91.6%;
-    --accent-foreground: 251 20% 20.6%;
-
-    /* M3 error / onError */
-    --destructive: 0 75.5% 41.6%;
-    --destructive-foreground: 0 0% 100%;
-
-    /* M3 outline for controls, outlineVariant for quiet separators; ring = primary */
-    --border: 256.7 13.6% 74.1%;
-    --input: 259.1 9.4% 45.9%;
-    --ring: 243 75.4% 58.6%;
-
-    /* M3 shape: medium corner = 12px */
-    --radius: 0.75rem;
-
-    /* Sidebar uses a separate tinted surface step */
-    --sidebar-background: 253.3 25.7% 93.1%;
-    --sidebar-foreground: 250 10% 11.8%;
-    --sidebar-primary: 243 75.4% 58.6%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 252.9 24.1% 88.6%;
-    --sidebar-accent-foreground: 250 10% 11.8%;
-    --sidebar-border: 256.7 13.6% 74.1%;
-    --sidebar-ring: 243 75.4% 58.6%;
+  :root, .dark {
+    --background: var(--fs-hsl-surface);
+    --foreground: var(--fs-hsl-on-surface);
+    --card: var(--fs-hsl-surface-container-lowest);
+    --card-foreground: var(--foreground);
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --primary: var(--fs-hsl-primary);
+    --primary-foreground: var(--fs-hsl-on-primary);
+    --secondary: var(--fs-hsl-secondary-container);
+    --secondary-foreground: var(--fs-hsl-on-secondary-container);
+    --muted: var(--fs-hsl-surface-container);
+    --muted-foreground: var(--fs-hsl-on-surface-variant);
+    --accent: var(--secondary);
+    --accent-foreground: var(--secondary-foreground);
+    --destructive: var(--fs-hsl-error);
+    --destructive-foreground: var(--fs-hsl-on-error);
+    --border: var(--fs-hsl-outline-variant);
+    --input: var(--fs-hsl-outline);
+    --ring: var(--primary);
+    --radius: var(--fs-radius-medium);
+    --sidebar-background: var(--fs-hsl-surface-container-low);
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: var(--accent);
+    --sidebar-accent-foreground: var(--accent-foreground);
+    --sidebar-border: var(--border);
+    --sidebar-ring: var(--ring);
   }
 
   .dark {
-    /* Dark-only graphite and FlowSync ribbon violet palette. The light theme and logo stay independent. */
-    --background: 0.000 0.000% 9.804%;
-    --foreground: 0.000 0.000% 94.902%;
-
-    --card: 0.000 0.000% 13.333%;
-    --card-foreground: 0.000 0.000% 94.902%;
-
-    --popover: 0.000 0.000% 15.294%;
-    --popover-foreground: 0.000 0.000% 94.902%;
-
-    --primary: 247.129 100.000% 80.196%;
-    --primary-foreground: 0.000 0.000% 9.804%;
-
-    --secondary: 0.000 0.000% 19.608%;
-    --secondary-foreground: 0.000 0.000% 93.333%;
-
-    --muted: 0.000 0.000% 17.255%;
-    --muted-foreground: 0.000 0.000% 73.725%;
-
-    --accent: 0.000 0.000% 19.608%;
-    --accent-foreground: 0.000 0.000% 93.333%;
-
-    --destructive: 356 100% 28.8%;
-    --destructive-foreground: 6 100% 83.5%;
-
-    --border: 0.000 0.000% 23.922%;
-    --input: 0.000 0.000% 44.314%;
-    --ring: 247.129 100.000% 80.196%;
-
-    --sidebar-background: 0.000 0.000% 12.549%;
-    --sidebar-foreground: 0.000 0.000% 94.902%;
-    --sidebar-primary: 247.129 100.000% 80.196%;
-    --sidebar-primary-foreground: 0.000 0.000% 9.804%;
-    --sidebar-accent: 0.000 0.000% 19.608%;
-    --sidebar-accent-foreground: 0.000 0.000% 93.333%;
-    --sidebar-border: 0.000 0.000% 23.922%;
-    --sidebar-ring: 247.129 100.000% 80.196%;
+    --background: var(--fs-hsl-dark-surface);
+    --foreground: var(--fs-hsl-dark-on-surface);
+    --card: var(--fs-hsl-dark-surface-container-lowest);
+    --popover: var(--fs-hsl-dark-popover);
+    --primary: var(--fs-hsl-inverse-primary);
+    --primary-foreground: var(--background);
+    --secondary: var(--fs-hsl-dark-surface-container-high);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--fs-hsl-dark-surface-container);
+    --muted-foreground: var(--fs-hsl-dark-on-surface-variant);
+    --destructive: var(--fs-hsl-dark-error);
+    --destructive-foreground: var(--fs-hsl-dark-on-error);
+    --border: var(--fs-hsl-dark-outline-variant);
+    --input: var(--fs-hsl-dark-outline);
+    --sidebar-background: var(--fs-hsl-dark-surface-container-low);
   }
 }
 

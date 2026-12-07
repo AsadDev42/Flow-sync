@@ -373,7 +373,7 @@ export default function Layout() {
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
     const compact = desktop && desktopPanelCollapsed;
     return (
-      <div className={`relative z-50 shrink-0 border-b border-border bg-white dark:bg-background ${desktop ? "workspace-shell-toolbar" : ""}`}
+      <div className={`relative z-50 shrink-0 border-b border-border bg-card ${desktop ? "workspace-shell-toolbar" : ""}`}
         onBlur={(event) => {
           if (desktop && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
         }}
@@ -388,7 +388,7 @@ export default function Layout() {
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
             title={compact ? workspaceSwitcherLabel : undefined}
-            className={`h-[30px] min-w-0 max-w-[15rem] gap-2 rounded-lg bg-neutral-100 dark:bg-white/10 ${compact ? "w-full justify-center px-1" : "justify-start px-2"}`}
+            className={`h-[30px] min-w-0 max-w-[15rem] gap-2 rounded-lg bg-secondary text-secondary-foreground ${compact ? "w-full justify-center px-1" : "justify-start px-2"}`}
             onClick={() => setOpen(!open)}>
             {compact ? (
               <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded text-xs font-semibold">
@@ -624,8 +624,8 @@ export default function Layout() {
       {renderWorkspaceCreateDialog()}
 
       {/* Main Content */}
-      <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative bg-white dark:bg-background">
-        <header className="header-container workspace-content-toolbar z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-white pl-14 dark:bg-background pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)] md:px-4 lg:px-6">
+      <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative bg-background">
+        <header className="header-container workspace-content-toolbar z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-card pl-14 pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)] md:px-4 lg:px-6">
           <div className="min-w-0 justify-self-center md:col-start-2 md:row-start-1 md:w-full">
             <WorkspaceQuickFind />
           </div>
@@ -640,14 +640,14 @@ export default function Layout() {
             aria-label={themeAction}
             title={themeAction}
             onClick={() => chooseTheme(nextTheme)}
-            className="text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10"
+            className="text-muted-foreground hover:text-primary hover:bg-accent/10"
           >
             {nextTheme === "light" ? <Sun aria-hidden="true" className="w-5 h-5" /> : <Moon aria-hidden="true" className="w-5 h-5" />}
           </Button>
 
           <Popover open={notificationMenuOpen} onOpenChange={setNotificationMenuOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+              <Button variant="ghost" size="icon" aria-label="Notifications" className="relative hover:text-primary hover:bg-accent/10">
                 <Bell className="w-5 h-5 text-muted-foreground" />
                 {notifications.length > 0 && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-accent rounded-full border-2 border-background"></span>
@@ -658,7 +658,7 @@ export default function Layout() {
               <div className="p-4 border-b border-border/50 flex items-center justify-between">
                 <h3 className="font-semibold text-foreground">Notifications</h3>
                 {notifications.length > 0 && (
-                  <Badge variant="secondary" className="bg-accent/10 text-primary dark:text-accent">{notifications.length === 30 ? "30+" : notifications.length} New</Badge>
+                  <Badge variant="secondary" className="bg-primary/10 text-primary">{notifications.length === 30 ? "30+" : notifications.length} New</Badge>
                 )}
               </div>
               <ScrollArea className="h-80">
@@ -670,7 +670,7 @@ export default function Layout() {
                       onClick={() => void handleMarkRead(notif)}
                       className="flex w-full gap-3 rounded-lg p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <div className={`mt-0.5 text-primary dark:text-accent`}>
+                      <div className={`mt-0.5 text-primary`}>
                         <Bell className="w-4 h-4" />
                       </div>
                       <div>
@@ -690,7 +690,7 @@ export default function Layout() {
                 {notifications.length > 0 && (
                   <Button variant="ghost" className="w-full text-xs text-muted-foreground" onClick={handleMarkAllRead}>Mark all as read</Button>
                 )}
-                <Button variant="ghost" className="w-full text-sm text-primary dark:text-accent" onClick={() => { setNotificationMenuOpen(false); navigate("/notifications"); }}>
+                <Button variant="ghost" className="w-full text-sm text-primary" onClick={() => { setNotificationMenuOpen(false); navigate("/notifications"); }}>
                   View All Notifications
                 </Button>
               </div>
@@ -788,7 +788,7 @@ export default function Layout() {
           </DropdownMenu>
           </div>
         </header>
-        {isPagesDemo && <p className="shrink-0 border-b border-border bg-slate-50 px-4 py-2 text-xs dark:bg-background text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
+        {isPagesDemo && <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">Demo workspace. Changes are saved only in this browser. Use sample data only.</p>}
         <div id="workspace-main-content" ref={mainContentRef} tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
           activeWorkspace?.appearance?.density === 'Compact' ? 'p-2 md:p-4' : 
           activeWorkspace?.appearance?.density === 'Spacious' ? 'p-6 md:p-12' : 

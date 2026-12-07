@@ -13,6 +13,7 @@ from smoke_message_action_position import check as chat_action_position
 from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
+from smoke_theme_consistency import ROUTES as THEME_ROUTES, exercise as theme_consistency
 from smoke_workspace_rail import verify as workspace_rail
 from smoke_workspace_panel_collapse import exercise as workspace_panel_collapse
 from smoke_audit_work_filters import verify as audit_work_filters
@@ -84,6 +85,9 @@ def main():
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
                 workspace_panel_collapse(browser, base)
+                theme_routes = {route: THEME_ROUTES[route] for route in ("dashboard", "channels", "tasks", "reports")}
+                for scheme in ("Light", "Dark"):
+                    theme_consistency(browser, base, 390, scheme, theme_routes)
                 compact_chat_layout(browser, base)
                 audit_comms_calendar(browser, base, 320)
                 audit_comms_chat(browser, base, 320)

@@ -520,13 +520,13 @@ function WorkspaceFiles() {
           <div className="flex border border-border rounded-md overflow-hidden bg-background">
             <button
               type="button" aria-label="Grid view" aria-pressed={viewMode === "grid"} onClick={() => setViewMode("grid")}
-              className={`p-2 ${viewMode === "grid" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`p-2 ${viewMode === "grid" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <Grid3X3 className="w-4 h-4" />
             </button>
             <button
               type="button" aria-label="List view" aria-pressed={viewMode === "list"} onClick={() => setViewMode("list")}
-              className={`p-2 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`p-2 ${viewMode === "list" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <List className="w-4 h-4" />
             </button>

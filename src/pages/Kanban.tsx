@@ -808,7 +808,7 @@ export default function Kanban() {
       key={v}
       aria-pressed={view === v}
       onClick={() => setView(v)}
-      className={`min-w-0 px-1.5 py-2 text-xs sm:px-3 sm:text-sm rounded-md transition-colors ${view === v ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+      className={`min-w-0 px-1.5 py-2 text-xs sm:px-3 sm:text-sm rounded-md transition-colors ${view === v ? "bg-accent text-accent-foreground font-semibold" : "text-muted-foreground hover:text-foreground"}`}
     >
       {label}
     </button>

@@ -13,7 +13,7 @@ export default function RoleHome({ role, metrics, hasAssignedApprovals = false }
 
   return (
     <section aria-labelledby="role-home-title" className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-      <div className="flex min-w-0 flex-col rounded-2xl border border-primary/20 bg-primary/[0.04] p-4 sm:p-6">
+      <div className="flex min-w-0 flex-col rounded-2xl border border-border bg-muted/50 p-4 sm:p-6">
         <div className="mb-3 flex items-center gap-2">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><PrimaryIcon aria-hidden="true" className="h-4 w-4" /></span>
           <span className="text-xs font-medium text-primary">{role}</span>
