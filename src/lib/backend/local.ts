@@ -19,14 +19,19 @@ import {
   localStore,
 } from './localData';
 
+import { allowsDefaultProjectCreation, projectAccess, isProjectVisible } from "../projectAccess";
+import { resolveMentionedMembers } from "../messageMentions";
+import { parseProjectStarterTasks } from "../projectStarter";
 import { verifyWorkspaceRole } from "./workspaceMembership";
 import { canSaveWorkspaceGeneral, workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
 
 const DB_KEY = 'flowsync_local_db_v1';
+const READ_SNAPSHOT_MIN_CHARS = 100_000;
+const READ_SNAPSHOT_TTL_MS = 100;
 
 const EMPTY_TABLES = [
   'organizations', 'organization_members', 'workspace_settings',
-  'project_members', 'subtasks', 'task_comments', 'task_attachments',
+  'project_members', 'project_comments', 'subtasks', 'task_comments', 'task_attachments',
   'channel_members', 'message_reactions', 'calendar_event_participants',
   'reminder_schedules', 'screen_recordings', 'sop_documents', 'integrations',
   'api_keys',
@@ -105,6 +110,31 @@ function loadDb(): Record<string, Row[]> {
   return tables;
 }
 
+// Large demo workspaces keep all tables in one storage record. Multiple
+// simultaneous queries should not repeatedly parse that entire record.
+// Read the current bytes on every call so same-tab direct writes and
+// browser-tab changes cannot be missed. Only read paths use this snapshot.
+type LocalTables = Record<string, Row[]>;
+let readSnapshot: { raw: string; tables: LocalTables } | undefined;
+let snapshotExpiry: ReturnType<typeof setTimeout> | undefined;
+
+function reusableReadSnapshot(): LocalTables | undefined {
+  let raw: string | null;
+  try { raw = localStorage.getItem(DB_KEY); } catch { return undefined; }
+  if (!raw || raw.length < READ_SNAPSHOT_MIN_CHARS || typeof structuredClone !== 'function') return undefined;
+  if (readSnapshot?.raw === raw) return readSnapshot.tables;
+  try {
+    const tables = JSON.parse(raw) as LocalTables;
+    readSnapshot = { raw, tables };
+    if (snapshotExpiry !== undefined) clearTimeout(snapshotExpiry);
+    snapshotExpiry = setTimeout(() => {
+      readSnapshot = undefined;
+      snapshotExpiry = undefined;
+    }, READ_SNAPSHOT_TTL_MS);
+    return tables;
+  } catch { return undefined; }
+}
+
 function saveDb(tables: Record<string, Row[]>) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); } catch { /* quota */ }
 }
@@ -129,6 +159,148 @@ export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, 
     .concat({ ...latestRow, id: latestRow?.id ?? workspaceId, workspace_id: workspaceId, settings: { ...previousSettings, ...settings } });
   // Do not use the generic adapter's best-effort save; quota failures must reject.
   localStorage.setItem(DB_KEY, JSON.stringify(tables));
+}
+
+export type LocalProjectComment = {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  author_id: string;
+  author_name: string;
+  body: string;
+  created_at: string;
+};
+export type LocalProjectDiscussionTarget = { workspaceId: string; projectId: string };
+export const localProjectCommentLength = 2000;
+const localProjectCommentLimit = 300;
+
+function localDiscussionScope(tables: Record<string, Row[]>, { workspaceId, projectId }: LocalProjectDiscussionTarget) {
+  const actor = DEMO_USER.id;
+  const unavailable = () => new Error("Discussion is not available for this project.");
+  const matches = (tables.projects ?? []).filter(row => row.id === projectId);
+  const project = matches[0];
+  const memberships = tables.workspace_members ?? [];
+  const membership = verifyWorkspaceRole(memberships, workspaceId, actor, true);
+  const preview = sessionStorage.getItem(`flowsync.demo.role.${workspaceId}`);
+  if (!membership || matches.length !== 1 || project.workspace_id !== workspaceId || membership.role === "Client" || preview === "Client") throw unavailable();
+
+  const scoped = (row: Row) => row.project_id === projectId && (row.workspace_id == null || row.workspace_id === workspaceId);
+  const projectMembers = (tables.project_members ?? []).filter(scoped);
+  const assignments = (tables.tasks ?? []).filter(row => scoped(row) && !row.is_archived && row.assignee_id === actor);
+  if (!isProjectVisible({ ...project, project_members: projectMembers }, actor,
+    projectAccess(membership.role).viewAll && preview !== "Member", assignments.map(() => projectId))) throw unavailable();
+  const comments = (tables.project_comments ?? []) as LocalProjectComment[];
+  const exact = comments.filter(row => row.workspace_id === workspaceId && row.project_id === projectId);
+  const activeInternal = new Set<string>();
+  // Group once so the query stays cheap for large fictional workspaces.
+  const byUser = new Map<string, Row[]>();
+  for (const row of memberships) {
+    if (row.workspace_id !== workspaceId || typeof row.user_id !== "string") continue;
+    const existing = byUser.get(row.user_id) ?? [];
+    existing.push(row);
+    byUser.set(row.user_id, existing);
+  }
+  for (const [id, rows] of byUser) {
+    const person = verifyWorkspaceRole(rows, workspaceId, id, true);
+    if (person && person.role !== "Client") activeInternal.add(id);
+  }
+  const eligible = new Set(projectMembers.map(row => row.user_id).filter(id => id !== actor && activeInternal.has(id)));
+  if (project.created_by !== actor && activeInternal.has(project.created_by)) eligible.add(project.created_by);
+  const names = new Map<string, string>();
+  let authorName = "Team member";
+  for (const row of tables.profiles ?? []) {
+    const name = typeof row.name === "string" ? row.name.trim().replace(/\s+/gu, " ") : "";
+    if (!name) continue;
+    if (row.id === actor) authorName = name;
+    else if (eligible.has(row.id)) names.set(row.id, name);
+  }
+  return { comments, exact, names, authorName, canPost: !project.is_archived && project.status?.toLowerCase() !== "archived" };
+}
+
+export const localProjectDiscussion = {
+  read(target: LocalProjectDiscussionTarget) {
+    const { exact, names, canPost } = localDiscussionScope(loadDb(), target);
+    return { comments: [...exact].reverse(), members: [...names].map(([id, name]) => ({ id, name })), canPost };
+  },
+  post(target: LocalProjectDiscussionTarget, value: string) {
+    const previous = localStorage.getItem(DB_KEY);
+    if (!previous) throw new Error("Open the project again before posting.");
+    const tables = JSON.parse(previous) as Record<string, Row[]>;
+    const { comments, exact, names, authorName, canPost } = localDiscussionScope(tables, target);
+    const body = value.trim();
+    if (!canPost) throw new Error("Archived projects are read-only.");
+    if (!body || body.length > localProjectCommentLength) throw new Error(`Write a comment of up to ${localProjectCommentLength} characters.`);
+    if (exact.length >= localProjectCommentLimit) throw new Error("This demo project has reached its comment limit.");
+    const { workspaceId, projectId } = target;
+    const comment: LocalProjectComment = {
+      id: crypto.randomUUID(), workspace_id: workspaceId, project_id: projectId, author_id: DEMO_USER.id,
+      author_name: authorName, body, created_at: new Date().toISOString(),
+    };
+    const notifications = [...resolveMentionedMembers(body, names)].map(userId => ({
+      id: crypto.randomUUID(), workspace_id: workspaceId, user_id: userId, type: "mention", title: "You were mentioned in a project",
+      content: "Open the project discussion to view this comment.",
+      link: `/projects/${encodeURIComponent(projectId)}?tab=discussion&comment=${encodeURIComponent(comment.id)}`,
+      is_read: false, created_at: comment.created_at,
+    }));
+    tables.project_comments = [...comments, comment];
+    tables.notifications = [...(tables.notifications ?? []), ...notifications];
+    // One strict commit: no false success or duplicate alert after a quota failure.
+    localStorage.setItem(DB_KEY, JSON.stringify(tables));
+    for (const newRow of notifications) emitLocalEvent({ table: "notifications", eventType: "INSERT", old: null, new: newRow });
+    return comment;
+  },
+};
+
+/** Create a demo project, optional members and starter tasks in one durable write. */
+export function createLocalProjectWithPlan(input: {
+  workspaceId: string;
+  actorId: string;
+  project: {
+    name: string; description: string | null; status: string; priority: string;
+    start_date: string | null; due_date: string | null; client_id?: string | null;
+  };
+  memberIds: readonly string[];
+  starterTaskText: string;
+}) {
+  const previous = localStorage.getItem(DB_KEY);
+  if (!previous || input.actorId !== DEMO_USER.id) throw new Error("Open the workspace again before saving.");
+  const tables = JSON.parse(previous) as Record<string, Row[]>;
+  const { workspaceId, actorId, memberIds, project } = input;
+  const verified = verifyWorkspaceRole(tables.workspace_members, workspaceId, actorId, true);
+  if (!verified || !allowsDefaultProjectCreation(verified.role) || !tables.workspaces.some(row => row.id === workspaceId)) {
+    throw new Error("You no longer have permission to create a project here.");
+  }
+  if (!project.name.trim()) throw new Error("Project name is required.");
+  if (project.start_date && project.due_date && project.due_date < project.start_date) {
+    throw new Error("The due date cannot be before the start date.");
+  }
+  if (project.client_id && !tables.clients.some(row => row.id === project.client_id && row.workspace_id === workspaceId)) {
+    throw new Error("This client is no longer available in the workspace.");
+  }
+  const uniqueMembers = [...new Set(memberIds)];
+  if (uniqueMembers.some(id => !verifyWorkspaceRole(tables.workspace_members, workspaceId, id, true))) {
+    throw new Error("A selected team member is no longer available. Update the selection and retry.");
+  }
+  const plan = parseProjectStarterTasks(input.starterTaskText);
+  if (plan.error) throw new Error(plan.error);
+
+  const createdAt = new Date().toISOString();
+  const entry = { ...project, name: project.name.trim(), id: genId(), workspace_id: workspaceId, created_by: actorId, created_at: createdAt };
+  const members = uniqueMembers.map(userId => ({
+    id: genId(), project_id: entry.id, user_id: userId, workspace_id: workspaceId, created_at: createdAt,
+  }));
+  const tasks = plan.titles.map((title, position) => ({
+    id: genId(), title, workspace_id: workspaceId, project_id: entry.id, created_at: createdAt,
+    status: "To Do", priority: "Normal", position, description: null, assignee_id: null, due_date: null, tags: [],
+  }));
+  tables.projects.push(entry);
+  tables.project_members.push(...members);
+  tables.tasks.push(...tasks);
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  emitLocalEvent({ table: "projects", eventType: "INSERT", new: entry, old: null });
+  for (const member of members) emitLocalEvent({ table: "project_members", eventType: "INSERT", new: member, old: null });
+  for (const task of tasks) emitLocalEvent({ table: "tasks", eventType: "INSERT", new: task, old: null });
+  return entry;
 }
 
 export function readLocalWorkspaceSettings(workspaceIds: readonly string[], actorId: string) {
@@ -231,8 +403,9 @@ export class LocalQueryBuilder {
   }
 
   private execute() {
-    const tables = loadDb();
-    const rows = tables[this.table] ?? (tables[this.table] = []);
+    const snapshot = this.action === 'select' ? reusableReadSnapshot() : undefined;
+    const tables = snapshot ?? loadDb();
+    const rows = tables[this.table] ?? (snapshot ? [] : (tables[this.table] = []));
 
     if (this.action === 'insert' || this.action === 'upsert') {
       const incoming = (Array.isArray(this.payload) ? this.payload : [this.payload]).map((r: Row) => ({
@@ -299,7 +472,9 @@ export class LocalQueryBuilder {
     }
     if (this.limitCount) result = result.slice(0, this.limitCount);
     const data = this.isSingle || this.isMaybeSingle ? result[0] ?? null : result;
-    return { data, error: null, count: result.length };
+    // Callers own their results as before; don't share mutable nested rows
+    // with other queries or with writes.
+    return { data: snapshot ? structuredClone(data) : data, error: null, count: result.length };
   }
 
   then(onfulfilled?: (value: any) => any, onrejected?: (reason: any) => any) {

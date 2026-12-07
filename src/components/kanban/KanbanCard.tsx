@@ -1,6 +1,6 @@
 import { isOverdueTask, taskDateLocal } from "@/lib/taskStatus";
 import { motion } from "framer-motion";
-import { Calendar, Copy, MoreHorizontal, Trash } from "lucide-react";
+import { Calendar, Copy, GripVertical, MoreHorizontal, Trash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -38,9 +38,9 @@ export interface KanbanCardProps {
   onDuplicate?: (task: KanbanTask) => void;
   onDelete?: (task: KanbanTask) => void;
   isDone?: boolean;
-  /** Props spread onto the root element for dnd-kit sortable wiring. */
-  dragProps?: Record<string, any>;
-  dragStyle?: React.CSSProperties;
+  /** Bind dnd-kit to an explicit handle, not to the task's open control. */
+  dragHandleProps?: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  dragHandleRef?: React.Ref<HTMLButtonElement>;
   isDragging?: boolean;
 }
 
@@ -72,8 +72,8 @@ export default function KanbanCard({
   onDuplicate,
   onDelete,
   isDone,
-  dragProps,
-  dragStyle,
+  dragHandleProps,
+  dragHandleRef,
   isDragging,
 }: KanbanCardProps) {
   const overdue = isOverdue(task, isDone);
@@ -88,11 +88,9 @@ export default function KanbanCard({
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: isDragging ? 0.4 : 1, y: 0 }}
       transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-      style={dragStyle}
-      {...(dragProps || {})}
-      onClick={() => onClick?.(task)}
       className={cn(
-        "p-4 rounded-2xl bg-card border border-border shadow-sm hover:border-primary/50 transition-colors cursor-grab active:cursor-grabbing touch-none",
+        "relative isolate p-4 rounded-2xl bg-card border border-border shadow-sm transition-colors",
+        onClick && "hover:border-primary/50 focus-within:border-primary/50",
         isDone && "opacity-75"
       )}
       data-testid="kanban-card"
@@ -101,42 +99,63 @@ export default function KanbanCard({
         <Badge variant="outline" className={cn("text-[11px] font-medium border-0 px-2 py-0.5", priorityClasses(task.priority || "Medium"))}>
           {task.priority || "Medium"}
         </Badge>
-        {(onDuplicate || onDelete) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Actions for ${task.title}`}
-                className="h-6 w-6 -mr-1 -mt-1 text-muted-foreground hover:text-foreground shrink-0"
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onClick?.(task); }}>Open task</DropdownMenuItem>
-              {onDuplicate && (
-                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate(task); }}>
-                  <Copy className="w-4 h-4 mr-2" /> Duplicate
-                </DropdownMenuItem>
-              )}
-              {onDelete && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem className="text-destructive" onClick={(e) => { e.stopPropagation(); onDelete(task); }}>
-                    <Trash className="w-4 h-4 mr-2" /> Delete
+        <div className="flex shrink-0 items-center gap-1">
+          {dragHandleProps && (
+            <Button
+              {...dragHandleProps}
+              ref={dragHandleRef}
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Drag task: ${task.title}`}
+              className="relative z-10 -mt-2 h-11 w-11 touch-none cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
+            >
+              <GripVertical className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          )}
+          {(onDuplicate || onDelete) && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Actions for ${task.title}`}
+                  className="relative z-10 -mr-2 -mt-2 h-11 w-11 text-muted-foreground hover:text-foreground shrink-0 sm:h-8 sm:w-8"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onClick && <DropdownMenuItem onSelect={() => onClick(task)}>Open task</DropdownMenuItem>}
+                {onDuplicate && (
+                  <DropdownMenuItem onSelect={() => onDuplicate(task)}>
+                    <Copy className="w-4 h-4 mr-2" /> Duplicate
                   </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+                )}
+                {onDelete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem className="text-destructive" onSelect={() => onDelete(task)}>
+                      <Trash className="w-4 h-4 mr-2" /> Delete
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
       </div>
 
-      <h4 className={cn("text-sm font-semibold text-foreground leading-snug mb-1", isDone && "line-through text-muted-foreground")}>
-        {task.title}
+      <h4 className={cn("text-sm font-semibold text-foreground leading-snug mb-1 break-words", isDone && "line-through text-muted-foreground")}>
+        {onClick ? (
+          <button
+            type="button"
+            onClick={() => onClick(task)}
+            className="w-full rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:underline after:absolute after:inset-0 after:z-0 after:cursor-pointer after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
+            {task.title}
+          </button>
+        ) : task.title}
       </h4>
       {task.description ? (
         <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{task.description}</p>

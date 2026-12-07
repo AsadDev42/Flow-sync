@@ -20,6 +20,9 @@ export function notificationDestination(note: { type?: unknown; link?: unknown }
   if (typeof note.type !== "string" || typeof note.link !== "string" || !Object.prototype.hasOwnProperty.call(routes, note.type)) return null;
   if (routes[note.type].includes(note.link)) return note.link;
   if (note.type === "leave" && parseLeaveRequestHandoff(note.link)) return note.link;
+  if (note.type === "mention" && /^\/projects\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\?tab=discussion&comment=[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?![\s\S])/.test(note.link)) {
+    return note.link;
+  }
   if (note.type === "task" && /^\/tasks\?project=[A-Za-z0-9][A-Za-z0-9_-]{0,127}&task=[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?![\s\S])/.test(note.link)) {
     return note.link;
   }

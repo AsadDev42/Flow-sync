@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -288,11 +287,12 @@ export default function Billing() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <h2 className="text-lg font-semibold text-foreground">Plans</h2>
               <div className="flex items-center gap-3">
-                <Label htmlFor="billing-cycle" className={!cycleTouched || cycle === "monthly" ? "text-foreground" : "text-muted-foreground"}>
+                <span className={cycle === "monthly" ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
                   Monthly
-                </Label>
+                </span>
                 <Switch
                   id="billing-cycle"
+                  aria-label="Annual billing"
                   checked={cycle === "annual"}
                   onCheckedChange={(checked) => {
                     setCycleTouched(true);

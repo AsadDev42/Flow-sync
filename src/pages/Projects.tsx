@@ -1,4 +1,5 @@
 import { canManageProjects, isProjectVisible } from "@/lib/projectVisibility";
+import { allowsDefaultProjectCreation, projectAccess } from "@/lib/projectAccess";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -58,6 +59,9 @@ import ProjectCard, { type ProjectProgress } from "@/components/projects/Project
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { isOverdueTask } from "@/lib/taskStatus";
 import { db } from "@/lib/db";
+import { backendMode } from "@/lib/backend";
+import { createLocalProjectWithPlan } from "@/lib/backend/local";
+import { parseProjectStarterTasks, projectStarterPresets } from "@/lib/projectStarter";
 import type { Project } from "@/lib/database.types";
 
 // ── Repo contract (Phase 4b) ────────────────────────────────────────────────
@@ -139,10 +143,15 @@ export default function Projects() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const linkedProjectId = params.get("project");
-  const { activeWorkspace, teamMembers, userProfile, userRole, setSelectedProjectId } = useWorkspace();
+  const { activeWorkspace, teamMembers, userProfile, userRole, rolePermissions, setSelectedProjectId } = useWorkspace();
   const workspaceId = activeWorkspace?.id;
   const projectManager = canManageProjects(userRole);
-  const canManageClients = projectManager;
+  const allowed = projectAccess(userRole, rolePermissions[userRole]);
+  const canCreateProject = projectManager && allowed.create
+    && (backendMode !== "local" || allowsDefaultProjectCreation(userRole));
+  const canEditProject = projectManager && allowed.edit;
+  const canDeleteProject = projectManager && allowed.remove;
+  const canManageClients = projectManager && (canCreateProject || canEditProject);
   const canBrowseClients = userRole !== "Client";
   const eligibleProjectMembers = teamMembers.filter((member) => member.status !== "Suspended" && member.status !== "Pending");
   const currentWorkspace = useRef(workspaceId);
@@ -187,6 +196,10 @@ export default function Projects() {
   const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formMemberQuery, setFormMemberQuery] = useState("");
+  const [starterTaskText, setStarterTaskText] = useState("");
+  const [saveIssue, setSaveIssue] = useState<string | null>(null);
+  const saveInProgress = useRef(false);
+  const starterPlan = parseProjectStarterTasks(starterTaskText);
   const [formIssue, setFormIssue] = useState<"name" | "due" | null>(null);
 
   // Delete confirmation
@@ -318,7 +331,9 @@ export default function Projects() {
   // ── Create / edit ─────────────────────────────────────────────────────────
 
   const openCreate = (clientId = clientFilter) => {
-    if (!projectManager) return;
+    if (!canCreateProject) return;
+    setSaveIssue(null);
+    setStarterTaskText("");
     setFormIssue(null);
     setEditingProject(null);
     setFormMemberQuery("");
@@ -341,8 +356,8 @@ export default function Projects() {
       setClientRecords((records) => [...records, created]);
       setClientDialog(false);
       setClientName("");
-      openCreate(created.id);
-      toast.success("Client added. Your new project form is ready.");
+      if (canCreateProject) openCreate(created.id);
+      toast.success(canCreateProject ? "Client added. Your new project form is ready." : "Client added.");
     } catch {
       toast.error("Could not add the client. Please try again.");
     } finally {
@@ -351,7 +366,9 @@ export default function Projects() {
   };
 
   const openEdit = (project: Project) => {
-    if (!projectManager) return;
+    if (!canEditProject) return;
+    setSaveIssue(null);
+    setStarterTaskText("");
     setFormIssue(null);
     setEditingProject(project);
     setFormMemberQuery("");
@@ -371,10 +388,10 @@ export default function Projects() {
   useEffect(() => {
     const editId = params.get("edit");
     const target = projects.find(p => p.id === editId);
-    if (!target || !projectManager) return;
+    if (!target || !canEditProject) return;
     openEdit(target);
     setParams(previous => { const next = new URLSearchParams(previous); next.delete("edit"); return next; }, { replace: true });
-  }, [params, projects, projectManager]);
+  }, [params, projects, canEditProject]);
 
   const toggleFormMember = (userId: string, checked: boolean) => {
     setForm((prev) => ({
@@ -386,7 +403,8 @@ export default function Projects() {
   };
 
   const handleSaveProject = async () => {
-    if (!projectManager) return;
+    if (!(editingProject ? canEditProject : canCreateProject) || saveInProgress.current) return;
+    setSaveIssue(null);
     if (!workspaceId) {
       toast.error("No active workspace");
       return;
@@ -399,9 +417,15 @@ export default function Projects() {
       setFormIssue("due");
       return;
     }
+    const includeStarterTasks = !editingProject && backendMode === "local";
+    if (includeStarterTasks && starterPlan.error) {
+      setSaveIssue(starterPlan.error);
+      return;
+    }
     setFormIssue(null);
     const eligibleIds = new Set(eligibleProjectMembers.map((member) => member.id));
     const memberIds = form.memberIds.filter((memberId) => eligibleIds.has(memberId));
+    saveInProgress.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -437,17 +461,24 @@ export default function Projects() {
       } else {
         const { data: { user } } = await db.client.auth.getUser();
         if (!user) throw new Error("Not authenticated");
-        const created = (await db.projects.create({
-          ...payload,
-          workspace_id: workspaceId,
-          created_by: user.id,
-        })) as Project;
+        if (currentWorkspace.current !== workspaceId) return;
+        const created = includeStarterTasks
+          ? createLocalProjectWithPlan({ workspaceId, actorId: user.id, project: payload, memberIds, starterTaskText })
+          : await db.projects.create({ ...payload, workspace_id: workspaceId, created_by: user.id }) as Project;
         if (!created?.id) throw new Error("Project was not returned by the server");
-        // Add the selected members against the REAL returned project id.
-        for (const userId of memberIds) {
-          await projectsRepo.members.add(created.id, userId, workspaceId);
+        if (!includeStarterTasks) {
+          for (const userId of memberIds) {
+            await projectsRepo.members.add(created.id, userId, workspaceId);
+          }
         }
-        toast.success("Project created");
+        if (currentWorkspace.current !== workspaceId) return;
+        toast.success(starterPlan.titles.length && includeStarterTasks
+          ? `Project created with ${starterPlan.titles.length} starter ${starterPlan.titles.length === 1 ? "task" : "tasks"}.`
+          : "Project created", {
+          action: { label: "Open project", onClick: () => {
+            if (currentWorkspace.current === workspaceId) navigate(`/projects/${encodeURIComponent(created.id)}`);
+          } },
+        });
       }
       setFormOpen(false);
       setEditingProject(null);
@@ -455,8 +486,13 @@ export default function Projects() {
       await loadProjects();
     } catch (e: any) {
       console.error("Error saving project:", e);
-      toast.error(`Failed to ${editingProject ? "update" : "create"} project: ${e?.message || "Unknown error"}`);
+      if (currentWorkspace.current === workspaceId) {
+        setSaveIssue(e instanceof DOMException && e.name === "QuotaExceededError"
+          ? "Browser storage is full. Free some space and retry. Your draft is still here."
+          : e?.message || "Could not save the project. Please try again.");
+      }
     } finally {
+      saveInProgress.current = false;
       setSaving(false);
     }
   };
@@ -464,7 +500,7 @@ export default function Projects() {
   // ── Duplicate / archive / delete ──────────────────────────────────────────
 
   const handleDuplicate = async (project: Project) => {
-    if (!projectManager) return;
+    if (!canCreateProject) return;
     if (!workspaceId) {
       toast.error("No active workspace");
       return;
@@ -501,7 +537,7 @@ export default function Projects() {
   };
 
   const handleArchiveToggle = async (project: Project) => {
-    if (!projectManager) return;
+    if (!canEditProject) return;
     const archived = project.is_archived === true;
     try {
       const updated = await db.projects.update(project.id, { is_archived: !archived });
@@ -514,7 +550,7 @@ export default function Projects() {
   };
 
   const handleDelete = async () => {
-    if (!projectManager || !projectToDelete) return;
+    if (!canDeleteProject || !projectToDelete) return;
     setDeleting(true);
     try {
       await db.projects.delete(projectToDelete.id);
@@ -615,7 +651,7 @@ export default function Projects() {
     setMyProjects(false);
   };
   const newProjectButton = (
-    <Button onClick={() => openCreate()} disabled={!projectManager} className="gap-2 rounded-full" aria-describedby={projectManager ? undefined : "project-access-note"}>
+    <Button onClick={() => openCreate()} disabled={!canCreateProject} className="gap-2 rounded-full" aria-describedby={canCreateProject ? undefined : "project-access-note"}>
       <Plus className="h-4 w-4" /> New Project
     </Button>
   );
@@ -669,6 +705,9 @@ export default function Projects() {
           key={project.id}
           project={project}
           managementAvailable={projectManager}
+          canEdit={canEditProject}
+          canDuplicate={canCreateProject}
+          canDelete={canDeleteProject}
           clientName={project.client_id ? clientNameById.get(project.client_id) : undefined}
           index={offset + i}
           progress={progressMap[project.id] ?? EMPTY_PROGRESS}
@@ -699,7 +738,7 @@ export default function Projects() {
         </div>
       </div>
 
-      {!projectManager && <p id="project-access-note" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+      {!canCreateProject && <p id="project-access-note" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
         {userRole === "Client" ? "You see projects explicitly shared with you. A manager or admin can add you to a project." : "Managers and admins create projects and manage project membership. You can work on tasks in existing projects."}
       </p>}
       <div className="flex flex-wrap items-center gap-2" aria-label="Project views">
@@ -755,7 +794,7 @@ export default function Projects() {
           <h3 className="mb-2 text-lg font-medium text-foreground">{firstProjectEmpty ? "No projects yet" : "No projects match"}</h3>
           <p className="mb-4 text-sm text-muted-foreground">
             {firstProjectEmpty
-              ? (projectManager ? "Create your first project to get started." : "Projects you can access will appear here.")
+              ? (canCreateProject ? "Create your first project to get started." : "Projects you can access will appear here.")
               : "Try adjusting your search or filters."}
           </p>
           {firstProjectEmpty ? newProjectButton : hasActiveFilters && (
@@ -801,7 +840,7 @@ export default function Projects() {
       </Dialog>
 
       {/* ── Create / Edit dialog ─────────────────────────────────────────── */}
-      <Dialog open={formOpen && projectManager} onOpenChange={setFormOpen}>
+      <Dialog open={formOpen && (editingProject ? canEditProject : canCreateProject)} onOpenChange={(open) => { if (!saveInProgress.current) setFormOpen(open); }}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-xl font-semibold">
@@ -931,7 +970,30 @@ export default function Projects() {
                 placeholder="Describe the project goals, scope, and deliverables..."
               />
             </div>
+            {!editingProject && backendMode === "local" && <fieldset className="col-span-2 min-w-0 space-y-3 rounded-lg border border-border p-4">
+              <legend className="px-1 text-sm font-semibold">Starter tasks <span className="font-normal text-muted-foreground">(optional)</span></legend>
+              <p id="project-plan-help" className="text-sm text-muted-foreground">Add your first steps as real project tasks, one per line. Leave this blank to start from scratch.</p>
+              <div className="flex flex-wrap gap-2">
+                {projectStarterPresets.map(preset => <Button key={preset.label} variant="outline" size="sm"
+                  onClick={() => setStarterTaskText(current => {
+                    const { titles } = parseProjectStarterTasks(current);
+                    const used = new Set(titles.map(title => title.toLowerCase()));
+                    return [...titles, ...preset.tasks.filter(title => !used.has(title.toLowerCase()))].join("\n");
+                  })}>
+                  <Plus className="mr-1 h-3.5 w-3.5" /> {preset.label}
+                </Button>)}
+              </div>
+              <Label htmlFor="project-starter-tasks">Starter task titles</Label>
+              <Textarea id="project-starter-tasks" value={starterTaskText} rows={3} placeholder={"Confirm project goals\nSchedule kickoff"}
+                aria-describedby={starterPlan.error ? "project-plan-help project-plan-error" : "project-plan-help"}
+                aria-invalid={Boolean(starterPlan.error)}
+                onChange={event => { setStarterTaskText(event.target.value); setSaveIssue(null); }} />
+              {starterPlan.error
+                ? <p id="project-plan-error" className="text-sm text-destructive">{starterPlan.error}</p>
+                : <p className="text-xs text-muted-foreground">{starterPlan.titles.length} starter {starterPlan.titles.length === 1 ? "task" : "tasks"} · up to 12</p>}
+            </fieldset>}
           </div>
+          {saveIssue && <p role="alert" className="mt-4 text-sm text-destructive">{saveIssue}</p>}
           <div className="mt-6 flex justify-end gap-3 border-t border-border pt-4">
             <Button variant="outline" onClick={() => setFormOpen(false)} disabled={saving}>
               Cancel
@@ -987,7 +1049,7 @@ export default function Projects() {
                       <div><dt className="text-xs text-muted-foreground">Start date</dt><dd className="mt-1 font-medium">{formatDate(detailProject.start_date)}</dd></div>
                       <div><dt className="text-xs text-muted-foreground">Last updated</dt><dd className="mt-1 font-medium">{formatDate(detailProject.updated_at)}</dd></div>
                     </dl>
-                    {projectManager && (
+                    {canEditProject && (
                       <Button variant="outline" size="sm" className="mt-4" onClick={() => openEdit(detailProject)}>
                         <Pencil className="mr-2 h-4 w-4" aria-hidden="true" /> Edit project
                       </Button>
