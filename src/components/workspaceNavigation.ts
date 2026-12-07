@@ -1,6 +1,6 @@
 import {
   BellRing, Bot, Calendar, CalendarOff, CheckSquare, FileText, FolderKanban,
-  Hash, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
+  Hash, Inbox, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "@/contexts/WorkspaceContext";
@@ -50,5 +50,39 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
     { id: "resources", title: "Resources", items: [items.files, items.recording, items.assistant] },
     { id: "operations", title: "Operations", items: [items.time, items.reports, items.leave, admin ? items.payroll : items.myPayslips] },
     { id: "settings", title: "Workspace setup", items: [items.integrations, items.settings] },
+  ];
+}
+
+
+export type WorkspaceSection = { id: "home" | "planner" | "ai" | "more"; title: string; href: string; groups: Group[] };
+
+/** The desktop rail controls real routes and reveals their matching local navigation. */
+export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
+  const groups = getWorkspaceNavigation(role);
+  const group = (id: string) => groups.find((entry) => entry.id === id)?.items ?? [];
+  const client = role === "Client";
+  const [channel, messages] = client ? [undefined, ...group("chat")] : group("chat");
+  const inbox = { title: "Inbox", href: "/notifications", icon: Inbox };
+  const resources = group("resources");
+  const mainLinks = client ? group("work") : [items.home, inbox, ...group("work")];
+  if (!client && role !== "Member") mainLinks.push(items.myTasks);
+  return [
+    { id: "home", title: "Home", href: client ? "/projects" : "/dashboard", groups: [
+      { id: "main-links", title: "Daily work", items: mainLinks },
+      { id: "channels", title: "Channels", items: channel ? [{ ...channel, title: "Browse channels" }] : [] },
+      { id: "direct", title: "Direct Messages", items: messages ? [{ ...messages, title: "Open messages" }] : [] },
+    ] },
+    { id: "planner", title: "Planner", href: "/calendar", groups: [
+      { id: "schedule", title: "Schedule", items: group("plan") },
+      { id: "time", title: "Time & leave", items: group("operations").filter((item) => ["/time-tracker", "/leave"].includes(item.href)) },
+    ] },
+    ...(!client ? [{ id: "ai", title: "AI", href: "/ai", groups: [
+      { id: "assistant", title: "AI workspace", items: [items.assistant] },
+    ] } satisfies WorkspaceSection] : []),
+    { id: "more", title: "More", href: "/files", groups: [
+      { id: "resources", title: "Resources", items: resources.filter((item) => item.href !== "/ai") },
+      { id: "operations", title: "Operations", items: group("operations").filter((item) => !["/time-tracker", "/leave"].includes(item.href)) },
+      { id: "settings", title: "Workspace setup", items: group("settings") },
+    ] },
   ];
 }
