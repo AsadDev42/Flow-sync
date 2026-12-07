@@ -141,6 +141,8 @@
   backdrop-filter: blur(18px);
 }
 
+.workspace-shell-panel-bottom { border-color: var(--panel-edge); }
+
 .workspace-shell-row {
   display: flex;
   align-items: center;

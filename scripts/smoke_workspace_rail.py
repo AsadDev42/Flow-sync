@@ -38,6 +38,15 @@ def verify(browser, base):
             expect(pages.get_by_role("heading")).to_have_count(0)
             expect(pages.locator("[aria-current=page]")).to_have_count(1)
 
+        def verify_pinned_ai(shell, pages):
+            panel = shell.locator(".workspace-shell-panel")
+            assistant = pages.get_by_role("link", name="AI Assistant", exact=True)
+            expect(assistant).to_be_visible()
+            expect(panel.locator(".workspace-shell-panel-bottom").get_by_role("link", name="AI Assistant", exact=True)).to_have_count(1)
+            bounds, action = panel.bounding_box(), assistant.bounding_box()
+            bottom_gap = bounds["y"] + bounds["height"] - action["y"] - action["height"]
+            assert 0 <= bottom_gap <= 12, bottom_gap
+
         def verify_consolidated_rail(areas):
             for label in ("Projects", "Chat", "Channels", "Direct Messages", "Planner", "Files", "AI"):
                 expect(areas.get_by_role("link", name=label, exact=True)).to_have_count(0)
@@ -91,6 +100,7 @@ def verify(browser, base):
         expect(page.get_by_role("tooltip")).to_be_hidden()
         verify_bottom_settings(rail, sidebar)
         verify_consolidated_rail(rail)
+        verify_pinned_ai(sidebar, nav)
         for title, path, labels in expected:
             verify_menu(rail, nav, title, path, labels)
         expect(sidebar.get_by_role("button", name=re.compile("sidebar|section shortcuts", re.I))).to_have_count(0)
@@ -158,6 +168,8 @@ def verify(browser, base):
             expect(drawer_rail.get_by_role("link", name="Home", exact=True).locator(".workspace-shell-shortcut-label")).to_be_visible()
             for title, path, labels in expected:
                 verify_menu(drawer_rail, drawer_nav, title, path, labels)
+                if title == "Home":
+                    verify_pinned_ai(drawer, drawer_nav)
             verify_bottom_settings(drawer_rail, drawer)
             verify_consolidated_rail(drawer_rail)
             drawer_rail.get_by_role("link", name="Home", exact=True).click()
