@@ -11,7 +11,7 @@ from smoke_workflows import Handler
 
 
 def seed_unread(page):
-    page.evaluate("""() => {
+    return page.evaluate("""() => {
       const key = "flowsync_local_db_v1";
       const db = JSON.parse(localStorage.getItem(key));
       const me = "usr_asad_01";
@@ -40,6 +40,7 @@ def seed_unread(page):
       localStorage.setItem(key, JSON.stringify(db));
       const savedKey = "flowsync:chat-later:" + JSON.stringify([workspace, me, "channel"]);
       localStorage.setItem(savedKey, JSON.stringify([{conversationId: "rail-channel-0", messageId: "rail-channel-0-message"}]));
+      return peers[0].name;
     }""")
 
 
@@ -118,7 +119,7 @@ if __name__ == "__main__":
         base = f"http://127.0.0.1:{server.server_port}/Flow-sync/#/"
         with sync_playwright() as play:
             with play.chromium.launch(executable_path=args.chromium) as browser:
-                for width in (320, 390, 1440):
+                for width in (320, 390, 1180, 1440):
                     exercise(browser, base, width, args.screenshots)
     finally:
         server.shutdown()

@@ -2,6 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The workspace navigation and browser chrome can leave a desktop window
+   with less room than its viewport suggests. Use the chat's usable width. */
+.chat-layout {
+  container: workspace-chat / inline-size;
+}
+
+.chat-layout:where([data-chat-view="conversation"]) .chat-list,
+.chat-layout:where([data-chat-view="list"]) .chat-pane {
+  display: none;
+}
+
+@container workspace-chat (min-width: 720px) {
+  .chat-layout .chat-list {
+    display: flex;
+    flex: 0 0 clamp(15.5rem, calc(8cqw + 11.5rem), 16rem);
+    border-inline-end-width: 1px;
+  }
+
+  .chat-layout-dm .chat-list {
+    flex-basis: clamp(14rem, calc(32cqw - 0.4rem), 18rem);
+  }
+
+  .chat-layout .chat-pane,
+  .chat-layout .chat-empty {
+    display: flex;
+  }
+
+  .chat-layout .chat-single-only {
+    display: none;
+  }
+}
+
 /* Definition of the design system.
    Values below are DERIVED from the Material Design 3 tokens in tokens/*.json
    (built by Style Dictionary to src/styles/tokens.css / tokens.ts).

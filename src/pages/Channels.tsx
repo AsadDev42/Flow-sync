@@ -856,10 +856,10 @@ export default function Channels() {
   );
 
   return (
-    <div className="h-full min-h-[430px] flex flex-col border border-border/50 rounded-2xl overflow-hidden bg-card">
+    <div className="chat-layout flex h-full min-h-[430px] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/50 bg-card" data-chat-view={showChannel && activeChat ? "conversation" : "list"}>
       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside aria-label="Channel list" className={`${showChannel && activeChat ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col bg-sidebar border-border/50 xl:w-64 xl:flex-none xl:border-r`}>
+        <aside aria-label="Channel list" className="chat-list flex min-w-0 flex-1 flex-col border-border/50 bg-sidebar">
           <div className="shrink-0 space-y-3 border-b border-border/50 px-3 py-3 sm:px-4">
             <ChatSidebarHeading title="Channels" to="/messages" label="Direct messages" />
             <div className="relative">
@@ -947,17 +947,17 @@ export default function Channels() {
         </aside>
 
         {activeChat ? (
-          <div className={`${showChannel ? "flex" : "hidden xl:flex"} min-w-0 flex-1 flex-col bg-background`}>
+          <div className="chat-pane flex min-w-0 flex-1 flex-col bg-background">
             {/* Chat Header */}
             <div className="flex flex-col border-b border-border/50 bg-card">
               <div className="h-14 flex items-center justify-between gap-2 px-2 sm:px-5">
                 <div className="min-w-0 flex items-center gap-1">
-                  <Button aria-label="Back to channels" variant="ghost" size="icon" className="h-9 w-9 shrink-0 rounded-full xl:hidden" onClick={() => { setShowChannel(false); setParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
+                  <Button aria-label="Back to channels" variant="ghost" size="icon" className="h-9 w-9 shrink-0 rounded-full chat-single-only" onClick={() => { setShowChannel(false); setParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
                   <Hash className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" />
                   <h2 className="truncate font-bold text-foreground text-base sm:text-lg">{activeChat.name} {activeChat.is_archived && <Badge variant="secondary" className="ml-2 text-xs">Archived</Badge>}</h2>
                 </div>
                 <div className="flex items-center gap-1">
-                  <div className="xl:hidden"><ChatCatchUp /></div>
+                  <div className="chat-single-only"><ChatCatchUp /></div>
                   <Button variant="ghost" size="icon" aria-label="Search this channel" aria-pressed={messageSearchOpen} className="rounded-xl" onClick={() => {
                     setActiveTab("chat");
                     if (messageSearchOpen) setMessageSearch("");
@@ -1336,7 +1336,7 @@ export default function Channels() {
             )}
           </div>
         ) : (
-          <div className="hidden xl:flex flex-1 flex-col items-center justify-center text-muted-foreground bg-background gap-4">
+          <div className="chat-empty hidden min-w-0 flex-1 flex-col items-center justify-center gap-4 bg-background px-4 text-muted-foreground">
             <div className="w-16 h-16 bg-muted rounded-full flex items-center justify-center">
               <Hash className="w-8 h-8 text-muted-foreground" />
             </div>
