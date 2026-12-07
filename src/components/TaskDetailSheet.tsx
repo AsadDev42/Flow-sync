@@ -458,8 +458,8 @@ export function TaskDetailSheet({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <span className="text-muted-foreground text-xs font-medium">Priority</span>
-                  <select
+                  <label htmlFor="task-detail-priority" className="text-muted-foreground text-xs font-medium">Priority</label>
+                  <select id="task-detail-priority"
                     className={selectClass}
                     value={localTask.priority || "Medium"}
                     onChange={(e) => saveFieldNow("priority", e.target.value, "Updated priority")}
@@ -485,10 +485,9 @@ export function TaskDetailSheet({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <span className="text-muted-foreground text-xs font-medium">Due Date</span>
-                  <input
+                  <label htmlFor="task-detail-due" className="text-muted-foreground text-xs font-medium">Due Date</label>
+                  <input id="task-detail-due"
                     type="date"
-                    aria-label="Due Date"
                     value={localTask.due_date ? new Date(localTask.due_date).toISOString().split("T")[0] : ""}
                     onChange={(e) => saveFieldNow("due_date", e.target.value || null, "Updated due date")}
                     className="flex h-8 w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"

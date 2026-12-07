@@ -185,6 +185,22 @@ export default function Kanban() {
   const [loading, setLoading] = useState(true);
   const [creatingTask, setCreatingTask] = useState(false);
   const [view, setView] = useState<View>("board");
+  const boardScrollRef = useRef<HTMLDivElement>(null);
+  const laneRefs = useRef(new Map<string, HTMLDivElement>());
+
+  function jumpToLane(columnId: string) {
+    const scroller = boardScrollRef.current;
+    const lane = laneRefs.current.get(columnId);
+    if (!scroller || !lane) return;
+    scroller.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const left = lane.getBoundingClientRect().left - scroller.getBoundingClientRect().left;
+    scroller.scrollTo({ left: scroller.scrollLeft + left, behavior: "auto" });
+    lane.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (boardScrollRef.current) boardScrollRef.current.scrollLeft = 0;
+  }, [boardKey]);
 
   const [search, setSearch] = useState("");
   const [filterPriority, setFilterPriority] = useState<string>("all");
@@ -784,24 +800,24 @@ export default function Kanban() {
       key={v}
       aria-pressed={view === v}
       onClick={() => setView(v)}
-      className={`px-3 py-1.5 text-sm rounded-md transition-colors ${view === v ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+      className={`min-w-0 px-1.5 py-2 text-xs sm:px-3 sm:text-sm rounded-md transition-colors ${view === v ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
     >
       {label}
     </button>
   );
 
   return (
-    <div className="h-[calc(100vh-6rem)] flex flex-col space-y-4">
+    <div className="flex min-w-0 flex-col gap-3 lg:h-[calc(100dvh-6rem)] lg:gap-4">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col justify-between gap-2 lg:flex-row lg:items-center lg:gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+          <h1 className="text-2xl font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere] sm:text-3xl">
             {selectedProject ? `${selectedProject.name} Tasks` : "Task Board"}
           </h1>
-          <p className="text-muted-foreground">Move work through each stage of this project.</p>
+          <p className="text-sm text-muted-foreground">Move work through each stage of this project.</p>
           {projectId && <Button size="sm" variant="ghost" asChild className="mt-1 rounded-full"><Link to={`/tasks?project=${encodeURIComponent(projectId)}`}>View task list</Link></Button>}
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <select
             value={projectId || ""}
             onChange={(e) => {
@@ -810,7 +826,7 @@ export default function Kanban() {
               setSelectedProjectId(id);
               setParams(id ? { project: id } : {});
             }}
-            className="h-10 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="h-10 min-w-0 max-w-full truncate rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             aria-label="Select project"
           >
             {projects.length === 0 && <option value="">No projects</option>}
@@ -818,7 +834,7 @@ export default function Kanban() {
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
-          <div className="flex items-center bg-background/50 border border-border/50 rounded-lg p-1">
+          <div role="group" aria-label="Board views" className="grid w-full min-w-0 grid-cols-4 items-center rounded-lg border border-border/50 bg-muted/35 p-1 min-[480px]:w-auto">
             {viewButton("board", "Board")}
             {viewButton("list", "List")}
             {viewButton("calendar", "Calendar")}
@@ -828,20 +844,19 @@ export default function Kanban() {
       </div>
 
       {/* Search + filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-64">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="relative min-w-[min(8rem,100%)] flex-1 sm:max-w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input placeholder="Search tasks..." className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input aria-label="Search board tasks" placeholder="Search tasks..." className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <Button variant={showFilters || filterPriority !== "all" || filterAssignee !== "all" ? "default" : "outline"} onClick={() => setShowFilters((s) => !s)}>
+        <Button aria-expanded={showFilters} aria-controls="board-filter-options" variant={showFilters || filterPriority !== "all" || filterAssignee !== "all" ? "default" : "outline"} onClick={() => setShowFilters((s) => !s)}>
           <Filter className="w-4 h-4 mr-2" /> Filter
         </Button>
-        {showFilters && (
-          <>
+        <div id="board-filter-options" className={showFilters ? "order-last grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap" : "hidden"}>
             <select
               value={filterPriority}
               onChange={(e) => setFilterPriority(e.target.value)}
-              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              className="h-10 min-w-0 max-w-full truncate rounded-lg border border-input bg-background px-2 text-sm sm:px-3"
               aria-label="Filter by priority"
             >
               <option value="all">All priorities</option>
@@ -853,7 +868,7 @@ export default function Kanban() {
             <select
               value={filterAssignee}
               onChange={(e) => setFilterAssignee(e.target.value)}
-              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              className="h-10 min-w-0 max-w-full truncate rounded-lg border border-input bg-background px-2 text-sm sm:px-3"
               aria-label="Filter by assignee"
             >
               <option value="all">All assignees</option>
@@ -865,8 +880,7 @@ export default function Kanban() {
             {(filterPriority !== "all" || filterAssignee !== "all") && (
               <Button variant="ghost" size="sm" onClick={() => { setFilterPriority("all"); setFilterAssignee("all"); }}>Clear filters</Button>
             )}
-          </>
-        )}
+        </div>
         {cardAccess.create && view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || !columns[0]}>
           <Plus aria-hidden className="w-4 h-4 mr-2" /> New task
         </Button>}
@@ -876,23 +890,50 @@ export default function Kanban() {
       </div>
 
       {/* BOARD */}
+      {view === "board" && !loading && columns.length > 1 && (
+        <div role="group" aria-label="Jump to board stage" className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span aria-hidden className="pr-1 text-xs font-medium text-muted-foreground">Jump to</span>
+          {columns.map((column) => (
+            <Button
+              key={column.id}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 max-w-full rounded-full px-2.5 text-xs"
+              title={column.name}
+              aria-label={`Jump to ${column.name}`}
+              onClick={() => jumpToLane(column.id)}
+            >
+              <span className="truncate">{column.name}</span>
+            </Button>
+          ))}
+        </div>
+      )}
       {view === "board" && (
-        <div className="flex-1 overflow-x-auto pb-4">
+        <div ref={boardScrollRef} role="region" aria-label="Board stages" tabIndex={0}
+          className="min-h-56 min-w-0 flex-1 overflow-x-auto overscroll-x-contain pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           {loading ? (
             <div className="flex items-center justify-center h-40 text-muted-foreground">Loading board...</div>
           ) : !projectId ? (
             <div className="flex items-center justify-center h-40 text-muted-foreground">Create or select a project to see its board.</div>
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
-              <div className="flex gap-5 min-w-max h-full items-start">
+              <div className="flex h-full min-w-max items-start gap-3 sm:gap-4">
                 {columns.map((column) => {
                   const colTasks = tasksByColumn.get(column.id) || [];
                   const isDoneCol = /done|complete/i.test(column.status_key);
                   return (
-                    <div key={column.id} className="w-80 flex flex-col max-h-full bg-muted/60 rounded-3xl p-4">
-                      <div className="flex items-center justify-between mb-4 px-1">
+                    <div
+                      key={column.id}
+                      ref={(lane) => { if (lane) laneRefs.current.set(column.id, lane); else laneRefs.current.delete(column.id); }}
+                      role="region"
+                      tabIndex={-1}
+                      aria-label={`Stage: ${column.name}`}
+                      className="flex max-h-[min(65dvh,38rem)] w-[min(20rem,calc(100vw-2rem))] shrink-0 flex-col rounded-2xl border border-border/60 bg-muted/45 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:p-4 lg:max-h-full"
+                    >
+                      <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
                         <div className="flex items-center gap-2 min-w-0">
-                          <h3 className="font-semibold text-foreground text-sm uppercase tracking-wider truncate">{column.name}</h3>
+                          <h3 className="truncate text-sm font-semibold text-foreground" title={column.name}>{column.name}</h3>
                           <Badge variant="secondary" className="bg-background text-muted-foreground border border-border">{colTasks.length}</Badge>
                         </div>
                         {(cardAccess.columns || cardAccess.create) && <DropdownMenu>
@@ -970,7 +1011,7 @@ export default function Kanban() {
 
       {/* LIST */}
       {view === "list" && (
-        <div className="flex-1 bg-card border border-border/50 rounded-2xl overflow-hidden flex flex-col">
+        <div className="flex min-h-48 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/50 bg-card">
           <div className="p-4 border-b border-border/50 flex items-center justify-between bg-muted/20">
             <h3 className="font-semibold text-foreground">All Tasks</h3>
             <span className="text-sm text-muted-foreground">{allFilteredGrouped.length} tasks</span>

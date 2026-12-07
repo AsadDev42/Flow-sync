@@ -168,11 +168,12 @@ export default function Channels() {
       return;
     }
     const linked = channels.find((channel) => channel.id === channelParam && channel.workspace_id === activeWorkspace?.id && !channel.is_archived);
-    if (linked && linked.id !== activeChannelId.current) {
+    if (!linked) return;
+    if (linked.id !== activeChannelId.current) {
       setMessages([]);
       setActiveChat(linked);
-      setShowChannel(true);
     }
+    setShowChannel(true);
   }, [channels, channelParam, activeWorkspace?.id]);
 
   useEffect(() => {

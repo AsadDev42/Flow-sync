@@ -188,6 +188,22 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [profilePage, setProfilePage] = useState(1);
   const [payrollTab, setPayrollTab] = useState(linkedSlipId ? "mine" : "profiles");
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
+  const runHeadingRef = useRef<HTMLHeadingElement>(null);
+  const runHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const runTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const restoreRunFocus = useRef(false);
+  const selectedRunId = selectedRun?.id;
+  useEffect(() => {
+    if (payrollTab !== "runs") return;
+    if (selectedRunId) {
+      runHeadingRef.current?.focus();
+    } else if (restoreRunFocus.current) {
+      const trigger = runTriggerRef.current;
+      (trigger?.isConnected ? trigger : runHistoryHeadingRef.current)?.focus();
+      restoreRunFocus.current = false;
+      runTriggerRef.current = null;
+    }
+  }, [payrollTab, selectedRunId]);
   const [runItems, setRunItems] = useState<PayrollItem[]>([]);
   const [runPayslips, setRunPayslips] = useState<Payslip[]>([]);
   const [runLoading, setRunLoading] = useState(false);
@@ -290,7 +306,8 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     }
   }, []);
 
-  const openRun = (run: PayrollRun) => {
+  const openRun = (run: PayrollRun, trigger?: HTMLButtonElement) => {
+    runTriggerRef.current = trigger ?? null;
     setPayrollTab("runs");
     setSelectedRun(run);
     setRunItems([]);
@@ -719,15 +736,15 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
           {/* ── Payroll Runs ─────────────────────────────────────────── */}
           <TabsContent value="runs" className="space-y-4">
             <div hidden={!!selectedRun}>
-              <PayrollRunHistory runs={runs} onCreate={openMonthlyDraft} onOpen={openRun} />
+              <PayrollRunHistory runs={runs} onCreate={openMonthlyDraft} onOpen={openRun} headingRef={runHistoryHeadingRef} />
             </div>
             {selectedRun && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button variant="ghost" size="sm" onClick={() => { ++runRequest.current; setSelectedRun(null); }} disabled={runBusy}>
+                  <Button variant="ghost" size="sm" onClick={() => { ++runRequest.current; restoreRunFocus.current = true; setSelectedRun(null); }} disabled={runBusy}>
                     ← All runs
                   </Button>
-                  <h2 className="text-lg font-semibold text-foreground">{selectedRun.period_label}</h2>
+                  <h2 ref={runHeadingRef} tabIndex={-1} className="scroll-m-4 text-lg font-semibold text-foreground focus:outline-none">{selectedRun.period_label}</h2>
                   <PayrollStatusChip status={selectedRun.status} />
                   <span className="text-sm text-muted-foreground">
                     {selectedRun.working_days} working days
