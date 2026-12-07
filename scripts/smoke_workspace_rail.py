@@ -49,17 +49,39 @@ def verify(browser, base):
             expect(switcher).to_be_focused()
 
         verify_switcher(sidebar)
-        verify_navigation(nav)
+        expect(sidebar.get_by_role("heading", name="Home", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "page")
+        expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
+        expect(nav.get_by_role("heading", name="Channels", exact=True)).to_be_visible()
+        expect(nav.get_by_role("heading", name="Direct Messages", exact=True)).to_be_visible()
+        assert rail.get_by_role("link").all_text_contents() == ["Home", "Planner", "AI", "More"]
+        assert sidebar.get_by_role("button", name=re.compile("Switch workspace:")).bounding_box()["y"] < rail.bounding_box()["y"]
+        rail.get_by_role("link", name="Planner", exact=True).press("Enter")
+        expect(page).to_have_url(base + "calendar")
+        expect(nav.get_by_role("link", name="Calendar", exact=True)).to_have_attribute("aria-current", "page")
+        rail.get_by_role("link", name="AI", exact=True).click()
+        expect(page).to_have_url(base + "ai")
+        expect(nav.get_by_role("link", name="AI Assistant", exact=True)).to_be_visible()
+        rail.get_by_role("link", name="More", exact=True).click()
+        expect(page).to_have_url(base + "files")
+        expect(nav.get_by_role("link", name="Settings", exact=True)).to_be_visible()
+        page.go_back()
+        expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+        rail.get_by_role("link", name="Home", exact=True).click()
+        sidebar.get_by_role("button", name="Create in workspace").click()
+        page.get_by_role("menuitem", name="New task", exact=True).click()
+        expect(page).to_have_url(base + "tasks?new=1")
+        expect(page.get_by_role("dialog", name="Create New Task")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("dialog", name="Create New Task")).to_be_hidden()
         expect(hide_rail).to_have_attribute("aria-controls", "desktop-section-shortcuts")
         expect(close_nav).to_have_attribute("aria-controls", "desktop-page-sidebar")
         full_width = main.bounding_box()["width"]
-        rail.get_by_role("button", name="Jump to Operations").press("Enter")
-        expect(nav.get_by_role("link", name="Time Tracker", exact=True)).to_be_focused()
         hide_rail.press("Enter")
         expect(show_rail).to_be_focused()
         expect(rail).to_be_hidden()
-        page.wait_for_function("w => document.querySelector('main').getBoundingClientRect().width === w", arg=full_width + 48)
+        verify_navigation(nav)
+        page.wait_for_function("w => document.querySelector('main').getBoundingClientRect().width === w", arg=full_width + 56)
 
         close_nav.press("Enter")
         expect(open_nav).to_be_focused()
@@ -124,20 +146,21 @@ def verify(browser, base):
             sidebar.get_by_role("button", name="Workspace guide", exact=True).click()
             page.get_by_role("combobox", name="Preview a demo role", exact=True).select_option(role)
             page.keyboard.press("Escape")
-            expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
-            links = nav.get_by_role("link")
-            expect(links).to_have_count(5 if role == "Client" else 17)
+            if role != "Owner":
+                expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
+            rail.get_by_role("link", name="Home", exact=True).click()
             expect(nav.get_by_role("link", name="Projects", exact=True)).to_be_visible()
             if role == "Client":
-                expect(nav.get_by_role("link", name="Home", exact=True)).to_have_count(0)
+                expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(0)
+                expect(rail.get_by_role("link", name="AI", exact=True)).to_have_count(0)
+            else:
+                expect(nav.get_by_role("link", name="My tasks", exact=True)).to_have_attribute("href", re.compile(r"/tasks\?scope=mine$"))
+            rail.get_by_role("link", name="More", exact=True).click()
+            if role == "Client":
                 expect(nav.get_by_role("link", name="Settings", exact=True)).to_have_count(0)
             else:
                 pay_link = "Payroll" if role in ("Admin", "Super Admin", "Owner") else "My payslips"
                 expect(nav.get_by_role("link", name=pay_link, exact=True)).to_have_attribute("href", re.compile(r"/payroll$"))
-                tasks_link = "My tasks" if role == "Member" else "Tasks"
-                expect(nav.get_by_role("link", name=tasks_link, exact=True)).to_have_attribute(
-                    "href", re.compile(r"/tasks\?scope=mine$" if role == "Member" else r"/tasks$"),
-                )
         print("Desktop and 320/390px: workspace-first switcher, keyboard and rail collapse persistence, 17 unchanged links, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
 
 
