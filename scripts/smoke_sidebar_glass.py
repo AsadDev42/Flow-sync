@@ -21,6 +21,10 @@ def verify(browser, base, width, dark=False):
             sidebar = page.get_by_role("dialog", name="Workspace navigation")
         else:
             sidebar = page.locator("#desktop-workspace-sidebar")
+        if dark:
+            expect(page.get_by_role("main")).to_have_css("background-color", "rgb(25, 25, 25)")
+            palette = sidebar.locator("[aria-current=page]").evaluate("el => getComputedStyle(el).boxShadow")
+            assert "rgb(183, 243, 74)" in palette, palette
         rail = sidebar.get_by_role("navigation", name="Workspace areas")
         pages = sidebar.get_by_role("navigation", name="Workspace pages")
         home = rail.get_by_role("link", name="Home", exact=True)
@@ -53,11 +57,11 @@ def verify(browser, base, width, dark=False):
         page.keyboard.press("Tab")
         home.focus()
         expect(home).to_have_css("outline-style", "solid")
-        for label, route in (("Updates", "notifications"), ("Overview", "dashboard"), ("Project hub", "projects")):
+        for label, route in (("Alerts", "notifications"), ("Overview", "dashboard"), ("Project hub", "projects")):
             link = pages.get_by_role("link", name=label, exact=True)
             expect(link).to_have_attribute("href", "#/" + route)
             expect(link).to_be_visible()
-        pages.get_by_role("link", name="Updates", exact=True).click()
+        pages.get_by_role("link", name="Alerts", exact=True).click()
         expect(page).to_have_url(base + "notifications")
         expect(page.get_by_role("heading", level=1, name="Notifications")).to_be_visible()
         if mobile:

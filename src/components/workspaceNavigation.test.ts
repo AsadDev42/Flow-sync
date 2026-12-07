@@ -30,7 +30,7 @@ describe("role-aware sidebar", () => {
     expect(flattened("Manager").find(({ href }) => href === "/payroll")?.title).toBe("My payslips");
     expect(flattened("Admin").find(({ href }) => href === "/payroll")?.title).toBe("Payroll");
   });
-  it("keeps client sidebar scoped to its previous shared routes without a duplicate Updates shortcut", () => {
+  it("keeps client sidebar scoped to its previous shared routes without a duplicate Alerts shortcut", () => {
     expect(flattened("Client").map(({ href }) => href)).toEqual(["/projects", "/kanban", "/messages", "/calendar", "/files"]);
   });
 });
@@ -46,7 +46,7 @@ describe("contextual workspace areas", () => {
   it("gives every icon a unique menu, with no links repeated in other areas", () => {
     const sections = getWorkspaceSections("Owner");
     expect(sections.map((section) => [section.id, section.items.map((item) => item.title)])).toEqual([
-      ["home", ["Updates", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]],
+      ["home", ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]],
       ["organize", ["Calendar", "Reminders", "Files", "Video Recording"]],
       ["time", ["Time Tracker", "Reports", "Leave"]],
       ["more", ["Integrations", "Payroll"]],
@@ -60,7 +60,7 @@ describe("contextual workspace areas", () => {
   it("pairs the renamed Home links with distinct icons without changing their targets", () => {
     const ownerHome = getWorkspaceSections("Owner")[0];
     expect(ownerHome.items.slice(0, 3)).toEqual([
-      { title: "Updates", href: "/notifications", icon: BellDot },
+      { title: "Alerts", href: "/notifications", icon: BellDot },
       { title: "Overview", href: "/dashboard", icon: Compass },
       { title: "Project hub", href: "/projects", icon: Layers3 },
     ]);
@@ -83,7 +83,7 @@ describe("contextual workspace areas", () => {
       expect(getActiveWorkspaceSection(sections, path).id).toBe("organize");
     }
   });
-  it("leaves clients in shared work without Updates, internal channels, AI, or admin setup", () => {
+  it("leaves clients in shared work without Alerts, internal channels, AI, or admin setup", () => {
     const sections = getWorkspaceSections("Client");
     expect(sections.map(section => section.id)).toEqual(["home", "organize"]);
     expect(sections[0]).toMatchObject({ href: "/projects" });

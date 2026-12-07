@@ -19,7 +19,7 @@ def verify(browser, base):
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
-        home_labels = ["Updates", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]
+        home_labels = ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]
         expected = (
             ("Home", "dashboard", home_labels),
             ("Organize", "calendar", ["Calendar", "Reminders", "Files", "Video Recording"]),
@@ -77,7 +77,9 @@ def verify(browser, base):
         assert brand.bounding_box()["width"] == 28
         home_rail_link = rail.get_by_role("link", name="Home", exact=True)
         expect(home_rail_link.locator(".workspace-shell-shortcut-label")).to_be_hidden()
-        assert home_rail_link.bounding_box()["y"] > brand.bounding_box()["y"] + 100
+        mark = brand.bounding_box()
+        top_gap = home_rail_link.bounding_box()["y"] - (mark["y"] + mark["height"])
+        assert 0 <= top_gap <= 24, top_gap
         organize_rail_link = rail.get_by_role("link", name="Organize", exact=True)
         organize_rail_link.hover()
         expect(page.get_by_role("tooltip")).to_have_text("Organize")
@@ -159,7 +161,7 @@ def verify(browser, base):
             verify_bottom_settings(drawer_rail, drawer)
             verify_consolidated_rail(drawer_rail)
             drawer_rail.get_by_role("link", name="Home", exact=True).click()
-            drawer_nav.get_by_role("link", name="Updates", exact=True).click()
+            drawer_nav.get_by_role("link", name="Alerts", exact=True).click()
             expect(drawer).to_be_hidden()
             expect(trigger).to_be_focused()
             assert page.url.endswith("/notifications")
@@ -224,7 +226,7 @@ def verify(browser, base):
             if role == "Client":
                 expect(page).to_have_url(base + "projects")
                 expect(nav.get_by_role("link", name="Channels", exact=True)).to_have_count(0)
-                expect(nav.get_by_role("link", name="Updates", exact=True)).to_have_count(0)
+                expect(nav.get_by_role("link", name="Alerts", exact=True)).to_have_count(0)
                 expect(nav.get_by_role("link", name="AI Assistant", exact=True)).to_have_count(0)
                 rail.get_by_role("link", name="Organize", exact=True).click()
                 expect(nav.locator("a > span:first-of-type")).to_have_text(["Calendar", "Files"])

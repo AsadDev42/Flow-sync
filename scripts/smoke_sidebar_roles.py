@@ -64,12 +64,12 @@ def verify(page, base, width):
         expect(nav.get_by_role("link", name="Time Tracker", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Leave", exact=True)).to_be_visible()
         nav = open_area("Home")
-        expect(nav.get_by_role("link").nth(0)).to_have_text("Updates")
+        expect(nav.get_by_role("link").nth(0)).to_have_text("Alerts")
         expect(nav.get_by_role("link").nth(1)).to_have_text("Overview")
         expect(nav.get_by_role("link", name="Channels", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_count(0)
-        nav.get_by_role("link", name="Updates", exact=True).click()
+        nav.get_by_role("link", name="Alerts", exact=True).click()
         expect(page.get_by_role("heading", name="Notifications", exact=True)).to_be_visible()
         if mobile:
             expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
@@ -79,7 +79,7 @@ def verify(page, base, width):
         if role != "Admin":
             expect(page.get_by_text("Your payslips", exact=False).first).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        print(f"{width}px {role}: 300-person sidebar order, scoped Updates and real pay destination PASS", flush=True)
+        print(f"{width}px {role}: 300-person sidebar order, scoped Alerts and real pay destination PASS", flush=True)
 
     if not mobile:
         page.reload()

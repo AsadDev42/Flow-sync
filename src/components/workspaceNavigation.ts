@@ -67,7 +67,7 @@ export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
   const operations = group("operations");
   const sections: WorkspaceSection[] = [
     { id: "home", title: "Home", href: client ? "/projects" : "/dashboard", items: [
-      ...(client ? [] : [{ title: "Updates", href: "/notifications", icon: BellDot }, items.home]),
+      ...(client ? [] : [{ title: "Alerts", href: "/notifications", icon: BellDot }, items.home]),
       ...group("work"),
       ...(!client && role !== "Member" ? [items.myTasks] : []),
       ...group("chat").map((item) => item.href === "/messages" ? { ...item, title: "Direct Messages" } : item),
