@@ -670,9 +670,9 @@ export default function Messages() {
     : messages;
 
   return (
-    <div className="flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm">
+    <div className="chat-layout chat-layout-dm flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm" data-chat-view={showConversation && activeChat ? "conversation" : "list"}>
       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
-      <aside aria-label="Conversations" className={`${showConversation ? "hidden xl:flex" : "flex"} min-w-0 flex-1 flex-col border-border/50 bg-sidebar xl:w-72 xl:flex-none xl:border-r`}>
+      <aside aria-label="Conversations" className="chat-list flex min-w-0 flex-1 flex-col border-border/50 bg-sidebar">
         <div className="shrink-0 space-y-3 border-b border-border/50 px-3 py-3 sm:px-4">
           <ChatSidebarHeading title="Messages" to="/channels" label="Channels" />
           <div className="relative">
@@ -750,18 +750,18 @@ export default function Messages() {
       </aside>
 
       {activeChat ? (
-        <section aria-label="Conversation" className={`${showConversation ? "flex" : "hidden xl:flex"} min-w-0 flex-1 flex-col bg-background`}>
+        <section aria-label="Conversation" className="chat-pane flex min-w-0 flex-1 flex-col bg-background">
           <div className="flex flex-col border-b border-border/50 bg-card">
             <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-2">
-                <Button variant="ghost" size="icon" aria-label="Back to conversations" className="shrink-0 rounded-full xl:hidden" onClick={() => { setShowConversation(false); setSearchParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
+                <Button variant="ghost" size="icon" aria-label="Back to conversations" className="shrink-0 rounded-full chat-single-only" onClick={() => { setShowConversation(false); setSearchParams({}); }}><ArrowLeft className="h-4 w-4" /></Button>
                 <div className="min-w-0">
                   <h2 className="truncate text-base font-bold sm:text-lg">{activeChat.displayName || activeChat.name}</h2>
                   <p className="text-xs text-muted-foreground">{presenceFor(activeChat).status}</p>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <div className="xl:hidden"><ChatCatchUp /></div>
+                <div className="chat-single-only"><ChatCatchUp /></div>
               <Button variant="ghost" size="icon" aria-label="Search this conversation" aria-pressed={threadSearchOpen} className="shrink-0 rounded-full text-muted-foreground" onClick={() => { setActiveTab("chat"); setThreadSearchOpen(!threadSearchOpen); if (threadSearchOpen) setThreadSearch(""); }}><Search className="h-4 w-4" /></Button>
               </div>
             </div>
@@ -1166,7 +1166,7 @@ export default function Messages() {
           )}
         </section>
       ) : (
-        <div className="hidden flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center xl:flex">
+        <div className="chat-empty hidden min-w-0 flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center">
           <MessageSquare aria-hidden className="h-8 w-8 text-primary" />
           <p className="font-semibold">Open a conversation</p>
           <p className="text-sm text-muted-foreground">Choose a person on the left or start a new direct message.</p>

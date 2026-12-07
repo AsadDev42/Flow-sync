@@ -40,7 +40,7 @@ def main():
             page.get_by_role("button", name="Reports", exact=True).click()
             page.get_by_role("heading", name="Channel Reports", exact=True).wait_for()
             assert "1" in page.get_by_text("Messages this week", exact=True).locator("..").inner_text()
-            if width < 1280:
+            if page.get_by_role("button", name="Back to channels", exact=True).is_visible():
                 page.get_by_role("button", name="Back to channels", exact=True).click()
             page.get_by_role("textbox", name="Find a channel").fill("sample-qa")
             page.get_by_role("button", name="sample-qa", exact=True).click()

@@ -8,6 +8,7 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 from smoke_chat_sidebar import exercise as chat_rail
+from smoke_chat_compact_layout import exercise as compact_chat_layout
 from smoke_message_action_position import check as chat_action_position
 from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
@@ -76,6 +77,7 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
+                compact_chat_layout(browser, base)
                 kanban_warning_contrast(browser, base)
                 for width, height in ((904, 1254), (390, 750)):
                     with browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce") as sheet_context:
