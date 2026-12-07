@@ -40,6 +40,9 @@ export interface ProjectCardProps {
   project: Project;
   clientName?: string;
   managementAvailable?: boolean;
+  canEdit?: boolean;
+  canDuplicate?: boolean;
+  canDelete?: boolean;
   progress: ProjectProgress;
   members: ProjectCardMember[];
   /** Stagger index for the mount animation. */
@@ -89,6 +92,9 @@ export default function ProjectCard({
   project,
   clientName,
   managementAvailable = true,
+  canEdit = managementAvailable,
+  canDuplicate = managementAvailable,
+  canDelete = managementAvailable,
   progress,
   members,
   index = 0,
@@ -155,14 +161,14 @@ export default function ProjectCard({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
                 {!managementAvailable && <p className="px-2 py-1 text-xs text-muted-foreground">Project manager access required.</p>}
-                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onEdit(project)}>
+                <DropdownMenuItem disabled={!canEdit} onClick={() => onEdit(project)}>
                   <Pencil className="mr-2 h-4 w-4" /> Edit Project
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onDuplicate(project)}>
+                <DropdownMenuItem disabled={!canDuplicate} onClick={() => onDuplicate(project)}>
                   <Copy className="mr-2 h-4 w-4" /> Duplicate
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={!managementAvailable} onClick={() => onArchive(project)}>
+                <DropdownMenuItem disabled={!canEdit} onClick={() => onArchive(project)}>
                   {archived ? (
                     <>
                       <ArchiveRestore className="mr-2 h-4 w-4" /> Unarchive
@@ -173,7 +179,7 @@ export default function ProjectCard({
                     </>
                   )}
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!managementAvailable} onClick={() => onDelete(project)}>
+                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!canDelete} onClick={() => onDelete(project)}>
                   <Trash2 className="mr-2 h-4 w-4" /> Delete
                 </DropdownMenuItem>
               </DropdownMenuContent>

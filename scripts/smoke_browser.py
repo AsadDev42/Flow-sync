@@ -19,6 +19,9 @@ from smoke_settings_workspace_appearance import verify as settings_workspace
 from smoke_quick_find_header import check as quick_find_header
 from smoke_reports_date_range import check as reports_date_range
 from smoke_project_task_create import exercise as project_task_create
+from smoke_project_discussion import exercise as project_discussion
+from smoke_project_starter import owner_flow as starter_project
+from smoke_settings_preview_roles import exercise as settings_preview
 from smoke_custom_task_fields import exercise as custom_task_fields
 from smoke_task_steps import check as task_steps
 from smoke_quick_task_create import verify as quick_task_create
@@ -83,6 +86,10 @@ def main():
                         reports_date_range(report_context.new_page(), base, width)
                     quick_task_create(browser, base, width)
                     project_task_create(browser, base, width)
+                    if width == 390:
+                        starter_project(browser, base, width)
+                        project_discussion(browser, base, width)
+                        settings_preview(browser, base, width)
                     custom_task_fields(browser, base, width)
                     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as steps_context:
                         task_steps(steps_context.new_page(), base, width)

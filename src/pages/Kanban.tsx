@@ -1,4 +1,8 @@
+import { backendMode } from "@/lib/backend";
+import { dependencyStorageKey, parseTaskDependencies } from "@/lib/taskDependencies";
+import { TASK_STAGES, taskStage } from "@/lib/taskWorkflow";
 import { localDateKey, taskDateLocal } from "@/lib/taskStatus";
+import { taskAccess } from "@/lib/taskAccess";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -119,6 +123,7 @@ function SortableCard({
   assigneeName,
   assigneeAvatar,
   isDone,
+  movable,
   onClick,
   onDuplicate,
   onDelete,
@@ -127,13 +132,14 @@ function SortableCard({
   assigneeName?: string;
   assigneeAvatar?: string;
   isDone?: boolean;
+  movable: boolean;
   onClick: (t: KanbanTask) => void;
-  onDuplicate: (t: KanbanTask) => void;
-  onDelete: (t: KanbanTask) => void;
+  onDuplicate?: (t: KanbanTask) => void;
+  onDelete?: (t: KanbanTask) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: { draggable: !movable } });
   return (
-    <div ref={setNodeRef}>
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}>
       <KanbanCard
         task={task}
         assigneeName={assigneeName}
@@ -143,8 +149,8 @@ function SortableCard({
         onDuplicate={onDuplicate}
         onDelete={onDelete}
         isDragging={isDragging}
-        dragStyle={{ transform: CSS.Transform.toString(transform), transition }}
-        dragProps={{ ...attributes, ...listeners }}
+        dragHandleProps={movable ? { ...attributes, ...listeners } : undefined}
+        dragHandleRef={setActivatorNodeRef}
       />
     </div>
   );
@@ -163,7 +169,8 @@ function ColumnBody({ columnId, children }: { columnId: string; children: React.
 }
 
 export default function Kanban() {
-  const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile, userRole } = useWorkspace();
+  const { activeWorkspace, selectedProjectId, setSelectedProjectId, teamMembers, userProfile, userRole, rolePermissions } = useWorkspace();
+  const cardAccess = taskAccess(userRole, rolePermissions[userRole]);
   const workspaceId = activeWorkspace?.id;
   const [params, setParams] = useSearchParams();
   const linkedProjectId = params.get("project");
@@ -187,6 +194,7 @@ export default function Kanban() {
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<KanbanTask | null>(null);
   const [activeDragTask, setActiveDragTask] = useState<KanbanTask | null>(null);
+  const dragOrigin = useRef<{ key: string; tasks: KanbanTask[] } | null>(null);
 
   // Create-task dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -353,11 +361,22 @@ export default function Kanban() {
   };
 
   const handleDragStart = (event: DragStartEvent) => {
+    if (!cardAccess.edit) return;
     const t = tasks.find((x) => x.id === String(event.active.id));
-    setActiveDragTask(t || null);
+    if (!t) return;
+    dragOrigin.current = { key: boardKey, tasks };
+    setActiveDragTask(t);
+  };
+
+  const handleDragCancel = () => {
+    const origin = dragOrigin.current;
+    dragOrigin.current = null;
+    setActiveDragTask(null);
+    if (origin?.key === currentBoard.current) setTasks(origin.tasks);
   };
 
   const handleDragOver = (event: DragOverEvent) => {
+    if (!cardAccess.edit || dragOrigin.current?.key !== currentBoard.current) return;
     const { active, over } = event;
     if (!over) return;
     const activeId = String(active.id);
@@ -401,59 +420,57 @@ export default function Kanban() {
   const persistPositions = async (snapshot: KanbanTask[], next: KanbanTask[], affectedColumnIds: string[]) => {
     const beforeById = new Map(snapshot.map((t) => [t.id, t]));
     const jobs: Promise<any>[] = [];
-    for (const colId of affectedColumnIds) {
-      const col = columns.find((c) => c.id === colId);
-      if (!col) continue;
-      const colTasks = next
-        .filter((t) => resolveColumnId(t, columns) === colId)
-        .sort((a, b) => {
-          // Preserve the order as it appears in `next` array for this column
-          return next.indexOf(a) - next.indexOf(b);
-        });
-      colTasks.forEach((t, idx) => {
-        const before = beforeById.get(t.id);
-        const changed =
-          !before ||
-          resolveColumnId(before, columns) !== colId ||
-          before.status !== col.status_key ||
-          (before.position ?? 0) !== idx;
-        if (changed) {
-          jobs.push(
-            typeof (db.tasks as any).move === "function"
-              ? tasksMove(t.id, { column_id: colId, status: col.status_key, position: idx })
-              : db.tasks.update(t.id, { column_id: colId, status: col.status_key, position: idx } as any)
-          );
-        }
-      });
+    const nextPositions = new Map<string, number>();
+    const affected = new Set(affectedColumnIds);
+    const countByColumn = new Map<string, number>();
+    const statusByColumn = new Map(columns.map((column) => [column.id, column.status_key]));
+    for (const task of next) {
+      const colId = resolveColumnId(task, columns);
+      if (!colId || !affected.has(colId)) continue;
+      const status = statusByColumn.get(colId);
+      if (status == null) continue;
+      // `next` is already ordered by appearance, including filtered-out tasks.
+      const position = countByColumn.get(colId) ?? 0;
+      countByColumn.set(colId, position + 1);
+      nextPositions.set(task.id, position);
+      const before = beforeById.get(task.id);
+      if (!before || resolveColumnId(before, columns) !== colId || before.status !== status || (before.position ?? 0) !== position) {
+        const placement = { column_id: colId, status, position };
+        jobs.push(
+          typeof (db.tasks as any).move === "function"
+            ? tasksMove(task.id, placement)
+            : db.tasks.update(task.id, placement)
+        );
+      }
     }
     await Promise.all(jobs);
-    // Sync local positions to the renumbered values
-    setTasks((prev) => {
-      const copy = [...prev];
-      for (const colId of affectedColumnIds) {
-        const colTasksInOrder = copy.filter((t) => resolveColumnId(t, columns) === colId);
-        // Order by appearance in `next`
-        colTasksInOrder.sort((a, b) => next.indexOf(next.find((n) => n.id === a.id)!) - next.indexOf(next.find((n) => n.id === b.id)!));
-        colTasksInOrder.forEach((t, idx) => {
-          const i = copy.findIndex((x) => x.id === t.id);
-          if (i >= 0) copy[i] = { ...copy[i], position: idx };
-        });
-      }
-      return copy;
-    });
+    if (currentBoard.current !== boardKey) return;
+    setTasks((previous) => previous.map((task) => {
+      const position = nextPositions.get(task.id);
+      return position == null || task.position === position ? task : { ...task, position };
+    }));
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
+    const origin = dragOrigin.current;
+    if (!over || !cardAccess.edit) {
+      handleDragCancel();
+      return;
+    }
+    dragOrigin.current = null;
     setActiveDragTask(null);
-    if (!over) return;
+    if (!origin || origin.key !== currentBoard.current) return;
     const activeId = String(active.id);
-    const snapshot = tasks;
+    const snapshot = origin.tasks;
 
-    // Determine source and target columns from snapshot (source) and current state (target after dragOver)
+    // Determine source before drag-over and target from the final drop.
     const sourceColId = findColumnForTask(activeId, snapshot);
     const targetColId = findOverColumn(String(over.id)) || findColumnForTask(activeId, tasks);
-    if (!sourceColId || !targetColId) return;
+    if (!sourceColId || !targetColId) {
+      setTasks(snapshot);
+      return;
+    }
 
     // Build next state: within-column reorder if same column, otherwise dragOver already moved it.
     let next = [...tasks];
@@ -477,17 +494,45 @@ export default function Kanban() {
           });
         setTasks(next);
       } else {
-        // No positional change
+        setTasks(snapshot);
         return;
       }
     } else {
-      // Cross-column: dragOver already updated `tasks`; renumber by array appearance.
-      next = [...tasks];
+      // Drag-over usually puts the card in place; if the final collision changes before
+      // React paints it, append the same card to that final column instead.
+      const column = columns.find((item) => item.id === targetColId);
+      const activeTask = next.find((item) => item.id === activeId);
+      if (!column || !activeTask) {
+        setTasks(snapshot);
+        return;
+      }
+      const previousTask = snapshot.find((item) => item.id === activeId);
+      const fromStage = taskStage(previousTask?.status);
+      const toStage = taskStage(column.status_key);
+      if (backendMode === "local" && toStage && TASK_STAGES.indexOf(toStage) > (fromStage ? TASK_STAGES.indexOf(fromStage) : -1) && workspaceId && projectId) {
+        try {
+          const saved = parseTaskDependencies(localStorage.getItem(dependencyStorageKey(workspaceId, projectId)));
+          const scoped = new Map(snapshot.filter((item) => item.workspace_id === workspaceId && item.project_id === projectId && !item.is_archived).map((item) => [item.id, item]));
+          if (saved.some((edge) => edge.taskId === activeId && scoped.has(edge.waitsForId) && taskStage(scoped.get(edge.waitsForId)?.status) !== "Done")) {
+            setTasks(snapshot);
+            toast.error("Finish open dependencies before moving this task forward.");
+            return;
+          }
+        } catch {
+          setTasks(snapshot);
+          toast.error("Could not check saved dependencies. Try again.");
+          return;
+        }
+      }
+      if (resolveColumnId(activeTask, columns) !== targetColId) {
+        next = [...next.filter((item) => item.id !== activeId), { ...activeTask, column_id: targetColId, status: column.status_key }];
+      }
+      setTasks(next);
       const affected = [sourceColId, targetColId];
       try {
         await persistPositions(snapshot, next, affected);
       } catch (e: any) {
-        setTasks(snapshot);
+        if (currentBoard.current === boardKey) setTasks(snapshot);
         toast.error(e?.message || "Failed to move task");
       }
       return;
@@ -496,20 +541,21 @@ export default function Kanban() {
     try {
       await persistPositions(snapshot, next, [sourceColId]);
     } catch (e: any) {
-      setTasks(snapshot);
+      if (currentBoard.current === boardKey) setTasks(snapshot);
       toast.error(e?.message || "Failed to move task");
     }
   };
 
   // ── Task create / duplicate / delete ─────────────────────────────────────
   const openCreate = (columnId: string) => {
+    if (!cardAccess.create) return;
     setCreateColumnId(columnId);
     setNewTask({ title: "", description: "", priority: "Medium", assignee_id: "", due_date: "", tags: "" });
     setCreateOpen(true);
   };
 
   const handleCreateTask = async () => {
-    if (creatingTask) return;
+    if (creatingTask || !cardAccess.create) return;
     if (!newTask.title.trim()) return toast.error("Task title is required");
     if (!projectId || !workspaceId) return toast.error("Select a project first");
     const col = columns.find((c) => c.id === createColumnId) || columns[0];
@@ -547,6 +593,7 @@ export default function Kanban() {
   };
 
   const handleDuplicate = async (task: KanbanTask) => {
+    if (!cardAccess.create) return;
     const colId = resolveColumnId(task, columns);
     const col = columns.find((c) => c.id === colId);
     if (!col || !projectId) return;
@@ -574,7 +621,7 @@ export default function Kanban() {
   };
 
   const handleDeleteTask = async () => {
-    if (!taskToDelete) return;
+    if (!taskToDelete || !cardAccess.remove) return;
     try {
       await db.tasks.delete(taskToDelete.id);
       setTasks((prev) => prev.filter((t) => t.id !== taskToDelete.id));
@@ -588,6 +635,7 @@ export default function Kanban() {
 
   // ── Column CRUD ───────────────────────────────────────────────────────────
   const handleAddColumn = async () => {
+    if (!cardAccess.columns) return;
     const name = newColumnName.trim();
     if (!name) return toast.error("Column name is required");
     if (!projectId || !workspaceId) return;
@@ -611,7 +659,7 @@ export default function Kanban() {
   };
 
   const handleRenameColumn = async () => {
-    if (!renameColumn) return;
+    if (!renameColumn || !cardAccess.columns) return;
     const name = renameValue.trim();
     if (!name) return toast.error("Column name is required");
     const col = renameColumn;
@@ -627,6 +675,7 @@ export default function Kanban() {
   };
 
   const handleDeleteColumn = async () => {
+    if (!cardAccess.columns) return;
     if (!columnToDelete) return;
     if (columns.length <= 1) {
       toast.error("Cannot delete the last column");
@@ -818,12 +867,12 @@ export default function Kanban() {
             )}
           </>
         )}
-        {view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || !columns[0]}>
+        {cardAccess.create && view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || !columns[0]}>
           <Plus aria-hidden className="w-4 h-4 mr-2" /> New task
         </Button>}
-        <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId}>
+        {cardAccess.columns && <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId}>
           <Plus className="w-4 h-4 mr-2" /> Add Column
-        </Button>
+        </Button>}
       </div>
 
       {/* BOARD */}
@@ -834,7 +883,7 @@ export default function Kanban() {
           ) : !projectId ? (
             <div className="flex items-center justify-center h-40 text-muted-foreground">Create or select a project to see its board.</div>
           ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
+            <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
               <div className="flex gap-5 min-w-max h-full items-start">
                 {columns.map((column) => {
                   const colTasks = tasksByColumn.get(column.id) || [];
@@ -846,16 +895,17 @@ export default function Kanban() {
                           <h3 className="font-semibold text-foreground text-sm uppercase tracking-wider truncate">{column.name}</h3>
                           <Badge variant="secondary" className="bg-background text-muted-foreground border border-border">{colTasks.length}</Badge>
                         </div>
-                        <DropdownMenu>
+                        {(cardAccess.columns || cardAccess.create) && <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" aria-label={`Actions for ${column.name}`} className="h-8 w-8 text-muted-foreground hover:text-foreground">
                               <MoreHorizontal className="w-4 h-4" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => openCreate(column.id)}>
+                            {cardAccess.create && <DropdownMenuItem onClick={() => openCreate(column.id)}>
                               <Plus className="w-4 h-4 mr-2" /> Add card
-                            </DropdownMenuItem>
+                            </DropdownMenuItem>}
+                            {cardAccess.columns && <>
                             <DropdownMenuItem onClick={() => { setRenameColumn(column); setRenameValue(column.name); }}>
                               <Pencil className="w-4 h-4 mr-2" /> Rename column
                             </DropdownMenuItem>
@@ -867,8 +917,9 @@ export default function Kanban() {
                             >
                               <Trash className="w-4 h-4 mr-2" /> Delete column
                             </DropdownMenuItem>
+                            </>}
                           </DropdownMenuContent>
-                        </DropdownMenu>
+                        </DropdownMenu>}
                       </div>
                       <SortableContext items={colTasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
                         <ColumnBody columnId={column.id}>
@@ -881,19 +932,20 @@ export default function Kanban() {
                                 assigneeName={a.name}
                                 assigneeAvatar={a.avatar}
                                 isDone={isDoneCol}
+                                movable={cardAccess.edit}
                                 onClick={(t) => setSelectedTask(t)}
-                                onDuplicate={handleDuplicate}
-                                onDelete={(t) => setTaskToDelete(t)}
+                                onDuplicate={cardAccess.create ? handleDuplicate : undefined}
+                                onDelete={cardAccess.remove ? (t) => setTaskToDelete(t) : undefined}
                               />
                             );
                           })}
-                          <Button
+                          {cardAccess.create && <Button
                             variant="ghost"
                             onClick={() => openCreate(column.id)}
                             className="w-full text-muted-foreground hover:text-foreground border border-dashed border-border/60 h-11 rounded-2xl"
                           >
                             <Plus className="w-4 h-4 mr-2" /> Add Card
-                          </Button>
+                          </Button>}
                         </ColumnBody>
                       </SortableContext>
                     </div>
@@ -902,11 +954,13 @@ export default function Kanban() {
               </div>
               <DragOverlay>
                 {activeDragTask ? (
-                  <KanbanCard
-                    task={activeDragTask}
-                    assigneeName={assigneeFor(activeDragTask).name}
-                    assigneeAvatar={assigneeFor(activeDragTask).avatar}
-                  />
+                  <div aria-hidden="true">
+                    <KanbanCard
+                      task={activeDragTask}
+                      assigneeName={assigneeFor(activeDragTask).name}
+                      assigneeAvatar={assigneeFor(activeDragTask).avatar}
+                    />
+                  </div>
                 ) : null}
               </DragOverlay>
             </DndContext>
@@ -1127,7 +1181,7 @@ export default function Kanban() {
           <div className="space-y-2 pt-2">
             <Label>Column name</Label>
             <Input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleRenameColumn()} />
-            <p className="text-xs text-muted-foreground">All tasks in this column will have their status updated to the new name.</p>
+            <p className="text-xs text-muted-foreground">This changes the column label only. Your tasks keep their workflow status.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameColumn(null)}>Cancel</Button>
@@ -1175,8 +1229,8 @@ export default function Kanban() {
             setSelectedTask(updated);
             setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)));
           }}
-          onDelete={(task: any) => setTaskToDelete(task)}
-          onDuplicate={(task: any) => handleDuplicate(task)}
+          onDelete={(task: any) => { if (cardAccess.remove) setTaskToDelete(task); }}
+          onDuplicate={cardAccess.create ? handleDuplicate : undefined}
           workspaceMembers={sheetMembers}
           activeWorkspace={activeWorkspace}
           userProfile={userProfile}

@@ -21,7 +21,7 @@ import { extractColorsFromImage } from "@/lib/colorExtraction";
 import { uploadFile } from "@/lib/storage";
 import { profileAssetPath, workspaceAssetPath, uniqueFileName } from "@/lib/storagePaths";
 import { backendMode } from "@/lib/backend";
-import { settingsAccess } from "./settingsAccess";
+import { permittedSettingsTab, settingsAccess } from "./settingsAccess";
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "General", icon: Settings2 },
@@ -60,7 +60,8 @@ function WorkspaceSettings() {
   const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
   const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
   const navigate = useNavigate();
-  const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces } = useWorkspace();
+  const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces, isPreviewingRole, userRole } = useWorkspace();
+  const previewRole = isPreviewingRole ? userRole : undefined;
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [directoryState, setDirectoryState] = useState<"loading" | "ready" | "error">("loading");
   const [directoryAttempt, setDirectoryAttempt] = useState(0);
@@ -87,7 +88,7 @@ function WorkspaceSettings() {
           }));
         const own = members.find(member => member.id === user.id);
         if (!own || own.status === "Suspended") throw new Error("Workspace membership unavailable");
-        const { isAdmin, canAssign } = settingsAccess(own.role);
+        const { isAdmin, canAssign } = settingsAccess(own.role, previewRole);
         if (isAdmin) {
           const invites = await repoDb.invites.list(id);
           for (const invite of invites ?? []) {
@@ -107,11 +108,16 @@ function WorkspaceSettings() {
     };
     void load();
     return () => { active = false; };
-  }, [activeWorkspace?.id, userProfile.name, directoryAttempt]);
-  const { isOwner, isAdmin, canAssign } = settingsAccess(verifiedRole);
-  const permittedTab = (value: string) => (value !== "permissions" || isOwner) &&
-    (!["general", "workspace", "appearance"].includes(value) || isAdmin);
+  }, [activeWorkspace?.id, userProfile.name, directoryAttempt, previewRole]);
+  const access = settingsAccess(verifiedRole, previewRole);
+  const { isOwner, isAdmin, canAssign } = access;
+  const permittedTab = (value: string) => permittedSettingsTab(value, access);
   const activeTab = directoryState === "loading" || permittedTab(requestedTab) ? requestedTab : "profile";
+  useEffect(() => {
+    if (directoryState === "ready" && requestedTab !== activeTab) {
+      setSearchParams({ tab: "profile" }, { replace: true });
+    }
+  }, [directoryState, requestedTab, activeTab, setSearchParams]);
   const assignableRoles = [...new Set(["Member", ...Object.keys(rolePermissions)])].filter(canAssign);
   const manageable = (member?: { id: string; role: string }) =>
     !!member && member.id !== userProfile?.id && canAssign(member.role);

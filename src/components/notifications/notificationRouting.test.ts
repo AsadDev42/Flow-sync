@@ -29,6 +29,14 @@ describe("notification destinations", () => {
     expect(notificationDestination({ type: "leave", link: "/leave?tab=approvals&request=leave-a1&workspace=ws_demo&request=other" })).toBeNull();
   });
 
+  it("routes only a canonical project comment mention", () => {
+    const link = "/projects/proj_1?tab=discussion&comment=comment-2";
+    expect(notificationDestination({ type: "mention", link })).toBe(link);
+    expect(notificationDestination({ type: "message", link })).toBeNull();
+    expect(notificationDestination({ type: "mention", link: link + "&extra=yes" })).toBeNull();
+    expect(notificationDestination({ type: "mention", link: "/projects/proj_1?tab=discussion" })).toBeNull();
+  });
+
   it("does not open unrecognized, mismatched, or non-module destinations", () => {
     expect(notificationDestination({ type: "message", link: "/payroll" })).toBeNull();
     expect(notificationDestination({ type: "meeting", link: "https://example.com/calendar" })).toBeNull();
