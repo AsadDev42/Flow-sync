@@ -41,6 +41,16 @@ export function verifyPagesArtifact(directory, repository, commit) {
   if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
     throw new Error("version.json must be an object");
   }
+  // Stamp the HTML document that actually loaded the assets. Do not include
+  // the commit in JS: otherwise unchanged route bundles may get new hashes.
+  const releaseMeta = `<meta name="flowsync-pages-release" content="${commit}" />`;
+  const oldReleaseMeta = /<meta name="flowsync-pages-release" content="[a-f0-9]{40}"\s*\/>/;
+  const stamped = oldReleaseMeta.test(index)
+    ? index.replace(oldReleaseMeta, releaseMeta)
+    : index.replace(/<\/head>/i, `  ${releaseMeta}\n  </head>`);
+  if (!stamped.includes(releaseMeta)) throw new Error("Expected a head element to stamp the Pages release");
+  writeFileSync(resolve(root, "index.html"), stamped);
+  writeFileSync(resolve(root, "404.html"), stamped);
   writeFileSync(versionPath, JSON.stringify({ ...metadata, commit, target: "pages-demo" }, null, 2) + "\n");
 }
 

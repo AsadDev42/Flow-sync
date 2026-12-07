@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { verifyPagesArtifact } from "./verify-pages-artifact.mjs";
 
 const SHA = "b1c8721994df332953b323245f006f0e99396046";
-const standard = '<script type="module" src="/Flow-sync/assets/app.js"></script><link rel="stylesheet" href="/Flow-sync/assets/app.css">';
+const standard = '<head><script type="module" src="/Flow-sync/assets/app.js"></script><link rel="stylesheet" href="/Flow-sync/assets/app.css"></head>';
 
 function fixture(run, html = standard, fallback = html) {
   const dir = mkdtempSync(join(tmpdir(), "pages-gate-"));
@@ -26,6 +26,11 @@ function fixture(run, html = standard, fallback = html) {
 test("verifies the artifact and stamps its exact published commit", () => {
   fixture((dir) => {
     verifyPagesArtifact(dir, "Flow-sync", SHA);
+    const html = readFileSync(join(dir, "index.html"), "utf8");
+    assert.ok(html.includes(`name="flowsync-pages-release" content="${SHA}"`));
+    assert.equal(readFileSync(join(dir, "404.html"), "utf8"), html);
+    verifyPagesArtifact(dir, "Flow-sync", SHA);
+    assert.equal(readFileSync(join(dir, "index.html"), "utf8"), html);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "version.json"), "utf8")), {
       release: "combined", baseCommit: "previous", commit: SHA, target: "pages-demo",
     });
