@@ -1,6 +1,6 @@
 import {
-  BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Palette, Shield, Users, FileText, FolderKanban,
-  Hash, Inbox, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
+  BellDot, BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Palette, Shield, Users, Compass, FileText, Layers3,
+  Hash, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "@/contexts/WorkspaceContext";
@@ -8,8 +8,8 @@ import type { UserRole } from "@/contexts/WorkspaceContext";
 type Item = { title: string; href: string; icon: LucideIcon };
 type Group = { id: string; title: string; items: Item[] };
 const items = {
-  home: { title: "Home", href: "/dashboard", icon: LayoutDashboard },
-  projects: { title: "Projects", href: "/projects", icon: FolderKanban },
+  home: { title: "Overview", href: "/dashboard", icon: Compass },
+  projects: { title: "Project hub", href: "/projects", icon: Layers3 },
   board: { title: "Project board", href: "/kanban", icon: CheckSquare },
   tasks: { title: "Tasks", href: "/tasks", icon: ListTodo },
   myTasks: { title: "My tasks", href: "/tasks?scope=mine", icon: ListTodo },
@@ -67,7 +67,7 @@ export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
   const operations = group("operations");
   const sections: WorkspaceSection[] = [
     { id: "home", title: "Home", href: client ? "/projects" : "/dashboard", items: [
-      ...(client ? [] : [{ title: "Inbox", href: "/notifications", icon: Inbox }, { ...items.home, title: "Dashboard" }]),
+      ...(client ? [] : [{ title: "Updates", href: "/notifications", icon: BellDot }, items.home]),
       ...group("work"),
       ...(!client && role !== "Member" ? [items.myTasks] : []),
       ...group("chat").map((item) => item.href === "/messages" ? { ...item, title: "Direct Messages" } : item),

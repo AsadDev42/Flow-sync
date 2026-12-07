@@ -341,7 +341,7 @@ export default function Layout() {
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
     return (
-      <div className="relative z-50 shrink-0 border-b border-border bg-white dark:bg-background"
+      <div className={`relative z-50 shrink-0 border-b border-border bg-white dark:bg-background ${desktop ? "workspace-shell-toolbar" : ""}`}
         onBlur={(event) => {
           if (desktop && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
         }}
@@ -352,7 +352,7 @@ export default function Layout() {
           trigger.current?.focus();
         }}
       >
-        <div className={`flex items-center ${desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
+        <div className={`flex items-center ${desktop ? "h-full gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
             className="h-[30px] min-w-0 max-w-[15rem] justify-start gap-2 rounded-lg bg-neutral-100 px-2 dark:bg-white/10"
@@ -390,7 +390,7 @@ export default function Layout() {
         const selected = id === activeSection.id;
         return (
           <Link key={id} to={href} aria-current={selected ? "location" : undefined}
-            className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300`}>
+            className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""}`}>
             <span className="workspace-shell-icon"><Icon aria-hidden /></span>
             <span>{title}</span>
           </Link>
@@ -403,7 +403,7 @@ export default function Layout() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" aria-label="Create in workspace"
-          className="h-8 gap-0.5 rounded-[10px] bg-background px-2 shadow-sm">
+          className="workspace-shell-create h-8 gap-0.5 rounded-lg px-2 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0">
           <Plus aria-hidden className="size-4" /><ChevronDown aria-hidden className="size-3 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -439,11 +439,11 @@ export default function Layout() {
                   setMobileNavOpen(false);
                   if (path === "/projects") setSelectedProjectId(null);
                 }}
-                className="workspace-shell-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                className="workspace-shell-row">
                 <item.icon aria-hidden className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{item.title}</span>
                 {path === "/reminders" && remindersCount > 0 && (
-                  <Badge variant="secondary" className="min-w-5 bg-primary/10 px-1.5 py-0 text-xs text-primary">{remindersCount}</Badge>
+                  <Badge variant="secondary" className="workspace-shell-badge min-w-5 px-1.5 py-0 text-xs">{remindersCount}</Badge>
                 )}
               </Link>
             );
@@ -478,7 +478,7 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden w-full bg-background">
+    <div className="workspace-shell-root flex h-dvh w-full overflow-hidden bg-background">
       <div className="sr-only" role="status">{workspaceStatus}</div>
       <a
         href="#workspace-main-content"
@@ -534,7 +534,7 @@ export default function Layout() {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative bg-white dark:bg-background">
-        <header className="header-container z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-white pl-14 dark:bg-background pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)] md:px-4 lg:h-12 lg:px-6">
+        <header className="header-container workspace-content-toolbar z-40 grid h-16 shrink-0 grid-cols-[minmax(2.5rem,1fr)_auto] items-center gap-1 border-b border-border bg-white pl-14 dark:bg-background pr-3 shadow-sm md:grid-cols-[minmax(0,1fr)_min(26rem,max(2.75rem,calc(100%_-_26rem)))_minmax(max-content,1fr)] md:px-4 lg:px-6">
           <div className="min-w-0 justify-self-center md:col-start-2 md:row-start-1 md:w-full">
             <WorkspaceQuickFind />
           </div>

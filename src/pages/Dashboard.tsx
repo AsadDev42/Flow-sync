@@ -15,7 +15,7 @@ import {
   Users, CheckSquare, Calendar as CalendarIcon, Activity, AlertTriangle,
   PlayCircle, Database, ShieldCheck, ShieldAlert, BellRing, CalendarOff,
   FolderKanban, LayoutDashboard, Settings2, EyeOff, GripHorizontal, Maximize2, Minimize2,
-  TrendingUp, Check, ChevronUp, ChevronDown
+  TrendingUp, Check, ChevronUp, ChevronDown, type LucideIcon
 } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
@@ -370,8 +370,8 @@ function WorkspaceDashboard() {
       case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} />;
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
-      case 'project_health': return <ProjectHealthWidget projects={data.projects} tasks={data.known.workspaceTasks ? data.capacityTasks : null} projectsAvailable={data.known.projects} navigate={navigate} />;
-      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks} navigate={navigate} />;
+      case 'project_health': return <ProjectHealthWidget projects={data.projects} tasks={data.known.workspaceTasks ? data.capacityTasks : null} projectsAvailable={data.known.projects} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
       case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
@@ -641,20 +641,35 @@ function ScheduleWidget({ meetings, navigate }: { meetings: any[], navigate: any
   );
 }
 
-function ProjectHealthWidget({ projects, tasks, projectsAvailable, navigate }: {
+function DashboardWidgetActionHeader({ icon: Icon, title, action, to }: {
+  icon: LucideIcon;
+  title: string;
+  action: string;
+  to: string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/50 p-5">
+      <h2 className="flex min-w-0 flex-auto items-center gap-2 text-sm font-bold uppercase tracking-wider text-muted-foreground">
+        <Icon aria-hidden className="size-4 shrink-0" />
+        <span className="min-w-0 break-words">{title}</span>
+      </h2>
+      <Button asChild variant="ghost" size="sm" className="h-auto min-h-8 max-w-full shrink-0 whitespace-normal break-words text-left text-xs">
+        <Link to={to}>{action}</Link>
+      </Button>
+    </div>
+  );
+}
+
+function ProjectHealthWidget({ projects, tasks, projectsAvailable }: {
   projects: { id: string; name: string; status?: string }[];
   tasks: Parameters<typeof dashboardProjectProgress>[1] | null;
   projectsAvailable: boolean;
-  navigate: ReturnType<typeof useNavigate>;
 }) {
   const shown = projects.slice(0, 5);
   const progress = tasks ? dashboardProjectProgress(shown.map((project) => project.id), tasks) : null;
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between">
-        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Activity className="w-4 h-4" /> Project Health</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/projects')} className="text-xs h-8">All projects</Button>
-      </div>
+      <DashboardWidgetActionHeader icon={Activity} title="Project Health" action="All projects" to="/projects" />
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
           {!projectsAvailable ? <p className="text-center py-8 text-sm text-muted-foreground">Projects could not be loaded.</p>
@@ -679,7 +694,7 @@ function ProjectHealthWidget({ projects, tasks, projectsAvailable, navigate }: {
   );
 }
 
-function TeamCapacityWidget({ team, tasks, available, navigate }: { team: any[], tasks: any[], available: boolean, navigate: any }) {
+function TeamCapacityWidget({ team, tasks, available }: { team: any[], tasks: any[], available: boolean }) {
   const totals = openAssignmentsByMember(tasks);
   const busiest = team
     .map((member) => ({ member, count: totals.get(member.profile_id ?? member.user_id) ?? 0 }))
@@ -687,10 +702,7 @@ function TeamCapacityWidget({ team, tasks, available, navigate }: { team: any[],
     .slice(0, 6);
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
-      <div className="p-5 border-b border-border/50 flex items-center justify-between">
-        <h2 className="text-sm font-bold tracking-wider text-muted-foreground uppercase flex items-center gap-2"><Users className="w-4 h-4" /> Team Workload</h2>
-        <Button variant="ghost" size="sm" onClick={() => navigate('/settings?tab=team')} className="text-xs h-8">Team directory</Button>
-      </div>
+      <DashboardWidgetActionHeader icon={Users} title="Team Workload" action="Team directory" to="/settings?tab=team" />
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
           {!available ? <p className="text-sm text-muted-foreground">Could not load assigned tasks.</p> : team.length === 0 ? <p className="text-sm text-muted-foreground">No team members.</p> : busiest.map(({ member, count }) => {
