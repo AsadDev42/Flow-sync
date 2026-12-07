@@ -43,10 +43,18 @@ def verify(browser, old, new, old_sha, new_sha, switch_release):
         page.goto(base + "#/dashboard")
         expect(page.get_by_role("heading", level=1).first).to_be_visible()
         page.evaluate("localStorage.setItem('layout-check-draft', 'kept after deploy')")
+        rail = page.get_by_role("navigation", name="Workspace areas")
+        organize = rail.get_by_role("link", name="Organize", exact=True)
+        if organize.is_visible():
+            organize.click()
+            expect(page.get_by_role("heading", name="Calendar", exact=True)).to_be_visible()
+            files = page.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Files", exact=True)
+        else:
+            # Keep the fixture useful with archived releases that had a Files shortcut.
+            files = rail.get_by_role("link", name="Files", exact=True)
         served[0] = new
         if switch_release:
             served[1] = new_sha
-        files = page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Files", exact=True)
         files.click()
         if switch_release:
             expect(page.get_by_role("heading", name="Files & Documents", level=1, exact=True)).to_be_visible()

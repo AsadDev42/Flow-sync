@@ -56,7 +56,7 @@ def verify(page, base, width):
             areas.get_by_role("link", name=name, exact=True).click()
             return nav
 
-        nav = open_area("Projects")
+        nav = open_area("Home")
         assert nav.get_by_role("link", name="Project board", exact=True).get_attribute("href").endswith("/kanban")
         tasks = nav.get_by_role("link", name="My tasks" if role == "Member" else "Tasks", exact=True)
         assert tasks.get_attribute("href").endswith("/tasks?scope=mine" if role == "Member" else "/tasks")
@@ -66,6 +66,8 @@ def verify(page, base, width):
         nav = open_area("Home")
         expect(nav.get_by_role("link").nth(0)).to_have_text("Inbox")
         expect(nav.get_by_role("link").nth(1)).to_have_text("Dashboard")
+        expect(nav.get_by_role("link", name="Channels", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_count(0)
         nav.get_by_role("link", name="Inbox", exact=True).click()
         expect(page.get_by_role("heading", name="Notifications", exact=True)).to_be_visible()

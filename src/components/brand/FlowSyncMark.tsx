@@ -1,12 +1,13 @@
+import { flowSyncMarkUrl } from "@/lib/flowSyncBrand";
 import { cn } from "@/lib/utils";
 
 export function FlowSyncMark({ className }: { className?: string }) {
   return <img
-    src={`${import.meta.env.BASE_URL}favicon.svg`}
+    src={flowSyncMarkUrl}
     alt=""
     aria-hidden="true"
-    width={32}
-    height={32}
+    width={48}
+    height={48}
     className={cn("size-8 shrink-0", className)}
   />;
 }

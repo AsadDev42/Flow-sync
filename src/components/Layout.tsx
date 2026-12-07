@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -22,7 +22,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import "./workspaceShell.css";
-import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
@@ -42,7 +41,6 @@ const WorkloadDemoDialog = lazy(() => import("./WorkloadDemoDialog"));
 
 import { backendMode, db } from "@/lib/backend";
 import { db as repoDb } from "@/lib/db";
-import { saveRecording } from "@/lib/recordings";
 import { reminderBucket } from "./reminders/reminderUtils";
 
 const SHIFT_STATUSES = [
@@ -247,9 +245,7 @@ export default function Layout() {
 
   const sections = getWorkspaceSections(userRole);
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
-  const directArea = activeSection.id === "ai";
-  const sectionIcons = { home: House, projects: FolderKanban, chat: Hash, planner: CalendarDays,
-    files: FileText, time: Timer, ai: Sparkles, more: Grid3X3, settings: Settings };
+  const sectionIcons = { home: House, organize: CalendarDays, time: Timer, more: Grid3X3, settings: Settings };
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
@@ -321,17 +317,15 @@ export default function Layout() {
   );
 
   const workspaceSwitcherLabel = `Switch workspace: ${activeWorkspace?.name || "FlowSync"}`;
-  const renderWorkspaceIdentity = (compact: boolean, desktop: boolean) => <>
+  const renderWorkspaceIdentity = (desktop: boolean) => <>
     {activeWorkspace?.logoUrl
-      ? <img src={activeWorkspace.logoUrl} alt="" className="size-5 shrink-0 rounded-[5px] bg-white object-cover" />
-      : <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-[5px] [&>svg]:size-5"><FlowSyncMark /></span>}
-    {!compact && <>
-      <span className="min-w-0 flex-1 text-left">
-        <span className="block truncate text-sm font-semibold">{activeWorkspace?.name || "FlowSync"}</span>
-        <span className={desktop && !isPreviewingRole ? "sr-only" : "block truncate text-xs text-muted-foreground"}>{isPagesDemo ? `Sample role: ${userRole}` : userRole}</span>
-      </span>
-      <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-    </>}
+      ? <img src={activeWorkspace.logoUrl} alt="" className="size-6 shrink-0 rounded-md bg-white object-cover" />
+      : <FlowSyncMark className="size-6" />}
+    <span className="min-w-0 flex-1 text-left">
+      <span className="block truncate text-sm font-semibold">{activeWorkspace?.name || "FlowSync"}</span>
+      <span className={desktop && !isPreviewingRole ? "sr-only" : "block truncate text-xs text-muted-foreground"}>{isPagesDemo ? `Sample role: ${userRole}` : userRole}</span>
+    </span>
+    <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
   </>;
   const renderWorkspaceOption = (ws: (typeof workspaces)[number]) => <>
     <span aria-hidden className="mr-2 grid size-6 shrink-0 place-items-center rounded bg-primary/10 text-xs text-primary">
@@ -341,7 +335,7 @@ export default function Layout() {
     {activeWorkspace?.id === ws.id && <Check aria-hidden className="ml-2 size-4 shrink-0 text-primary" />}
   </>;
   const addWorkspaceLabel = <><Plus aria-hidden className="mr-2 size-4" /> Add workspace</>;
-  const renderWorkspaceSwitcher = (desktop: boolean, compact = false) => {
+  const renderWorkspaceSwitcher = (desktop: boolean) => {
     const open = desktop ? desktopWorkspaceSwitcherOpen : mobileWorkspaceSwitcherOpen;
     const setOpen = desktop ? setDesktopWorkspaceSwitcherOpen : setMobileWorkspaceSwitcherOpen;
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
@@ -358,12 +352,12 @@ export default function Layout() {
           trigger.current?.focus();
         }}
       >
-        <div className={`flex items-center ${compact ? (desktop ? "h-11 justify-center gap-0 px-1" : "h-11 px-2") : desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
+        <div className={`flex items-center ${desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
-            className={`min-w-0 gap-2 ${compact ? "size-7 p-0" : "h-[30px] max-w-[15rem] justify-start rounded-lg bg-neutral-100 px-2 dark:bg-white/10"}`}
+            className="h-[30px] min-w-0 max-w-[15rem] justify-start gap-2 rounded-lg bg-neutral-100 px-2 dark:bg-white/10"
             onClick={() => setOpen(!open)}>
-            {renderWorkspaceIdentity(compact, desktop)}
+            {renderWorkspaceIdentity(desktop)}
           </Button>
         </div>
         <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
@@ -396,7 +390,6 @@ export default function Layout() {
         const selected = id === activeSection.id;
         return (
           <Link key={id} to={href} aria-current={selected ? "location" : undefined}
-            onClick={!desktop && id === "ai" ? () => setMobileNavOpen(false) : undefined}
             className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300`}>
             <span className="workspace-shell-icon"><Icon aria-hidden /></span>
             <span>{title}</span>
@@ -423,7 +416,7 @@ export default function Layout() {
     </DropdownMenu>
   );
 
-  const renderNavigationSidebar = () => !directArea && (
+  const renderNavigationSidebar = () => (
     <div className="workspace-shell-panel">
       <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
         <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
@@ -508,7 +501,7 @@ export default function Layout() {
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className={`flex flex-col gap-0 p-0 [&>button]:z-[55] ${directArea && !mobileWorkspaceSwitcherOpen ? "w-[94px]" : "w-[min(320px,100vw)]"}`} onEscapeKeyDown={(event) => {
+        <SheetContent side="left" className="flex w-[min(320px,100vw)] flex-col gap-0 p-0 [&>button]:z-[55]" onEscapeKeyDown={(event) => {
           if (!mobileWorkspaceSwitcherOpen) return;
           event.preventDefault();
           setMobileWorkspaceSwitcherOpen(false);
@@ -516,7 +509,7 @@ export default function Layout() {
         }}>
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
-          {renderWorkspaceSwitcher(false, directArea && !mobileWorkspaceSwitcherOpen)}
+          {renderWorkspaceSwitcher(false)}
           <div className="workspace-shell-body">
             {renderSectionRail(false)}
             {renderNavigationSidebar()}
@@ -529,9 +522,8 @@ export default function Layout() {
         id="desktop-workspace-sidebar"
         className="workspace-shell-desktop hidden h-full shrink-0 flex-col lg:flex"
         data-layout={(activeWorkspace.appearance?.sidebarLayout || "default").toLowerCase()}
-        data-direct={directArea}
       >
-        {renderWorkspaceSwitcher(true, directArea)}
+        {renderWorkspaceSwitcher(true)}
         <div className="workspace-shell-body">
           {renderSectionRail(true)}
           {renderNavigationSidebar()}
@@ -550,26 +542,6 @@ export default function Layout() {
           <GlobalReminders />
           <GlobalAIAssistant />
           
-          <ScreenRecorder hideIdleTrigger={location.pathname === "/video-recording"} onSave={async (file) => {
-            if (!activeWorkspace || !file.blob) return;
-            try {
-              const { data: { user } } = await db.auth.getUser();
-              const userId = user?.id || currentUser?.id;
-              if (!userId) return;
-              await saveRecording({
-                workspaceId: activeWorkspace.id,
-                userId,
-                blob: file.blob,
-                name: file.name,
-                durationSeconds: file.durationSeconds ?? 0,
-              });
-              window.dispatchEvent(new CustomEvent('onScreenRecordingSaved', { detail: file }));
-            } catch (err) {
-              console.error("Failed to save screen recording", err);
-              toast({ variant: "destructive", title: "Failed to save recording", description: (err as any)?.message || "Please try again." });
-            }
-          }} />
-
           <Button
             type="button"
             variant="ghost"

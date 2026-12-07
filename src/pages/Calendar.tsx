@@ -1,3 +1,4 @@
+import { flowSyncMarkUrl } from "@/lib/flowSyncBrand";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
@@ -364,7 +365,7 @@ function CalendarWorkspace() {
           const title = `Reminder: ${event.title}`;
           const body = `Starts in ${event.reminder === '1h' ? '1 hour' : event.reminder?.replace('m', ' min')} at ${event.time}`;
           if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification(title, { body, icon: '/favicon.svg', tag: `event-${event.id}` });
+            new Notification(title, { body, icon: flowSyncMarkUrl, tag: `event-${event.id}` });
           }
           toast(title, { description: body });
         }, delay));
