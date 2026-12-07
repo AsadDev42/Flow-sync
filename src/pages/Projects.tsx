@@ -185,6 +185,8 @@ export default function Projects() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ProjectProgress>>({});
   const [loading, setLoading] = useState(true);
+  const [projectsLoadError, setProjectsLoadError] = useState(false);
+  const projectListRequest = useRef(0);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -227,6 +229,9 @@ export default function Projects() {
   const [memberBusy, setMemberBusy] = useState(false);
 
   const loadProjects = useCallback(async () => {
+    const request = ++projectListRequest.current;
+    const isCurrent = () => projectListRequest.current === request && currentWorkspace.current === workspaceId;
+    setProjectsLoadError(false);
     if (!workspaceId) {
       setProjects([]);
       setProgressMap({});
@@ -236,22 +241,28 @@ export default function Projects() {
     setLoading(true);
     try {
       const data = await db.projects.list(workspaceId);
+      if (!isCurrent()) return;
       setProjects(((data as Project[]) ?? []).filter((project) => isProjectVisible(userRole, userProfile?.id, project)));
-    } catch (e: any) {
-      console.error("Error fetching projects:", e);
-      toast.error(`Failed to load projects: ${e?.message || "Unknown error"}`);
+    } catch {
+      if (!isCurrent()) return;
       setProjects([]);
+      setProgressMap({});
+      setProjectsLoadError(true);
+      setLoading(false);
+      return;
     }
     try {
       if (typeof projectsRepo.progress === "function") {
         const progress = await projectsRepo.progress(workspaceId);
-        setProgressMap(progress ?? {});
+        if (isCurrent()) setProgressMap(progress ?? {});
       }
-    } catch (e: any) {
-      console.error("Error fetching project progress:", e);
-      toast.error(`Failed to load project progress: ${e?.message || "Unknown error"}`);
+    } catch {
+      if (isCurrent()) {
+        setProgressMap({});
+        toast.error("Project progress could not be loaded.");
+      }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [workspaceId, userRole, userProfile?.id]);
 
@@ -643,7 +654,7 @@ export default function Projects() {
     statusFilter === "All" || statusFilter === "Archived" ? archivedProjects.length > 0 : false;
   const mainProjects = statusFilter === "Archived" ? archivedProjects : visibleProjects;
   const hasActiveFilters = Boolean(searchQuery.trim()) || statusFilter !== "All" || Boolean(clientFilter) || myProjects;
-  const firstProjectEmpty = !loading && projects.length === 0 && !hasActiveFilters;
+  const firstProjectEmpty = !loading && !projectsLoadError && projects.length === 0 && !hasActiveFilters;
   const clearProjectFilters = () => {
     setSearchQuery("");
     setStatusFilter("All");
@@ -777,7 +788,7 @@ export default function Projects() {
       </div>
 
       {loading ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
+        <div role="status" aria-label="Loading projects" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
           {[0, 1, 2].map((i) => (
             <div key={i} className="space-y-4 rounded-xl border border-border p-6">
               <Skeleton className="h-5 w-24" />
@@ -787,6 +798,11 @@ export default function Projects() {
               <Skeleton className="h-4 w-1/2" />
             </div>
           ))}
+        </div>
+      ) : projectsLoadError ? (
+        <div className="space-y-3 rounded-3xl border border-dashed border-border px-4 py-8 text-center">
+          <p className="font-semibold" role="alert">Couldn’t load projects</p>
+          <Button size="sm" variant="outline" onClick={loadProjects}>Retry</Button>
         </div>
       ) : mainProjects.length === 0 && !(showArchivedSection && statusFilter === "All") ? (
         <div className="rounded-3xl border border-dashed border-border p-12 text-center">
@@ -811,7 +827,7 @@ export default function Projects() {
         </>
       )}
 
-      {showArchivedSection && statusFilter === "All" && (
+      {!loading && !projectsLoadError && showArchivedSection && statusFilter === "All" && (
         <div className="space-y-4 pt-2">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
             <Archive className="h-5 w-5 text-muted-foreground" /> Archived
@@ -819,9 +835,9 @@ export default function Projects() {
           {renderGrid(archivedProjects.slice(0, archivedProjectLimit), activeProjectLimit)}
         </div>
       )}
-      {statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects.slice(0, archivedProjectLimit))}
+      {!loading && !projectsLoadError && statusFilter === "Archived" && archivedProjects.length > 0 && renderGrid(archivedProjects.slice(0, archivedProjectLimit))}
 
-      {showArchivedSection && archivedProjects.length > archivedProjectLimit && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+      {!loading && !projectsLoadError && showArchivedSection && archivedProjects.length > archivedProjectLimit && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
         <span>Showing {archivedProjectLimit} of {archivedProjects.length} archived projects</span>
         <Button variant="outline" className="rounded-full" onClick={() => setArchivedProjectLimit((limit) => limit + 12)}>Show more archived projects</Button>
       </div>}

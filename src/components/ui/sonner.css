@@ -1,0 +1,11 @@
+/* Confirmation copy shouldn't trap a tap on the page underneath it.
+   On narrow screens, keep actual toast controls clickable. */
+@media (max-width: 600px) {
+  .toaster [data-sonner-toast][data-type="success"] {
+    pointer-events: none;
+  }
+
+  .toaster [data-sonner-toast][data-type="success"][data-visible="true"] :is(button, a[href], [role="button"]) {
+    pointer-events: auto;
+  }
+}

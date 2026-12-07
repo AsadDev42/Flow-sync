@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -27,6 +27,15 @@ import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
 const THEME_PREFERENCE = "flowsync.theme.preference";
+const WORKSPACE_PANEL_PREFERENCE = "flowsync.workspace-panel.collapsed";
+
+function readWorkspacePanelPreference() {
+  try {
+    return localStorage.getItem(WORKSPACE_PANEL_PREFERENCE) === "true";
+  } catch {
+    return false;
+  }
+}
 type ThemePreference = "workspace" | "light" | "dark";
 
 function readThemePreference(): ThemePreference {
@@ -60,6 +69,27 @@ export default function Layout() {
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(readWorkspacePanelPreference);
+  const panelCollapseButton = useRef<HTMLButtonElement>(null);
+  const panelExpandButton = useRef<HTMLButtonElement>(null);
+  const restorePanelToggleFocus = useRef(false);
+
+  useEffect(() => {
+    if (!restorePanelToggleFocus.current) return;
+    restorePanelToggleFocus.current = false;
+    (desktopPanelCollapsed ? panelExpandButton : panelCollapseButton).current?.focus();
+  }, [desktopPanelCollapsed]);
+
+  const toggleDesktopPanel = () => {
+    const collapsed = !desktopPanelCollapsed;
+    restorePanelToggleFocus.current = true;
+    setDesktopPanelCollapsed(collapsed);
+    try {
+      localStorage.setItem(WORKSPACE_PANEL_PREFERENCE, String(collapsed));
+    } catch {
+      // The current tab can still toggle the panel without local storage.
+    }
+  };
   const [mobileWorkspaceSwitcherOpen, setMobileWorkspaceSwitcherOpen] = useState(false);
   const [desktopWorkspaceSwitcherOpen, setDesktopWorkspaceSwitcherOpen] = useState(false);
   const mobileWorkspaceTrigger = useRef<HTMLButtonElement>(null);
@@ -341,6 +371,7 @@ export default function Layout() {
     const setOpen = desktop ? setDesktopWorkspaceSwitcherOpen : setMobileWorkspaceSwitcherOpen;
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
+    const compact = desktop && desktopPanelCollapsed;
     return (
       <div className={`relative z-50 shrink-0 border-b border-border bg-white dark:bg-background ${desktop ? "workspace-shell-toolbar" : ""}`}
         onBlur={(event) => {
@@ -356,9 +387,14 @@ export default function Layout() {
         <div className={`flex items-center ${desktop ? "h-full gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
-            className="h-[30px] min-w-0 max-w-[15rem] justify-start gap-2 rounded-lg bg-neutral-100 px-2 dark:bg-white/10"
+            title={compact ? workspaceSwitcherLabel : undefined}
+            className={`h-[30px] min-w-0 max-w-[15rem] gap-2 rounded-lg bg-neutral-100 dark:bg-white/10 ${compact ? "w-full justify-center px-1" : "justify-start px-2"}`}
             onClick={() => setOpen(!open)}>
-            {renderWorkspaceIdentity(desktop)}
+            {compact ? (
+              <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded text-xs font-semibold">
+                {activeWorkspace?.logoUrl ? <img alt="" src={activeWorkspace.logoUrl} className="size-6 rounded object-cover" /> : activeWorkspace?.initials?.slice(0, 2) || "FS"}
+              </span>
+            ) : renderWorkspaceIdentity(desktop)}
           </Button>
         </div>
         <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
@@ -408,6 +444,20 @@ export default function Layout() {
     );
   };
 
+  const renderPanelToggle = (expanded: boolean) => {
+    const label = expanded ? "Collapse workspace menu" : "Expand workspace menu";
+    const Icon = expanded ? PanelLeftClose : PanelLeftOpen;
+    return (
+      <Button type="button" size="icon" variant="ghost"
+        ref={expanded ? panelCollapseButton : panelExpandButton}
+        aria-label={label} title={label} aria-expanded={expanded} aria-controls="desktop-workspace-panel"
+        className={`workspace-panel-toggle h-8 w-8 shrink-0 rounded-lg ${expanded ? "workspace-panel-toggle-inline" : "workspace-panel-toggle-rail"}`}
+        onClick={toggleDesktopPanel}>
+        <Icon aria-hidden className="size-4" />
+      </Button>
+    );
+  };
+
   const renderSectionRail = (desktop: boolean) => {
     const settings = sections.find(({ id }) => id === "settings");
     return (
@@ -416,6 +466,7 @@ export default function Layout() {
         <div className="workspace-shell-rail-main">
           {sections.filter(({ id }) => id !== "settings").map((section) => renderRailShortcut(section, desktop))}
         </div>
+        {desktop && desktopPanelCollapsed && renderPanelToggle(false)}
         {settings && renderRailShortcut(settings, desktop)}
       </nav>
     );
@@ -463,10 +514,10 @@ export default function Layout() {
     );
   };
 
-  const renderNavigationSidebar = () => {
+  const renderNavigationSidebar = (desktop = false) => {
     const assistant = activeSection.items.find((item) => item.href === "/ai");
     return (
-      <div className="workspace-shell-panel">
+      <div id={desktop ? "desktop-workspace-panel" : undefined} className="workspace-shell-panel">
         <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
           <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
           {renderCreateMenu()}
@@ -477,6 +528,11 @@ export default function Layout() {
               {activeSection.items.filter((item) => item !== assistant).map(renderNavigationRow)}
             </div>
           </ScrollArea>
+          {desktop && (
+            <div className="flex shrink-0 justify-end px-2.5 pb-2 pt-1">
+              {renderPanelToggle(true)}
+            </div>
+          )}
           {assistant && (
             <div className="workspace-shell-panel-bottom shrink-0 border-t px-2.5 py-2">
               {renderNavigationRow(assistant)}
@@ -556,11 +612,12 @@ export default function Layout() {
         id="desktop-workspace-sidebar"
         className="workspace-shell-desktop hidden h-full shrink-0 flex-col lg:flex"
         data-layout={(activeWorkspace.appearance?.sidebarLayout || "default").toLowerCase()}
+        data-panel-collapsed={desktopPanelCollapsed ? "true" : undefined}
       >
         {renderWorkspaceSwitcher(true)}
         <div className="workspace-shell-body">
           {renderSectionRail(true)}
-          {renderNavigationSidebar()}
+          {renderNavigationSidebar(true)}
         </div>
       </div>
 

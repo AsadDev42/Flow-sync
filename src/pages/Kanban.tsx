@@ -183,6 +183,7 @@ export default function Kanban() {
   const [columns, setColumns] = useState<Column[]>([]);
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [loading, setLoading] = useState(true);
+  const [boardLoadError, setBoardLoadError] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const [view, setView] = useState<View>("board");
   const boardScrollRef = useRef<HTMLDivElement>(null);
@@ -206,6 +207,12 @@ export default function Kanban() {
   const [filterPriority, setFilterPriority] = useState<string>("all");
   const [filterAssignee, setFilterAssignee] = useState<string>("all");
   const [showFilters, setShowFilters] = useState(false);
+  const hasBoardFilters = Boolean(search.trim()) || filterPriority !== "all" || filterAssignee !== "all";
+  const clearBoardFilters = () => {
+    setSearch("");
+    setFilterPriority("all");
+    setFilterAssignee("all");
+  };
 
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<KanbanTask | null>(null);
@@ -253,6 +260,7 @@ export default function Kanban() {
 
   // ── Board load — keyed on projectId so changing project refetches ─────────
   const loadBoard = useCallback(async () => {
+    setBoardLoadError(false);
     if (!workspaceId || !projectId) {
       setColumns([]);
       setTasks([]);
@@ -280,9 +288,9 @@ export default function Kanban() {
       if (currentBoard.current !== boardKey) return;
       setColumns(normalized);
       setTasks(normalizedTasks);
-    } catch (e: any) {
+    } catch {
       if (currentBoard.current !== boardKey) return;
-      toast.error(e?.message || "Failed to load board");
+      setBoardLoadError(true);
       setColumns([]);
       setTasks([]);
     } finally {
@@ -806,6 +814,9 @@ export default function Kanban() {
     </button>
   );
 
+  const noMatches = hasBoardFilters && filteredTasks.length === 0;
+  const boardReady = !loading && !boardLoadError && Boolean(projectId);
+
   return (
     <div className="flex min-w-0 flex-col gap-3 lg:h-[calc(100dvh-6rem)] lg:gap-4">
       {/* Header */}
@@ -881,16 +892,36 @@ export default function Kanban() {
               <Button variant="ghost" size="sm" onClick={() => { setFilterPriority("all"); setFilterAssignee("all"); }}>Clear filters</Button>
             )}
         </div>
-        {cardAccess.create && view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || !columns[0]}>
+        {cardAccess.create && view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || boardLoadError || !columns[0]}>
           <Plus aria-hidden className="w-4 h-4 mr-2" /> New task
         </Button>}
-        {cardAccess.columns && <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId}>
+        {cardAccess.columns && <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId || loading || boardLoadError}>
           <Plus className="w-4 h-4 mr-2" /> Add Column
         </Button>}
       </div>
 
+      {(!boardReady || noMatches) && (
+        <div className="rounded-2xl border border-dashed border-border px-4 py-8 text-center">
+          {loading ? <p role="status" className="text-sm text-muted-foreground">Loading board…</p>
+            : boardLoadError ? (
+              <>
+                <p role="alert" className="font-semibold">Couldn’t load the board</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={loadBoard}>Retry</Button>
+              </>
+            ) : !projectId ? (
+              <p role="status" className="text-sm text-muted-foreground">Create or select a project to see its board.</p>
+            ) : (
+              <>
+                <p role="status" className="font-semibold">No matching tasks</p>
+                <p className="mt-1 text-sm text-muted-foreground">Try a different search or clear your filters to see this project’s tasks.</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={clearBoardFilters}>Clear search and filters</Button>
+              </>
+            )}
+        </div>
+      )}
+
       {/* BOARD */}
-      {view === "board" && !loading && columns.length > 1 && (
+      {view === "board" && boardReady && columns.length > 1 && (
         <div role="group" aria-label="Jump to board stage" className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span aria-hidden className="pr-1 text-xs font-medium text-muted-foreground">Jump to</span>
           {columns.map((column) => (
@@ -909,14 +940,9 @@ export default function Kanban() {
           ))}
         </div>
       )}
-      {view === "board" && (
+      {view === "board" && boardReady && (
         <div ref={boardScrollRef} role="region" aria-label="Board stages" tabIndex={0}
           className="min-h-56 min-w-0 flex-1 overflow-x-auto overscroll-x-contain pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-          {loading ? (
-            <div className="flex items-center justify-center h-40 text-muted-foreground">Loading board...</div>
-          ) : !projectId ? (
-            <div className="flex items-center justify-center h-40 text-muted-foreground">Create or select a project to see its board.</div>
-          ) : (
             <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
               <div className="flex h-full min-w-max items-start gap-3 sm:gap-4">
                 {columns.map((column) => {
@@ -1005,12 +1031,11 @@ export default function Kanban() {
                 ) : null}
               </DragOverlay>
             </DndContext>
-          )}
         </div>
       )}
 
       {/* LIST */}
-      {view === "list" && (
+      {view === "list" && boardReady && !noMatches && (
         <div className="flex min-h-48 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/50 bg-card">
           <div className="p-4 border-b border-border/50 flex items-center justify-between bg-muted/20">
             <h3 className="font-semibold text-foreground">All Tasks</h3>
@@ -1063,7 +1088,7 @@ export default function Kanban() {
       )}
 
       {/* CALENDAR */}
-      {view === "calendar" && (
+      {view === "calendar" && boardReady && !noMatches && (
         <div className="flex-1 bg-card border border-border/50 rounded-2xl p-5 overflow-y-auto">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold text-foreground">
@@ -1081,7 +1106,7 @@ export default function Kanban() {
           </div>
           <div className="grid grid-cols-7 gap-px bg-border/50 rounded-xl overflow-hidden border border-border/50">
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-              <div key={d} className="bg-muted/40 px-2 py-2 text-xs font-semibold text-muted-foreground text-center">{d}</div>
+              <div key={d} className="bg-muted/40 px-0.5 py-2 text-center text-xs font-semibold text-muted-foreground sm:px-2">{d}</div>
             ))}
             {calendarCells.map((date, i) => {
               const dayTasks = date ? tasksOnDate(date) : [];
@@ -1123,12 +1148,12 @@ export default function Kanban() {
       )}
 
       {/* TIMELINE */}
-      {view === "timeline" && (
+      {view === "timeline" && boardReady && !noMatches && (
         <div className="flex-1 overflow-y-auto space-y-4 pb-4">
           {timelineGroups.map((group) => (
             <div key={group.label} className="bg-card border border-border/50 rounded-2xl overflow-hidden">
               <div className="px-4 py-3 bg-muted/20 border-b border-border/50 flex items-center justify-between">
-                <h3 className={`font-semibold text-sm ${group.label === "Overdue" ? "text-destructive" : "text-foreground"}`}>{group.label}</h3>
+                <h3 className={`font-semibold text-sm ${group.label === "Overdue" ? "text-red-700 dark:text-red-300" : "text-foreground"}`}>{group.label}</h3>
                 <Badge variant="secondary">{group.items.length}</Badge>
               </div>
               {group.items.length === 0 ? (

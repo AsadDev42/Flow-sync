@@ -462,6 +462,13 @@ export default function Tasks() {
   const advancedCount = Number(statusFilter !== "All") + Number(priorityFilter !== "All") + Number(assigneeFilter !== "All") + Number(sortBy !== "due-date");
   const hasNarrowingFilters = dueFilter !== "all" || Boolean(searchQuery.trim()) || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All";
   const hasTaskFilters = hasNarrowingFilters || projectFilter !== "All";
+  const clearTaskFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("All");
+    setPriorityFilter("All");
+    setAssigneeFilter("All");
+    setFilter("due", "all");
+  };
   const emptyMine = !hasTaskFilters && scope === "mine";
   const emptyOverdue = !hasTaskFilters && scope === "overdue";
   const emptyWorkspace = !hasTaskFilters && scope === "all";
@@ -725,9 +732,16 @@ export default function Tasks() {
                   : emptyMine ? "When someone assigns you a task, it will show up here."
                   : emptyOverdue ? "Nothing assigned to you is past its due date."
                   : emptyWorkspace ? "Create a task to get started."
-                  : "Change your filters or create a task to get started."
+                  : hasNarrowingFilters ? "Change or clear your search and filters to see more tasks."
+                  : "Try another project or task view."
               }</p>
-              {dueFilter !== "all" && <Button size="sm" variant="outline" onClick={() => setFilter("due", "all")}>Clear due date filter</Button>}
+              {hasNarrowingFilters && (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {dueFilter !== "all" && <Button size="sm" variant="outline" onClick={() => setFilter("due", "all")}>Clear due date filter</Button>}
+                  {(dueFilter === "all" || Boolean(searchQuery.trim()) || statusFilter !== "All" || priorityFilter !== "All" || assigneeFilter !== "All") &&
+                    <Button size="sm" variant="outline" onClick={clearTaskFilters}>Clear search and filters</Button>}
+                </div>
+              )}
               {emptyMine && <Button size="sm" variant="outline" onClick={() => selectScope("all")}>See all tasks</Button>}
               {emptyOverdue && <Button size="sm" variant="outline" onClick={() => selectScope("mine")}>See my tasks</Button>}
             </div>

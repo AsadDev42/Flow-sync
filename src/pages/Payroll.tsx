@@ -1470,8 +1470,8 @@ function AdjustItemDialog({
       ) : (
         <div className="space-y-1">
           {lines.map((l, i) => (
-            <div key={i} className="flex justify-between text-sm rounded-lg bg-secondary/50 px-3 py-1.5">
-              <span className="text-foreground">{l.name}</span>
+            <div key={i} className="flex flex-wrap justify-between gap-x-2 text-sm rounded-lg bg-secondary/50 px-3 py-1.5">
+              <span className="min-w-0 break-words text-foreground">{l.name}</span>
               <span className="tabular-nums text-foreground">{formatMoney(l.computed_amount, item.currency)}</span>
             </div>
           ))}
@@ -1482,7 +1482,7 @@ function AdjustItemDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100%-1.5rem)] max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Adjust — {item.user_name ?? "Employee"}</DialogTitle>
           <DialogDescription>
@@ -1493,9 +1493,9 @@ function AdjustItemDialog({
           {renderStructure("Earnings", structureEarnings)}
           {renderStructure("Deductions", structureDeductions)}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">One-off lines</h3>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   size="sm"
@@ -1518,8 +1518,9 @@ function AdjustItemDialog({
               <p className="text-sm text-muted-foreground">No one-off lines — add a bonus, arrears or a penalty.</p>
             ) : (
               oneOffs.map((o, idx) => (
-                <div key={idx} className="grid grid-cols-[1fr_120px_110px_36px] gap-2 items-center">
+                <div key={idx} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.25rem] items-center gap-2 rounded-lg border border-border/60 p-2 sm:grid-cols-[minmax(0,1fr)_5rem_6rem_2.25rem]">
                   <Input
+                    className="col-span-3 min-w-0 sm:col-span-1"
                     value={o.name}
                     onChange={(e) =>
                       setOneOffs((p) => p.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
@@ -1537,6 +1538,7 @@ function AdjustItemDialog({
                     {o.kind === "earning" ? "Earning" : "Deduction"}
                   </span>
                   <Input
+                    className="min-w-0"
                     type="number"
                     min="0"
                     value={o.amount}

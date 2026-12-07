@@ -987,7 +987,7 @@ export default function Messages() {
                         
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" aria-label="Attach files" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                               <Plus className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -1006,7 +1006,7 @@ export default function Messages() {
 
                         <Popover>
                           <PopoverTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                            <Button variant="ghost" size="icon" aria-label="Add emoji" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                               <Smile className="h-4 w-4" />
                             </Button>
                           </PopoverTrigger>
@@ -1019,9 +1019,6 @@ export default function Messages() {
                           </PopoverContent>
                         </Popover>
 
-                        <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
-                          <span className="font-bold text-lg">@</span>
-                        </Button>
                       </>
                     )}
                   </div>
@@ -1037,7 +1034,7 @@ export default function Messages() {
                       </Button>
                     )}
                     {recordingState === 'idle' && !newMessage.trim() && attachments.length === 0 && (
-                      <Button variant="ghost" size="icon" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
+                      <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary dark:hover:text-accent hover:bg-accent/10">
                         <Mic className="h-4 w-4" />
                       </Button>
                     )}
@@ -1054,8 +1051,8 @@ export default function Messages() {
           )}
 
           {activeTab === 'tasks' && (
-            <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
-              <div className="flex items-center justify-between mb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6 flex flex-col">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
                 <Button asChild className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
               </div>
@@ -1077,8 +1074,8 @@ export default function Messages() {
           )}
 
           {activeTab === 'files' && (
-            <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
-              <div className="flex items-center justify-between mb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6 flex flex-col">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
                 <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
                 <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-primary-foreground dark:bg-accent dark:hover:bg-accent/90 dark:text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
               </div>
@@ -1090,7 +1087,7 @@ export default function Messages() {
                 ) : (
                   <div className="space-y-2">
                     {files.map((f: any, i: number) => (
-                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 text-primary dark:text-accent" /><span className="text-sm font-medium text-foreground">{f.name}</span><span className="text-xs text-muted-foreground ml-auto">{f.from} · {f.time}</span></ResolvedAnchor>
+                      <ResolvedAnchor key={i} value={f.path ?? f.url} className="flex items-center gap-3 p-3 rounded-xl border border-border/50 bg-card hover:bg-muted/50 transition-colors"><FileText className="w-4 h-4 shrink-0 text-primary dark:text-accent" /><span className="min-w-0 flex-1 break-all text-sm font-medium text-foreground">{f.name}</span><span className="ml-auto max-w-[35%] shrink-0 break-words text-right text-xs text-muted-foreground">{f.from} · {f.time}</span></ResolvedAnchor>
                     ))}
                   </div>
                 );
@@ -1099,10 +1096,10 @@ export default function Messages() {
           )}
 
           {activeTab === 'reports' && (
-            <div className="flex-1 p-6 overflow-y-auto bg-background flex flex-col">
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-lg font-[700] text-foreground">Channel Reports</h3>
-                <div className="flex gap-2">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background p-4 sm:p-6 flex flex-col">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
+                <h3 className="text-lg font-[700] text-foreground">Conversation Reports</h3>
+                <div className="flex flex-wrap gap-2">
                   <Dialog open={sodOpen} onOpenChange={setSodOpen}>
                     <DialogTrigger asChild>
                       <Button variant="outline" className="rounded-xl shadow-sm">SOD Report</Button>
