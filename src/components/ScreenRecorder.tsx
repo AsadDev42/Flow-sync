@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Square, Play, Pause, X, Download, MonitorUp, Monitor, Camera } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { preferredRecordingType, recordingFormat } from "@/lib/recordingFormat";
 
 export interface ScreenRecordingFile {
   name: string;
@@ -25,6 +26,8 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
   const [isPaused, setIsPaused] = useState(false);
   const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(null);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
+  const [recordingName, setRecordingName] = useState<string | null>(null);
+  const [requestingCapture, setRequestingCapture] = useState(false);
   const [timer, setTimer] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const [source, setSource] = useState<CaptureSource>("screen");
@@ -34,6 +37,23 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const discardRef = useRef(false);
+  const captureRequest = useRef(0);
+  const capturePending = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  useEffect(() => () => {
+    captureRequest.current += 1;
+    capturePending.current = false;
+    const recorder = recorderRef.current;
+    if (recorder) {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      try { if (recorder.state !== "inactive") recorder.stop(); } catch { /* always stop tracks below */ }
+    }
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  }, []);
   const timerValueRef = useRef(0);
   const livePreviewRef = useRef<HTMLVideoElement>(null);
 
@@ -72,9 +92,13 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
   };
 
   const startRecording = async (chosenSource: CaptureSource) => {
+    if (capturePending.current) return;
+    const request = ++captureRequest.current;
+    capturePending.current = true;
+    setRequestingCapture(true);
     setCaptureError(null);
     try {
-      if (!navigator.mediaDevices) {
+      if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices) {
         setCaptureError("Recording is only available in a supported browser.");
         return;
       }
@@ -92,15 +116,31 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
         }
         stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       }
+      if (request !== captureRequest.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       setSource(chosenSource);
       discardRef.current = false;
 
-      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+      const preferred = preferredRecordingType(MediaRecorder.isTypeSupported?.bind(MediaRecorder));
+      const recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+      recorderRef.current = recorder;
       const chunks: Blob[] = [];
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onerror = () => {
+        stopTracks();
+        setMediaRecorder(null);
+        setIsRecording(false);
+        setIsPaused(false);
+        setShowSourcePicker(true);
+        setCaptureError("Recording stopped unexpectedly. Please try again.");
+        recorder.onstop = null;
       };
 
       recorder.onstop = () => {
@@ -108,27 +148,35 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
         const durationSeconds = timerValueRef.current;
         setIsRecording(false);
         setIsPaused(false);
+        setMediaRecorder(null);
         stopTracks();
 
         if (shouldDiscard) {
           discardRef.current = false;
           setRecordingUrl(null);
+          setRecordingName(null);
           setTimer(0);
           setIsOpen(false);
           return;
         }
 
         if (chunks.length > 0) {
-          const blob = new Blob(chunks, { type: "video/webm" });
+          const format = recordingFormat(chunks[0].type, recorder.mimeType, preferred);
+          const blob = new Blob(chunks, { type: format.type });
           const url = URL.createObjectURL(blob);
+          const fileName = `Screen_Recording_${Date.now()}.${format.extension}`;
+          previewUrlRef.current = url;
+          setRecordingName(fileName);
           setRecordingUrl(url);
 
           if (onSave) {
             const sizeMB = (blob.size / (1024 * 1024)).toFixed(1) + " MB";
             const dateStr = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-            const fileName = `Screen_Recording_${new Date().getTime()}.webm`;
             onSave({ name: fileName, url, size: sizeMB, date: dateStr, blob, durationSeconds });
           }
+        } else {
+          setShowSourcePicker(true);
+          setCaptureError("No video was captured. Choose a screen or camera and try again.");
         }
       };
 
@@ -147,12 +195,18 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
       setTimer(0);
       setRecordingUrl(null);
     } catch (err: any) {
+      if (request !== captureRequest.current) return;
       console.error("Error starting recording:", err);
       stopTracks();
       if (err.name === "NotAllowedError" || err.message?.includes("Permission denied")) {
         setCaptureError("Recording permission was denied. Please allow access and try again.");
       } else {
-        setCaptureError("Recording is only available in a supported browser.");
+        setCaptureError("Couldn’t start recording in this browser. Try a different capture source.");
+      }
+    } finally {
+      if (request === captureRequest.current) {
+        capturePending.current = false;
+        setRequestingCapture(false);
       }
     }
   };
@@ -181,6 +235,9 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
 
   /** X while recording or with an unsaved preview — DISCARD, never save. */
   const closeRecorder = () => {
+    captureRequest.current += 1;
+    capturePending.current = false;
+    setRequestingCapture(false);
     if (isRecording) {
       discardRef.current = true;
       if (mediaRecorder && mediaRecorder.state !== "inactive") {
@@ -192,6 +249,8 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
       return;
     }
     if (recordingUrl) URL.revokeObjectURL(recordingUrl);
+    previewUrlRef.current = null;
+    setRecordingName(null);
     setIsOpen(false);
     setRecordingUrl(null);
     setTimer(0);
@@ -202,7 +261,7 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
     if (recordingUrl) {
       const a = document.createElement("a");
       a.href = recordingUrl;
-      a.download = `Screen_Recording_${new Date().getTime()}.webm`;
+      a.download = recordingName ?? "screen-recording.webm";
       a.click();
     }
   };
@@ -243,7 +302,7 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
               ? "Choose a source"
               : isRecording
                 ? isPaused ? "Paused" : "Recording..."
-                : "Recording Saved"}
+                : "Recording preview"}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -261,11 +320,11 @@ export default function ScreenRecorder({ onSave, customTrigger, hideIdleTrigger 
       ) : null}
 
       {showSourcePicker && !isRecording && !recordingUrl ? (
-        <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={() => startRecording("screen")}>
+        <div className="flex flex-wrap gap-2" aria-busy={requestingCapture}>
+          <Button variant="outline" className="flex-1" disabled={requestingCapture} onClick={() => startRecording("screen")}>
             <Monitor className="w-4 h-4 mr-2" /> Screen
           </Button>
-          <Button variant="outline" className="flex-1" onClick={() => startRecording("camera")}>
+          <Button variant="outline" className="flex-1" disabled={requestingCapture} onClick={() => startRecording("camera")}>
             <Camera className="w-4 h-4 mr-2" /> Camera
           </Button>
         </div>

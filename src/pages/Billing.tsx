@@ -16,7 +16,6 @@ import { AlertTriangle, Eye, Info, Printer, Receipt } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
 import { backendMode } from "@/lib/backend";
-import { catalogueById, effectiveStatus } from "@/lib/integrations";
 import {
   planPriceForCycle,
   type BillingCycle,
@@ -26,7 +25,6 @@ import {
 } from "@/lib/billing";
 import { formatMoney } from "@/lib/payroll";
 import { toast } from "sonner";
-import type { IntegrationRecord } from "@/lib/database.types";
 import PlanCard from "@/components/billing/PlanCard";
 import UsageMeter from "@/components/billing/UsageMeter";
 import BillingStatusChip from "@/components/billing/BillingStatusChip";
@@ -46,19 +44,20 @@ export default function Billing() {
   const workspaceId = activeWorkspace?.id;
   const workspaceName = activeWorkspace?.name;
   const isAdmin = ADMIN_ROLES.includes(userRole);
+  const demoBilling = backendMode === "local";
+  const canChangeBilling = isAdmin && demoBilling;
 
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [subscriptionBlocked, setSubscriptionBlocked] = useState(false);
   const [invoices, setInvoices] = useState<BillingInvoice[]>([]);
   const [usage, setUsage] = useState<BillingUsage | null>(null);
-  const [stripeRecord, setStripeRecord] = useState<IntegrationRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [cycle, setCycle] = useState<BillingCycle>("annual");
   const [cycleTouched, setCycleTouched] = useState(false);
-  const [pendingPlan, setPendingPlan] = useState<BillingPlan | null>(null);
+  const [pendingPlan, setPendingPlan] = useState<{ plan: BillingPlan; cycle: BillingCycle } | null>(null);
   const [changing, setChanging] = useState(false);
   const [editPlan, setEditPlan] = useState<BillingPlan | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
@@ -69,7 +68,7 @@ export default function Billing() {
     setLoading(true);
     setLoadError(null);
     try {
-      const planList = await db.billing.plans.list();
+      const planList = await db.billing.plans.list({ seedIfEmpty: demoBilling });
       setPlans(planList ?? []);
 
       try {
@@ -79,15 +78,8 @@ export default function Billing() {
         setUsage(null);
       }
 
-      try {
-        const stripe = await db.integrations.get(workspaceId, "stripe");
-        setStripeRecord((stripe ?? null) as IntegrationRecord | null);
-      } catch {
-        setStripeRecord(null);
-      }
-
       if (isAdmin) {
-        const sub = await db.billing.subscription.ensure(workspaceId);
+        const sub = await (demoBilling ? db.billing.subscription.ensure(workspaceId) : db.billing.subscription.get(workspaceId));
         setSubscription(sub ?? null);
         setSubscriptionBlocked(false);
         const invoiceList = await db.billing.invoices.list(workspaceId);
@@ -112,7 +104,7 @@ export default function Billing() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, isAdmin]);
+  }, [workspaceId, isAdmin, demoBilling]);
 
   useEffect(() => {
     fetchAll();
@@ -130,15 +122,10 @@ export default function Billing() {
     [plans, subscription],
   );
 
-  // Stripe's catalogue entry is configuration-only in this phase; a verified
-  // record plus the Firebase backend is what would make payments live.
-  void catalogueById("stripe");
-  const stripeVerified = stripeRecord != null && effectiveStatus(stripeRecord) === "verified";
-  const paymentsLive = backendMode === "firebase" && stripeVerified;
-
   const actionLabelFor = useCallback(
     (plan: BillingPlan): string => {
       if (!currentPlan) return `Change to ${plan.name}`;
+      if (currentPlan.id === plan.id) return cycle === "annual" ? "Switch to annual billing" : "Switch to monthly billing";
       const target = planPriceForCycle(plan, cycle);
       const current = planPriceForCycle(currentPlan, cycle);
       if (target > current) return `Upgrade to ${plan.name}`;
@@ -149,11 +136,11 @@ export default function Billing() {
   );
 
   const confirmChangePlan = async () => {
-    if (!workspaceId || !pendingPlan) return;
+    if (!canChangeBilling || !workspaceId || !pendingPlan || changing) return;
     setChanging(true);
     try {
-      await db.billing.changePlan(workspaceId, pendingPlan.id, cycle);
-      toast.success("Plan changed — demo mode, no payment taken.");
+      await db.billing.changePlan(workspaceId, pendingPlan.plan.id, pendingPlan.cycle);
+      toast.success(pendingPlan.plan.id === currentPlan?.id ? "Billing cycle changed in the demo. No payment taken." : "Plan changed — demo mode, no payment taken.");
       setPendingPlan(null);
       await fetchAll();
     } catch (err) {
@@ -164,6 +151,7 @@ export default function Billing() {
   };
 
   const savePlanEdit = async (id: string, patch: Partial<BillingPlan>) => {
+    if (!canChangeBilling) return;
     setSavingPlan(true);
     try {
       await db.billing.plans.update(id, patch);
@@ -193,7 +181,7 @@ export default function Billing() {
     );
   }
 
-  const seats = subscription?.seats ?? usage?.members ?? 1;
+  const seats = Math.max(1, usage?.members ?? subscription?.seats ?? 1);
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto">
@@ -204,15 +192,14 @@ export default function Billing() {
         </p>
       </div>
 
-      {!paymentsLive && (
-        <div className="flex gap-2.5 rounded-xl border border-border bg-secondary px-4 py-3 text-secondary-foreground">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <p className="text-sm">
-            Payments are not live yet. You&apos;re in demo mode: plan changes are recorded for your
-            workspace, but no card is charged. Live payments arrive with the Firebase backend and Stripe keys.
-          </p>
-        </div>
-      )}
+      <div className="flex gap-2.5 rounded-xl border border-border bg-secondary px-4 py-3 text-secondary-foreground">
+        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        <p className="text-sm">
+          {demoBilling
+            ? "Payments are not live yet. Demo plan changes and invoices are saved in this browser only. No card is charged."
+            : "Payments are not live yet. Plans and billing history are read-only in hosted workspaces."}
+        </p>
+      </div>
 
       {loading ? (
         <div className="space-y-6">
@@ -310,7 +297,8 @@ export default function Billing() {
             ) : (
               <div className="grid gap-6 pt-3 md:grid-cols-3">
                 {plans.map((plan, i) => {
-                  const isCurrent = !!subscription && subscription.plan_id === plan.id;
+                  const isCurrent = subscription?.plan_id === plan.id;
+                  const canSelect = canChangeBilling && (!isCurrent || subscription.billing_cycle !== cycle);
                   return (
                     <motion.div
                       key={plan.id}
@@ -322,9 +310,9 @@ export default function Billing() {
                         plan={plan}
                         cycle={cycle}
                         current={isCurrent}
-                        actionLabel={isAdmin && !isCurrent ? actionLabelFor(plan) : undefined}
-                        onSelect={isAdmin && !isCurrent ? () => setPendingPlan(plan) : undefined}
-                        onEdit={isAdmin ? () => setEditPlan(plan) : undefined}
+                        actionLabel={canSelect ? actionLabelFor(plan) : undefined}
+                        onSelect={canSelect ? () => setPendingPlan({ plan, cycle }) : undefined}
+                        onEdit={canChangeBilling ? () => setEditPlan(plan) : undefined}
                       />
                     </motion.div>
                   );
@@ -397,8 +385,9 @@ export default function Billing() {
         open={!!pendingPlan}
         onOpenChange={(o) => !o && setPendingPlan(null)}
         fromPlan={currentPlan}
-        toPlan={pendingPlan}
-        cycle={cycle}
+        toPlan={pendingPlan?.plan ?? null}
+        fromCycle={subscription?.billing_cycle}
+        cycle={pendingPlan?.cycle ?? cycle}
         seats={seats}
         usage={usage}
         onConfirm={confirmChangePlan}

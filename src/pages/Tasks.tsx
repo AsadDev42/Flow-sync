@@ -9,7 +9,7 @@ import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { addTaskTemplateNotes, taskTemplates } from "@/lib/taskTemplates";
 import { taskStage } from "@/lib/taskWorkflow";
-import { isOverdueTask as isOverdue, matchesTaskDueFilter, taskDateLocal, taskDueFilters, type TaskDueFilter } from "@/lib/taskStatus";
+import { isOverdueTask as isOverdue, localDateKey, matchesTaskDueFilter, taskDateLocal, taskDueFilters, type TaskDueFilter } from "@/lib/taskStatus";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -246,6 +246,7 @@ export default function Tasks() {
   };
   const [creating, setCreating] = useState(false);
   const taskSubmission = useRef(false);
+  const taskDraftTouched = useRef(false);
   const taskTitleInput = useRef<HTMLInputElement>(null);
   const [showCreateDetails, setShowCreateDetails] = useState(false);
   const [taskTemplateId, setTaskTemplateId] = useState("");
@@ -277,8 +278,23 @@ export default function Tasks() {
   const openTaskForm = (open: boolean) => {
     if (taskSubmission.current) return;
     if (open && !eligibleToCreate) return;
-    if (open && activeProject) {
-      setNewTask((draft) => ({ ...draft, project: projectFilter }));
+    if (open) {
+      const assignable = teamMembers.some((member) => member.id === assigneeFilter
+        && !member.inviteId && member.status !== "Pending" && member.status !== "Suspended");
+      if (taskDraftTouched.current) {
+        if (activeProject) setNewTask((draft) => ({ ...draft, project: projectFilter }));
+      } else {
+        // Only inherit exact filters; a past-date bucket or a completed-only
+        // view must not silently create overdue or already-completed work.
+        const status = statusFilter !== "All" && statusFilter !== "Done" ? statusFilter : "To Do";
+        const priority = priorityFilter !== "All" ? priorityFilter : "Medium";
+        const due = dueFilter === "today" ? localDateKey(new Date()) : "";
+        const assignee = assignable ? assigneeFilter : "";
+        setNewTask((draft) => ({
+          ...draft, status, priority, due, assignee, project: activeProject?.id || draft.project,
+        }));
+        if (status !== "To Do" || priorityFilter !== "All" || due || assignee) setShowCreateDetails(true);
+      }
     }
     if (!open && scopedCreate) {
       navigate(projectReturn, { replace: true });
@@ -355,6 +371,7 @@ export default function Tasks() {
       }
       setTaskTemplateId("");
       setShowCreateDetails(false);
+      taskDraftTouched.current = false;
       setNewTask({ title: "", project: "", status: "To Do", priority: "Medium", due: "", description: "", assignee: "", tags: "" });
       toast.success("Task created successfully");
     } catch (e: any) {
@@ -503,7 +520,7 @@ export default function Tasks() {
                 <DialogTitle className="text-xl font-semibold text-foreground">Create New Task</DialogTitle>
                 <DialogDescription>{directCreateScope ? `Add a task to ${activeProject?.name}.` : "Give the task a name and pick a project."}</DialogDescription>
               </DialogHeader>
-              <form onSubmit={(event) => { event.preventDefault(); void handleAddTask(); }}>
+              <form onChange={() => { taskDraftTouched.current = true; }} onSubmit={(event) => { event.preventDefault(); void handleAddTask(); }}>
                 <div className="grid gap-4 pt-1">
                   <div className="space-y-2">
                     <Label htmlFor="task-title">Task Title <span className="text-destructive">*</span></Label>
@@ -519,6 +536,9 @@ export default function Tasks() {
                     </select>
                   </div>
                 </div>
+                {!linkedCreate && statusFilter === "Done" && newTask.status !== "Done" && (
+                  <p className="mt-2 text-xs text-muted-foreground">This view shows completed tasks. A new open task won’t appear under this filter.</p>
+                )}
                 <Button type="button" variant="ghost" className="mt-3 -ml-2"
                   aria-controls="task-create-details" aria-expanded={showCreateDetails}
                   onClick={() => setShowCreateDetails((open) => !open)}>

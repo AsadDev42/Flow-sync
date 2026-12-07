@@ -1,7 +1,7 @@
 import { backendMode } from "@/lib/backend";
 import { dependencyStorageKey, parseTaskDependencies } from "@/lib/taskDependencies";
 import { TASK_STAGES, taskStage } from "@/lib/taskWorkflow";
-import { localDateKey, taskDateLocal } from "@/lib/taskStatus";
+import { localDateKey, matchesTaskDueFilter, taskDateLocal, taskDueFilters, type TaskDueFilter } from "@/lib/taskStatus";
 import { taskAccess } from "@/lib/taskAccess";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import { Link, useSearchParams } from "react-router-dom";
@@ -206,12 +206,20 @@ export default function Kanban() {
   const [search, setSearch] = useState("");
   const [filterPriority, setFilterPriority] = useState<string>("all");
   const [filterAssignee, setFilterAssignee] = useState<string>("all");
+  const [filterDue, setFilterDue] = useState<TaskDueFilter>("all");
+  const [filterTag, setFilterTag] = useState("");
   const [showFilters, setShowFilters] = useState(false);
-  const hasBoardFilters = Boolean(search.trim()) || filterPriority !== "all" || filterAssignee !== "all";
-  const clearBoardFilters = () => {
-    setSearch("");
+  const criteriaCount = Number(filterPriority !== "all") + Number(filterAssignee !== "all") + Number(filterDue !== "all") + Number(Boolean(filterTag));
+  const hasBoardFilters = Boolean(search.trim()) || criteriaCount > 0;
+  const resetCriteria = () => {
     setFilterPriority("all");
     setFilterAssignee("all");
+    setFilterDue("all");
+    setFilterTag("");
+  };
+  const clearBoardFilters = () => {
+    setSearch("");
+    resetCriteria();
   };
 
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
@@ -221,6 +229,9 @@ export default function Kanban() {
 
   // Create-task dialog
   const [createOpen, setCreateOpen] = useState(false);
+  const boardTaskSubmitting = useRef(false);
+  const boardTaskSaved = useRef(false);
+  const createBoard = useRef("");
   const [createColumnId, setCreateColumnId] = useState<string | null>(null);
   const [newTask, setNewTask] = useState({ title: "", description: "", priority: "Medium", assignee_id: "", due_date: "", tags: "" });
 
@@ -336,16 +347,33 @@ export default function Kanban() {
     [teamMembers]
   );
 
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (search.trim() && !t.title.toLowerCase().includes(search.trim().toLowerCase())) return false;
-      if (filterPriority !== "all" && t.priority !== filterPriority) return false;
-      if (filterAssignee !== "all") {
-        if (filterAssignee === "unassigned" ? !!t.assignee_id : t.assignee_id !== filterAssignee) return false;
+  const boardTags = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const task of tasks) {
+      for (const tag of task.tags ?? []) {
+        const label = typeof tag === "string" ? tag.trim() : "";
+        if (label && !labels.has(label.toLowerCase())) labels.set(label.toLowerCase(), label);
       }
-      return true;
+    }
+    return [...labels].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [tasks]);
+
+  useEffect(() => {
+    // A tag only belongs in the filter for a project where it was found.
+    setFilterTag("");
+  }, [boardKey]);
+
+  const filteredTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const now = new Date();
+    return tasks.filter((t) => {
+      if (q && ![t.title, t.description, ...(t.tags ?? [])].some((value) => typeof value === "string" && value.toLowerCase().includes(q))) return false;
+      if (filterPriority !== "all" && t.priority !== filterPriority) return false;
+      if (filterAssignee !== "all" && (filterAssignee === "unassigned" ? !!t.assignee_id : t.assignee_id !== filterAssignee)) return false;
+      if (filterTag && !t.tags?.some((tag) => typeof tag === "string" && tag.trim().toLowerCase() === filterTag)) return false;
+      return matchesTaskDueFilter(t, filterDue, now);
     });
-  }, [tasks, search, filterPriority, filterAssignee]);
+  }, [tasks, search, filterPriority, filterAssignee, filterTag, filterDue]);
 
   const tasksByColumn = useMemo(() => {
     const map = new Map<string, KanbanTask[]>();
@@ -368,6 +396,13 @@ export default function Kanban() {
   }, [filteredTasks, columns]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
+  const canCreateOnBoard = cardAccess.create && selectedProject && !selectedProject.is_archived
+    && selectedProject.workspace_id === workspaceId && !loading && !boardLoadError;
+  const defaultCreateColumn = columns.find((column) => taskStage(column.status_key) === "To Do") ?? columns[0];
+
+  useEffect(() => {
+    setCreateOpen(false);
+  }, [boardKey]);
 
   // ── Drag & drop ───────────────────────────────────────────────────────────
   const findColumnForTask = (taskId: string, fromTasks: KanbanTask[]) => {
@@ -571,24 +606,32 @@ export default function Kanban() {
   };
 
   // ── Task create / duplicate / delete ─────────────────────────────────────
-  const openCreate = (columnId: string) => {
-    if (!cardAccess.create) return;
+  const openCreate = (columnId: string, dueDate?: string) => {
+    if (!canCreateOnBoard || boardTaskSubmitting.current) return;
+    boardTaskSaved.current = false;
+    createBoard.current = boardKey;
     setCreateColumnId(columnId);
-    setNewTask({ title: "", description: "", priority: "Medium", assignee_id: "", due_date: "", tags: "" });
+    const eligibleAssignee = teamMembers.some((member) => member.id === filterAssignee
+      && !member.inviteId && member.status !== "Suspended" && member.status !== "Pending");
+    setNewTask({
+      title: "", description: "", priority: filterPriority === "all" ? "Medium" : filterPriority,
+      assignee_id: eligibleAssignee ? filterAssignee : "",
+      due_date: dueDate ?? (filterDue === "today" ? localDateKey(new Date()) : ""),
+      tags: boardTags.find(([id]) => id === filterTag)?.[1] ?? "",
+    });
     setCreateOpen(true);
   };
 
   const handleCreateTask = async () => {
-    if (creatingTask || !cardAccess.create) return;
+    if (boardTaskSubmitting.current || boardTaskSaved.current || !canCreateOnBoard || createBoard.current !== boardKey) return;
     if (!newTask.title.trim()) return toast.error("Task title is required");
     if (!projectId || !workspaceId) return toast.error("Select a project first");
-    const col = columns.find((c) => c.id === createColumnId) || columns[0];
-    if (!col) return toast.error("No column available");
-    const position = (tasksByColumn.get(col.id) || []).length;
-    // Note: tasksByColumn is filtered; use unfiltered count for end position
-    const endPosition = tasks.filter((t) => resolveColumnId(t, columns) === col.id).length;
-    void position;
+    const col = columns.find((c) => c.id === createColumnId);
+    if (!col) return toast.error("Select a stage for this task");
+    const endPosition = tasks.reduce((next, task) => resolveColumnId(task, columns) === col.id
+      ? Math.max(next, (task.position ?? 0) + 1) : next, 0);
     const tags = newTask.tags.split(",").map((s) => s.trim()).filter(Boolean);
+    boardTaskSubmitting.current = true;
     setCreatingTask(true);
     try {
       const created = await db.tasks.create({
@@ -604,6 +647,10 @@ export default function Kanban() {
         tags,
         position: endPosition,
       });
+      // A fast local write can finish before the original Enter event's
+      // native submit fires. Keep this form instance closed to another save.
+      boardTaskSaved.current = true;
+      if (currentBoard.current !== boardKey) return;
       const row = Array.isArray(created) ? created[0] : created;
       if (row) setTasks((prev) => [...prev, { ...row, tags: Array.isArray(row.tags) ? row.tags : tags }]);
       else await reloadTasks();
@@ -612,12 +659,13 @@ export default function Kanban() {
     } catch (e: any) {
       toast.error(e?.message || "Failed to create task");
     } finally {
+      boardTaskSubmitting.current = false;
       setCreatingTask(false);
     }
   };
 
   const handleDuplicate = async (task: KanbanTask) => {
-    if (!cardAccess.create) return;
+    if (!canCreateOnBoard) return;
     const colId = resolveColumnId(task, columns);
     const col = columns.find((c) => c.id === colId);
     if (!col || !projectId) return;
@@ -860,8 +908,8 @@ export default function Kanban() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input aria-label="Search board tasks" placeholder="Search tasks..." className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <Button aria-expanded={showFilters} aria-controls="board-filter-options" variant={showFilters || filterPriority !== "all" || filterAssignee !== "all" ? "default" : "outline"} onClick={() => setShowFilters((s) => !s)}>
-          <Filter className="w-4 h-4 mr-2" /> Filter
+        <Button aria-expanded={showFilters} aria-controls="board-filter-options" variant={showFilters || criteriaCount > 0 ? "default" : "outline"} onClick={() => setShowFilters((s) => !s)}>
+          <Filter className="w-4 h-4 mr-2" /> Filter{criteriaCount > 0 && <span className="ml-1">({criteriaCount})</span>}
         </Button>
         <div id="board-filter-options" className={showFilters ? "order-last grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap" : "hidden"}>
             <select
@@ -888,11 +936,20 @@ export default function Kanban() {
                 <option key={m.id} value={m.id}>{m.name}</option>
               ))}
             </select>
-            {(filterPriority !== "all" || filterAssignee !== "all") && (
-              <Button variant="ghost" size="sm" onClick={() => { setFilterPriority("all"); setFilterAssignee("all"); }}>Clear filters</Button>
-            )}
+            <select aria-label="Filter board by due date" value={filterDue}
+              onChange={(event) => setFilterDue(event.target.value as TaskDueFilter)}
+              className="h-10 min-w-0 max-w-full truncate rounded-lg border border-input bg-background px-2 text-sm sm:px-3">
+              {taskDueFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <select aria-label="Filter board by tag" value={filterTag} onChange={(event) => setFilterTag(event.target.value)}
+              className="h-10 min-w-0 max-w-full truncate rounded-lg border border-input bg-background px-2 text-sm sm:px-3">
+              <option value="">All tags</option>
+              {boardTags.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              {filterTag && !boardTags.some(([id]) => id === filterTag) && <option value={filterTag}>{filterTag} (no tasks)</option>}
+            </select>
+            {criteriaCount > 0 && <Button variant="ghost" size="sm" onClick={resetCriteria}>Clear filters</Button>}
         </div>
-        {cardAccess.create && view !== "board" && <Button onClick={() => columns[0] && openCreate(columns[0].id)} disabled={loading || boardLoadError || !columns[0]}>
+        {cardAccess.create && view !== "board" && <Button onClick={() => defaultCreateColumn && openCreate(defaultCreateColumn.id)} disabled={!canCreateOnBoard || !defaultCreateColumn}>
           <Plus aria-hidden className="w-4 h-4 mr-2" /> New task
         </Button>}
         {cardAccess.columns && <Button variant="outline" onClick={() => setAddColumnOpen(true)} disabled={!projectId || loading || boardLoadError}>
@@ -962,14 +1019,14 @@ export default function Kanban() {
                           <h3 className="truncate text-sm font-semibold text-foreground" title={column.name}>{column.name}</h3>
                           <Badge variant="secondary" className="bg-background text-muted-foreground border border-border">{colTasks.length}</Badge>
                         </div>
-                        {(cardAccess.columns || cardAccess.create) && <DropdownMenu>
+                        {(cardAccess.columns || canCreateOnBoard) && <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" aria-label={`Actions for ${column.name}`} className="h-8 w-8 text-muted-foreground hover:text-foreground">
                               <MoreHorizontal className="w-4 h-4" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            {cardAccess.create && <DropdownMenuItem onClick={() => openCreate(column.id)}>
+                            {canCreateOnBoard && <DropdownMenuItem onClick={() => openCreate(column.id)}>
                               <Plus className="w-4 h-4 mr-2" /> Add card
                             </DropdownMenuItem>}
                             {cardAccess.columns && <>
@@ -1001,12 +1058,12 @@ export default function Kanban() {
                                 isDone={isDoneCol}
                                 movable={cardAccess.edit}
                                 onClick={(t) => setSelectedTask(t)}
-                                onDuplicate={cardAccess.create ? handleDuplicate : undefined}
+                                onDuplicate={canCreateOnBoard ? handleDuplicate : undefined}
                                 onDelete={cardAccess.remove ? (t) => setTaskToDelete(t) : undefined}
                               />
                             );
                           })}
-                          {cardAccess.create && <Button
+                          {canCreateOnBoard && <Button
                             variant="ghost"
                             onClick={() => openCreate(column.id)}
                             className="w-full text-muted-foreground hover:text-foreground border border-dashed border-border/60 h-11 rounded-2xl"
@@ -1115,7 +1172,15 @@ export default function Kanban() {
                 <div key={i} data-board-day={date ? localDateKey(date) : undefined} className={`bg-background min-w-0 min-h-[96px] p-1.5 ${!date ? "bg-muted/20" : ""}`}>
                   {date && (
                     <>
-                      <div className={`text-xs font-medium mb-1 ${isToday ? "text-primary" : "text-muted-foreground"}`}>{date.getDate()}</div>
+                      {canCreateOnBoard && defaultCreateColumn ? (
+                        <button type="button"
+                          aria-label={`Add task due ${date.toLocaleDateString(undefined, { dateStyle: "long" })}`}
+                          title="Add a task on this date"
+                          onClick={() => openCreate(defaultCreateColumn.id, localDateKey(date))}
+                          className={`mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md text-xs font-medium hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-1 ${isToday ? "bg-primary/10 text-primary" : "text-foreground"}`}>
+                          {date.getDate()}<Plus aria-hidden className="hidden size-3 lg:block" />
+                        </button>
+                      ) : <div className={`mb-1 flex h-7 items-center justify-center text-xs font-medium sm:justify-start sm:px-1 ${isToday ? "text-primary" : "text-muted-foreground"}`}>{date.getDate()}</div>}
                       <div className="space-y-1">
                         {dayTasks.slice(0, 3).map((t) => (
                           <button
@@ -1142,7 +1207,8 @@ export default function Kanban() {
             })}
           </div>
           <p className="text-xs text-muted-foreground mt-3 flex items-center gap-1">
-            <CalendarIcon className="w-3.5 h-3.5" /> Tasks are placed on their due date. Click a task to open it.
+            <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
+            {canCreateOnBoard && defaultCreateColumn ? "Choose a date to add a task, or choose a task to open it." : "Tasks are placed on their due date. Choose a task to open it."}
           </p>
         </div>
       )}
@@ -1179,19 +1245,26 @@ export default function Kanban() {
       )}
 
       {/* Create task dialog */}
-      <Dialog open={createOpen} onOpenChange={(open) => { if (!creatingTask) setCreateOpen(open); }}>
-        <DialogContent>
+      <Dialog open={createOpen} onOpenChange={(open) => { if (!boardTaskSubmitting.current) setCreateOpen(open); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>Create Task</DialogTitle><DialogDescription>Add a task to this project board.</DialogDescription></DialogHeader>
-          <div className="space-y-4 pt-2">
+          <form className="space-y-4 pt-2" onSubmit={(event) => { event.preventDefault(); void handleCreateTask(); }}>
             <div className="space-y-2">
               <Label htmlFor="board-task-title">Title *</Label>
-              <Input id="board-task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="Task title" />
+              <Input required id="board-task-title" value={newTask.title} onChange={(e) => setNewTask({ ...newTask, title: e.target.value })} placeholder="Task title" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="board-task-description">Description</Label>
               <Textarea id="board-task-description" value={newTask.description} onChange={(e) => setNewTask({ ...newTask, description: e.target.value })} placeholder="Optional description" />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="board-task-stage">Stage</Label>
+                <select id="board-task-stage" value={createColumnId ?? ""} onChange={(event) => setCreateColumnId(event.target.value)}
+                  className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
+                  {columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+                </select>
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="board-task-priority">Priority</Label>
                 <select id="board-task-priority" value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
@@ -1205,7 +1278,8 @@ export default function Kanban() {
                 <Label htmlFor="board-task-assignee_id">Assignee</Label>
                 <select id="board-task-assignee_id" value={newTask.assignee_id} onChange={(e) => setNewTask({ ...newTask, assignee_id: e.target.value })} className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm">
                   <option value="">Unassigned</option>
-                  {(teamMembers || []).map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
+                  {teamMembers.filter((member) => !member.inviteId && member.status !== "Suspended" && member.status !== "Pending")
+                    .map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
@@ -1217,11 +1291,11 @@ export default function Kanban() {
                 <Input id="board-task-tags" value={newTask.tags} onChange={(e) => setNewTask({ ...newTask, tags: e.target.value })} placeholder="design, urgent" />
               </div>
             </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateTask} disabled={creatingTask}>{creatingTask ? "Creating…" : "Create Task"}</Button>
-          </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={creatingTask}>Cancel</Button>
+              <Button type="submit" disabled={creatingTask}>{creatingTask ? "Creating…" : "Create Task"}</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -1296,7 +1370,7 @@ export default function Kanban() {
             setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)));
           }}
           onDelete={(task: any) => { if (cardAccess.remove) setTaskToDelete(task); }}
-          onDuplicate={cardAccess.create ? handleDuplicate : undefined}
+          onDuplicate={canCreateOnBoard ? handleDuplicate : undefined}
           workspaceMembers={sheetMembers}
           activeWorkspace={activeWorkspace}
           userProfile={userProfile}

@@ -201,18 +201,17 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
     return () => { cancelled = true; };
   }, [activeWorkspace, myId, reloadKey, showTeamReports]);
 
-  const range = useMemo((): { from: Date; to: Date } => {
+  const range = useMemo((): { from: Date; to: Date } | null => {
     const today = new Date();
     if (preset === 'today') return dayRange(today);
     if (preset === 'month') return monthRange(today);
     if (preset === 'custom') {
       const from = new Date(`${customFrom}T00:00:00`);
       const toDay = new Date(`${customTo}T00:00:00`);
-      if (Number.isNaN(from.getTime()) || Number.isNaN(toDay.getTime())) return weekRange(today);
-      const first = from <= toDay ? from : toDay;
-      const last = new Date(from <= toDay ? toDay : from);
-      last.setDate(last.getDate() + 1);
-      return { from: first, to: last };
+      if (!customFrom || !customTo || Number.isNaN(from.getTime()) || Number.isNaN(toDay.getTime()) || from > toDay) return null;
+      const to = new Date(toDay);
+      to.setDate(to.getDate() + 1);
+      return { from, to };
     }
     return weekRange(today);
   }, [preset, customFrom, customTo]);
@@ -222,11 +221,11 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
     [entries, myId],
   );
   const myEntriesInRange = useMemo(
-    () => filterEntriesByRange(myEntries, range.from, range.to),
+    () => range ? filterEntriesByRange(myEntries, range.from, range.to) : [],
     [myEntries, range],
   );
   const teamEntriesInRange = useMemo(
-    () => filterEntriesByRange(entries, range.from, range.to),
+    () => range ? filterEntriesByRange(entries, range.from, range.to) : [],
     [entries, range],
   );
 
@@ -281,6 +280,8 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
                 id="report-custom-from"
                 type="date"
                 aria-label="Report start date"
+                aria-invalid={!range}
+                aria-describedby={!range ? "report-range-error" : undefined}
                 value={customFrom}
                 max={customTo}
                 onChange={(event) => { setCustomFrom(event.target.value); setReportGenerated(false); }}
@@ -293,12 +294,19 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
                 id="report-custom-to"
                 type="date"
                 aria-label="Report end date"
+                aria-invalid={!range}
+                aria-describedby={!range ? "report-range-error" : undefined}
                 value={customTo}
                 min={customFrom}
                 onChange={(event) => { setCustomTo(event.target.value); setReportGenerated(false); }}
                 className="min-w-0"
               />
             </div>
+            {!range && (
+              <p id="report-range-error" role="alert" className="col-span-2 text-sm text-red-700 dark:text-red-300">
+                {!customFrom || !customTo ? "Enter a start date and an end date." : "End date must be on or after the start date."}
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -325,7 +333,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
         </Card>
       ) : (
         <>
-          {activeTab === 'my-time' && (
+          {activeTab === 'my-time' && range && (
             <MyTimeTab
               entriesInRange={myEntriesInRange}
               now={now}
@@ -349,7 +357,7 @@ function ReportsWorkspace({ activeWorkspace, userProfile, userRole, teamMembers,
               now={now}
             />
           )}
-          {showTeamReports && activeTab === 'team-reports' && (
+          {showTeamReports && activeTab === 'team-reports' && range && (
             <TeamReportsTab
               range={range}
               teamMembers={teamMembers}

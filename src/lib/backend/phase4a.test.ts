@@ -300,6 +300,10 @@ describe("Phase 4a — notifications round-trip", () => {
     let mine = await rows("notifications", "user_id", ME);
     expect(mine.find((n) => n.id === first.id)?.is_read).toBe(true);
     expect(mine.find((n) => n.id === second.id)?.is_read).toBeFalsy();
+    expect(await db.notifications.setRead(fromAnotherWorkspace.id, WS, ME, false)).toBeUndefined();
+    expect(await db.notifications.setRead(forAnotherUser.id, WS, ME, false)).toBeUndefined();
+    expect((await db.notifications.setRead(first.id, WS, ME, false))?.is_read).toBe(false);
+    expect((await db.notifications.list(WS, ME)).find((n) => n.id === first.id)?.is_read).toBe(false);
 
     await db.notifications.markAllRead(WS, ME);
     mine = await rows("notifications", "user_id", ME);

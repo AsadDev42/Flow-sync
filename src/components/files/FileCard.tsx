@@ -30,6 +30,7 @@ export type FileNode = {
 
 export interface FileCardProps {
   file: FileNode;
+  location?: string;
   allFolders: FileNode[];
   onPreview: () => void;
   onDownload: () => void;
@@ -85,7 +86,7 @@ export function FileActions({ file, allFolders, onPreview, onDownload, onRename,
   );
 }
 
-export default function FileCard({ file, allFolders, onPreview, onDownload, onRename, onCopyLink, onDelete, onMove }: FileCardProps) {
+export default function FileCard({ file, location, allFolders, onPreview, onDownload, onRename, onCopyLink, onDelete, onMove }: FileCardProps) {
   const { Icon, color, bg } = getFileIcon(file.fileType);
   const canPreview = isPreviewable(file.fileType);
   const isImage = ["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(file.fileType || "");
@@ -117,6 +118,7 @@ export default function FileCard({ file, allFolders, onPreview, onDownload, onRe
       <div className="p-2.5 flex items-start justify-between gap-1">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-foreground truncate" title={file.name}>{file.name}</p>
+          {location && <p className="truncate text-xs text-muted-foreground" title={location}>{location}</p>}
           <div className="flex items-center gap-1.5 mt-1">
             {file.ownerAvatar ? (
               <img src={file.ownerAvatar} alt={file.owner} className="w-3.5 h-3.5 rounded-full object-cover shrink-0" title={`Uploaded by ${file.owner}`} />

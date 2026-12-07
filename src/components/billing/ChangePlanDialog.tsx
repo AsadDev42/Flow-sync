@@ -29,6 +29,7 @@ interface ChangePlanDialogProps {
   fromPlan: BillingPlan | null;
   toPlan: BillingPlan | null;
   cycle: BillingCycle;
+  fromCycle?: BillingCycle;
   seats: number;
   usage?: BillingUsage | null;
   onConfirm: () => void;
@@ -64,6 +65,7 @@ export default function ChangePlanDialog({
   fromPlan,
   toPlan,
   cycle,
+  fromCycle,
   seats,
   usage,
   onConfirm,
@@ -71,6 +73,7 @@ export default function ChangePlanDialog({
 }: ChangePlanDialogProps) {
   if (!toPlan) return null;
 
+  const cycleOnly = fromPlan?.id === toPlan.id;
   const unitPrice = planPriceForCycle(toPlan, cycle);
   const total = computeInvoiceAmount(toPlan, cycle, seats);
   const currency = toPlan.currency;
@@ -84,7 +87,7 @@ export default function ChangePlanDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Change plan</DialogTitle>
+          <DialogTitle>{cycleOnly ? "Change billing cycle" : "Change plan"}</DialogTitle>
           <DialogDescription>
             Review the change for your workspace before confirming.
           </DialogDescription>
@@ -95,11 +98,13 @@ export default function ChangePlanDialog({
             <div className="flex-1 min-w-0">
               <p className="text-xs text-muted-foreground">Current</p>
               <p className="font-medium text-foreground">{fromPlan?.name ?? "No plan"}</p>
+              {fromCycle && <p className="text-xs capitalize text-muted-foreground">{fromCycle}</p>}
             </div>
             <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="flex-1 min-w-0 text-right">
               <p className="text-xs text-muted-foreground">New</p>
               <p className="font-medium text-foreground">{toPlan.name}</p>
+              <p className="text-xs capitalize text-muted-foreground">{cycle}</p>
             </div>
           </div>
 
@@ -142,8 +147,7 @@ export default function ChangePlanDialog({
           <div className="flex gap-2.5 rounded-xl border border-border bg-secondary px-4 py-3 text-secondary-foreground">
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
             <p className="text-sm">
-              Demo mode — no payment will be taken. This records the plan change for your workspace; live
-              payments arrive with the Firebase backend and Stripe keys.
+              Demo only. This records a plan and billing cycle in this browser. No payment will be taken.
             </p>
           </div>
         </div>
@@ -153,7 +157,7 @@ export default function ChangePlanDialog({
             Cancel
           </Button>
           <Button onClick={onConfirm} disabled={confirming}>
-            {confirming ? "Changing…" : "Change plan (demo)"}
+            {confirming ? "Changing…" : cycleOnly ? "Change billing cycle (demo)" : "Change plan (demo)"}
           </Button>
         </DialogFooter>
       </DialogContent>

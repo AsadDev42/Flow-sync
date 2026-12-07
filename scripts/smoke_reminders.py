@@ -98,6 +98,33 @@ def exercise(root, chromium):
             }""",title+' edited')
             assert stored['reminder']['status']=='Completed'
             assert {s['schedule_type'] for s in stored['schedules']}=={'At exact time','1 Day Before'}
+            actions(page,title+' edited')
+            page.get_by_role('menuitem',name='Duplicate',exact=True).click()
+            copy=page.get_by_role('dialog',name='Copy Reminder')
+            expect(copy.get_by_label('Title',exact=True)).to_have_value(title+' edited (Copy)')
+            expect(copy.get_by_role('button',name='1 Day Before')).to_have_attribute('aria-pressed','true')
+            expect(copy.get_by_label('Due Date',exact=True)).to_have_value(str(selected))
+            copy.get_by_role('button',name='Cancel',exact=True).click()
+            expect(copy).not_to_be_visible()
+            assert not page.evaluate("title => JSON.parse(localStorage.getItem('flowsync_local_db_v1')).reminders.some(row=>row.title===title)",title+' edited (Copy)')
+            actions(page,title+' edited')
+            page.get_by_role('menuitem',name='Duplicate',exact=True).click()
+            next_date=str(selected+timedelta(days=3))
+            copy.get_by_label('Due Date',exact=True).fill(next_date)
+            copy.get_by_role('button',name='Save Reminder').click()
+            expect(linked.get_by_role('heading',name=title+' edited (Copy)',exact=True)).to_be_visible()
+            copied=page.evaluate("""(title) => {
+                const store=JSON.parse(localStorage.getItem('flowsync_local_db_v1'));
+                const reminder=store.reminders.find(row=>row.title===title);
+                const schedules=store.reminder_schedules.filter(s=>s.reminder_id===reminder.id);
+                return {reminder,schedules};
+            }""",title+' edited (Copy)')
+            assert copied['reminder']['id'] != stored['reminder']['id']
+            assert copied['reminder']['status']=='Upcoming'
+            assert copied['reminder']['due_date']==next_date
+            assert not copied['reminder'].get('snoozed_until')
+            assert {s['schedule_type'] for s in copied['schedules']}=={'At exact time','1 Day Before'}
+            assert all(s['notify_at'] > stored['schedules'][0]['notify_at'] for s in copied['schedules'])
             eid=stored['event']['id']; ename=stored['event']['title']
             nav(page,root,'calendar?event='+eid)
             expect(page.get_by_role('dialog').filter(has_text=ename)).to_be_visible()
@@ -107,7 +134,7 @@ def exercise(root, chromium):
             expect(page.get_by_text('This reminder is unavailable',exact=False)).to_be_visible()
             size=page.evaluate("""() => ({ actual:document.documentElement.scrollWidth, viewport:innerWidth })""")
             assert size['actual']<=size['viewport'],size
-            print(width,'create + keyboard schedule + reload + bidirectional deep link + snooze/resume + preserve completed edit + missing link + exact Calendar event',flush=True)
+            print(width,'create + keyboard schedule + reload + bidirectional deep link + snooze/resume + preserve completed edit + duplicate review/cancel & recalculated alerts + missing link + exact Calendar event',flush=True)
             page.close()
         browser.close()
 

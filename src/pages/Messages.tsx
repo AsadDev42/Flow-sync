@@ -1,3 +1,4 @@
+import { ConversationPins } from "@/components/chat/ConversationPins";
 import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
@@ -28,7 +29,7 @@ import { motion } from "framer-motion";
 import { db } from "@/lib/db";
 import { localDateKey } from "@/lib/time";
 import { copyToClipboard } from "@/lib/utils";
-import { db as client } from "@/lib/backend";
+import { backendMode, db as client } from "@/lib/backend";
 import { uploadFile } from "@/lib/storage";
 import { messageAttachmentPath, uniqueFileName } from "@/lib/storagePaths";
 import { useDisplayUrl } from "@/hooks/useDisplayUrl";
@@ -290,7 +291,7 @@ export default function Messages() {
     newMessage, setNewMessage, attachments, setAttachments, replyingTo, setReplyingTo,
     editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
   } = useConversationComposer(composerScope);
-  const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'reports'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'pins' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
       db.tasks.listWorkspaceTasks(activeWorkspace.id).then((t: any) => setWorkspaceTasks(t || [])).catch(console.error);
@@ -770,6 +771,7 @@ export default function Messages() {
               <button onClick={() => setActiveTab('chat')} className={`text-sm font-semibold h-full ${activeTab === 'chat' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Chat</button>
               <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
               <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
+              <button type="button" aria-pressed={activeTab === "pins"} onClick={() => setActiveTab("pins")} className={`h-full shrink-0 whitespace-nowrap text-sm font-semibold ${activeTab === "pins" ? "border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"}`}>Pins</button>
               <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
             </div>
           </div>
@@ -814,16 +816,16 @@ export default function Messages() {
                             <Button aria-label="Message actions" variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"><MoreHorizontal className="h-4 w-4" /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-xl">
-                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard")); }}>Copy Link</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => { copyToClipboard(appUrl(`/messages?${new URLSearchParams({ chat: activeChat.id, msg: msg.id })}`)).then(() => toast.success("Link copied to clipboard"), () => toast.error("Couldn’t copy this link.")); }}>Copy Link</DropdownMenuItem>
                             {currentUser?.id && currentUser.id === userProfile?.id && <DropdownMenuItem onSelect={() => later.toggle({ conversationId: activeChat.id, messageId: msg.id })}>
                               {later.has({ conversationId: activeChat.id, messageId: msg.id }) ? "Remove from Later" : "Save for later"}
                             </DropdownMenuItem>}
                             {activeWorkspace?.id && <DropdownMenuItem onSelect={() => {
                               setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "dm", scope: "personal" });
                             }}>Create task</DropdownMenuItem>}
-                            <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
+                            {(backendMode === "local" || msg.isMe) && <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
                               {msg.is_pinned ? "Unpin Message" : "Pin Message"}
-                            </DropdownMenuItem>
+                            </DropdownMenuItem>}
                             {msg.isMe && msg.type === 'text' && (
                               <DropdownMenuItem onClick={() => {
                                 setEditingMessage(msg);
@@ -1093,6 +1095,10 @@ export default function Messages() {
                 );
               })()}
             </div>
+          )}
+
+          {activeTab === "pins" && (
+            <ConversationPins ownMessagesOnly={backendMode !== "local"} messages={messages} onOpen={(id) => { setActiveTab("chat"); setThreadSearch(""); setThreadSearchOpen(false); setSearchParams({ chat: activeChat.id, msg: id }); }} />
           )}
 
           {activeTab === 'reports' && (

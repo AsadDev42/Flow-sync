@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/backend";
 import { db as repoDb } from "@/lib/db";
-import { ArrowUpRight, Bell, Check, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, Bell, Check, Circle, Search, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -101,7 +101,7 @@ function Inbox({ workspaceId }: { workspaceId?: string }) {
     return () => { void db.removeChannel(channel); };
   }, [load, workspaceId, subscriptionUser]);
 
-  async function apply(action: "read" | "all" | "delete", note?: InboxNote, destination?: string) {
+  async function apply(action: "read" | "unread" | "all" | "delete", note?: InboxNote, destination?: string) {
     const userId = recipient.current;
     if (!workspaceId || !userId || writeLock.current ||
       (note && (note.user_id !== userId || note.workspace_id !== workspaceId))) return;
@@ -110,9 +110,10 @@ function Inbox({ workspaceId }: { workspaceId?: string }) {
     try {
       const { data: { user }, error } = await db.auth.getUser();
       if (error || user?.id !== userId || !mounted.current) return;
-      if (action === "read" && note && !note.is_read) {
-        const updated = await repoDb.notifications.markRead(note.id, workspaceId, userId);
-        if (!updated?.is_read) throw new Error("Notification no longer available");
+      if (note && (action === "unread" || (action === "read" && !note.is_read))) {
+        const isRead = action === "read";
+        const updated = await repoDb.notifications.setRead(note.id, workspaceId, userId, isRead);
+        if (updated?.is_read !== isRead) throw new Error("Notification no longer available");
       } else if (action === "delete" && note) {
         await repoDb.notifications.delete(note.id, workspaceId, userId);
       } else if (action === "all") {
@@ -207,9 +208,12 @@ function Inbox({ workspaceId }: { workspaceId?: string }) {
                       {destination && <Button type="button" variant="ghost" className="min-h-11 text-primary" disabled={saving} onClick={() => void apply("read", note, destination)}>
                         Open <span className="sr-only">{note.title}</span><ArrowUpRight className="ml-1 h-4 w-4" aria-hidden />
                       </Button>}
-                      {!note.is_read && <Button type="button" variant="ghost" className="min-h-11" disabled={saving} onClick={() => void apply("read", note)} aria-label={`Mark ${note.title} as read`}>
-                        <Check className="mr-1 h-4 w-4" aria-hidden /> Mark read
-                      </Button>}
+                      <Button type="button" variant="ghost" className="min-h-11" disabled={saving}
+                        onClick={() => void apply(note.is_read ? "unread" : "read", note)}
+                        aria-label={`Mark ${note.title} as ${note.is_read ? "unread" : "read"}`}>
+                        {note.is_read ? <Circle className="mr-1 h-4 w-4" aria-hidden /> : <Check className="mr-1 h-4 w-4" aria-hidden />}
+                        {note.is_read ? "Mark unread" : "Mark read"}
+                      </Button>
                       <Button type="button" variant="ghost" className="min-h-11 min-w-11" disabled={saving} onClick={() => setPendingDelete(note.id)} aria-label={`Delete ${note.title}`}>
                         <Trash2 className="h-4 w-4 text-destructive" aria-hidden />
                       </Button>

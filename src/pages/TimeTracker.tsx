@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -117,6 +117,13 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile, userRole, rolePerm
   const todayKey = localDateKey(new Date());
   const [params, setParams] = useSearchParams();
   const entryDate = params.get("date") || todayKey;
+  const requestedWeek = params.get("week");
+  const returnWeek = requestedWeek && /^\d{4}-\d{2}-\d{2}$/.test(requestedWeek) ? requestedWeek : null;
+  const timesheetPath = returnWeek ? `/timesheets?${new URLSearchParams({ week: returnWeek })}` : "/timesheets";
+  const entriesHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!loading && returnWeek) entriesHeading.current?.focus();
+  }, [loading, returnWeek]);
   const setEntryDate = (date: string) => {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -410,7 +417,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile, userRole, rolePerm
         </div>
         {activeWorkspace && userProfile?.id && (
           <div className="flex flex-wrap gap-2">
-            {backendMode === "local" && <Button asChild variant="outline"><Link to="/timesheets">Weekly timesheets</Link></Button>}
+            {backendMode === "local" && <Button asChild variant="outline"><Link to={timesheetPath}>{returnWeek ? "Back to selected week" : "Weekly timesheets"}</Link></Button>}
             <Button asChild variant="outline"><Link to="/reports?view=today-log">View today’s report</Link></Button>
           </div>
         )}
@@ -596,7 +603,7 @@ function TimeTrackerWorkspace({ activeWorkspace, userProfile, userRole, rolePerm
           <Card className="p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
-                <h2 className="text-lg font-semibold text-foreground">{entryDate === todayKey ? "Today's entries" : "Past entries"}</h2>
+                <h2 ref={entriesHeading} tabIndex={-1} className="text-lg font-semibold text-foreground">{entryDate === todayKey ? "Today's entries" : "Past entries"}</h2>
                 <p className="text-sm text-muted-foreground mt-1">Entries are listed on the day they started, newest first.</p>
               </div>
               <Button

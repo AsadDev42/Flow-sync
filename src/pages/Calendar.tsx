@@ -231,14 +231,17 @@ export default function Calendar() {
 
 function CalendarWorkspace() {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const requestedView = params.get("view");
+  const view = requestedView === "Week" || requestedView === "Day" || requestedView === "Agenda"
+    ? requestedView : "Month";
   const requestedDay = params.get('date');
   const requestedReminder = params.get('reminder');
   const requestedEvent = params.get('event');
   const reduceMotion = useReducedMotion();
   const { activeWorkspace, teamMembers, userProfile, userRole } = useWorkspace();
   const [currentDate, setCurrentDate] = useState(() => parseCalendarLinkDate(requestedDay) ?? new Date());
-  const [view, setView] = useState<"Month" | "Week" | "Day" | "Agenda">("Month");
+
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>('default');
 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -266,7 +269,7 @@ function CalendarWorkspace() {
     const date = parseCalendarLinkDate(requestedDay);
     if (date) {
       setCurrentDate(date);
-      setView('Month');
+
     }
   }, [requestedDay, requestedReminder, requestedEvent]);
 
@@ -391,16 +394,31 @@ function CalendarWorkspace() {
     else if (result === 'denied') toast.error("Notifications blocked. Enable them in your browser settings.");
   };
 
+  const setCalendarPosition = (nextView: string, date?: Date, replace = false) => {
+    setParams(previous => {
+      const nextParams = new URLSearchParams(previous);
+      if (nextView === "Month") nextParams.delete("view");
+      else nextParams.set("view", nextView);
+      if (date) {
+        nextParams.set("date", format(date, "yyyy-MM-dd"));
+        // A deliberate calendar navigation closes a previously linked event.
+        nextParams.delete("event");
+        nextParams.delete("reminder");
+      }
+      return nextParams;
+    }, { replace });
+  };
+
   const next = () => {
-    if (view === "Month") setCurrentDate(addMonths(currentDate, 1));
-    else if (view === "Week") setCurrentDate(addWeeks(currentDate, 1));
-    else if (view === "Day") setCurrentDate(addDays(currentDate, 1));
+    if (view === "Month") setCalendarPosition(view, addMonths(currentDate, 1), true);
+    else if (view === "Week") setCalendarPosition(view, addWeeks(currentDate, 1), true);
+    else if (view === "Day") setCalendarPosition(view, addDays(currentDate, 1), true);
   };
 
   const prev = () => {
-    if (view === "Month") setCurrentDate(subMonths(currentDate, 1));
-    else if (view === "Week") setCurrentDate(subWeeks(currentDate, 1));
-    else if (view === "Day") setCurrentDate(subDays(currentDate, 1));
+    if (view === "Month") setCalendarPosition(view, subMonths(currentDate, 1), true);
+    else if (view === "Week") setCalendarPosition(view, subWeeks(currentDate, 1), true);
+    else if (view === "Day") setCalendarPosition(view, subDays(currentDate, 1), true);
   };
 
   /** Merge a row returned by db.calendar into local state (no full refetch). */
@@ -772,17 +790,14 @@ function CalendarWorkspace() {
           <div
             key={cloneDay.toString()}
             className={`min-h-[72px] min-w-0 p-1 sm:min-h-[100px] sm:p-2 border-r border-b border-border/50 transition-colors hover:bg-accent/50 ${!isSameMonth(cloneDay, monthStart) ? "text-muted-foreground bg-muted/30" : "bg-background/50"}`}
-            onClick={() => {
-              setCurrentDate(cloneDay);
-              setView("Day");
-            }}
+            onClick={() => setCalendarPosition("Day", cloneDay)}
           >
             <div className="flex justify-between items-start">
               <button
                 type="button"
                 aria-label={`Open ${format(cloneDay, "EEEE, MMMM d, yyyy")}`}
                 className={`min-h-6 min-w-6 rounded-full text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${isSameDay(cloneDay, new Date()) ? "bg-primary text-primary-foreground" : ""}`}
-                onClick={(e) => { e.stopPropagation(); setCurrentDate(cloneDay); setView("Day"); }}
+                onClick={(e) => { e.stopPropagation(); setCalendarPosition("Day", cloneDay); }}
               >
                 {format(cloneDay, "d")}
               </button>
@@ -1155,8 +1170,8 @@ function CalendarWorkspace() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Select value={view} onValueChange={(v: any) => setView(v)}>
-            <SelectTrigger className="w-32 bg-background/50 border-border/50">
+          <Select value={view} onValueChange={nextView => setCalendarPosition(nextView)}>
+            <SelectTrigger aria-label="Calendar view" className="w-32 bg-background/50 border-border/50">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1395,7 +1410,7 @@ function CalendarWorkspace() {
           </div>
           {view !== "Agenda" && (
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <Button variant="outline" size="sm" onClick={() => setCurrentDate(new Date())}>Today</Button>
+              <Button variant="outline" size="sm" onClick={() => setCalendarPosition(view, new Date(), true)}>Today</Button>
               <Button variant="outline" size="icon" aria-label={`Previous ${view.toLowerCase()}`} onClick={prev}><ChevronLeft className="w-4 h-4" /></Button>
               <Button variant="outline" size="icon" aria-label={`Next ${view.toLowerCase()}`} onClick={next}><ChevronRight className="w-4 h-4" /></Button>
             </div>
