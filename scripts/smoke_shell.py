@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 WORKSPACE_ROUTES = (
     "dashboard", "projects", "tasks", "kanban", "channels", "messages", "files",
@@ -31,7 +32,7 @@ def check_browser(page, base, width):
         expect(page).to_have_url(re.compile(r"#/projects$"))
         page.reload()
         expect(areas.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "location")
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
     else:

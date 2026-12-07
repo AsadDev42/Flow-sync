@@ -13,6 +13,7 @@ from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_workspace_rail import verify as workspace_rail
+from smoke_task_detail_height import verify as task_detail_height
 from smoke_settings_layout import verify as settings_layout
 from smoke_settings_general_polish import verify as settings_general
 from smoke_settings_people_polish import verify as settings_people
@@ -73,6 +74,9 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
+                for width, height in ((904, 1254), (390, 750)):
+                    with browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce") as sheet_context:
+                        task_detail_height(sheet_context.new_page(), base, width, height)
                 for width in args.widths:
                     notifications_from_header(browser, base, width)
                     settings_layout(browser, base, width)

@@ -6,6 +6,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -107,7 +108,7 @@ def check(page, base, width):
             localStorage.setItem(key, JSON.stringify(db));
         }""", project_id)
         page.goto(base + "dashboard")
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         role = page.get_by_label("Preview a demo role")
         role.select_option("Client")
         role.locator("xpath=ancestor::*[@role='dialog']").get_by_role("button", name="Close", exact=True).click()

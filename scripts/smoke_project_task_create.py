@@ -6,6 +6,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -146,7 +147,7 @@ def exercise(browser, base, width):
             page.goto(base + "dashboard")
             page.reload()
             page.get_by_role("button", name="Open workspace navigation").click()
-            page.get_by_role("button", name="Workspace guide", exact=True).click()
+            open_account_tool(page, "Workspace guide")
             page.get_by_label("Preview a demo role").select_option("Client")
             expect(page.get_by_role("dialog", name="Workspace navigation", exact=True)).to_be_hidden()
             before = page.evaluate("JSON.parse(localStorage.getItem('flowsync_local_db_v1')).tasks.length")

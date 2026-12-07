@@ -9,9 +9,10 @@ import { openWorkloadDemo, workloadPresets, workloadSizes, type WorkloadSize } f
 interface WorkloadDemoDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  returnFocus?: () => void;
 }
 
-export default function WorkloadDemoDialog({ open, onOpenChange }: WorkloadDemoDialogProps) {
+export default function WorkloadDemoDialog({ open, onOpenChange, returnFocus }: WorkloadDemoDialogProps) {
   const { refreshWorkspaces, setActiveWorkspace, setSelectedProjectId } = useWorkspace();
   const navigate = useNavigate();
   const [size, setSize] = useState<WorkloadSize>(1000);
@@ -40,7 +41,12 @@ export default function WorkloadDemoDialog({ open, onOpenChange }: WorkloadDemoD
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) { setError(''); onOpenChange(next); } }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" onCloseAutoFocus={(event) => {
+        if (returnFocus) {
+          event.preventDefault();
+          returnFocus();
+        }
+      }}>
         <DialogHeader>
           <DialogTitle>Explore a scale demo</DialogTitle>
           <DialogDescription>

@@ -382,11 +382,13 @@ export function TaskDetailSheet({
         onClose();
       }
     }}>
-      <SheetContent className="w-full max-w-none sm:w-[95vw] sm:max-w-4xl border-l border-border bg-background p-0 overflow-y-auto">
+      <SheetContent className="w-full max-w-none sm:w-[95vw] sm:max-w-4xl border-l border-border bg-background p-0 h-dvh overflow-y-auto md:overflow-clip">
         <SheetTitle className="sr-only">{localTask.title || "Task details"}</SheetTitle>
         <SheetDescription className="sr-only">Edit the task, move it through review, or view its activity.</SheetDescription>
-        <div className="flex min-h-full flex-col md:h-full md:flex-row">
-          <div className="min-w-0 flex-1 flex flex-col md:border-r border-border/50">
+        {/* On desktop, scroll each column rather than the sheet or a nested subsection.
+            This keeps the composer pinned and the entire task reachable on short screens. */}
+        <div className="flex min-h-full flex-col md:h-full md:min-h-0 md:flex-row">
+          <section aria-label="Task details" className="min-w-0 flex-1 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:border-r border-border/50">
             <div className="border-b border-border/50 p-4 sm:p-6">
               <div className="mb-3 flex items-center justify-between gap-2 pr-8">
                 <Badge variant="outline" className="block min-w-0 truncate bg-background border-border text-muted-foreground">
@@ -530,7 +532,7 @@ export function TaskDetailSheet({
               </div>
             </div>
 
-            <div className={`${mobilePane === "activity" ? "hidden md:block" : ""} p-4 sm:p-6 space-y-6 flex-1 md:overflow-y-auto`}>
+            <div className={`${mobilePane === "activity" ? "hidden md:block" : ""} p-4 sm:p-6 space-y-6`}>
               {backendMode === "local" && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
                 <TaskDependencies key={JSON.stringify([workspaceId, task.project_id, task.id])}
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
@@ -634,15 +636,15 @@ export function TaskDetailSheet({
                 </label>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div className={`${mobilePane === "details" ? "hidden md:flex" : "flex"} w-full md:w-80 md:shrink-0 flex-col bg-muted/30`}>
-            <div className="p-4 border-b border-border/50">
+          <section aria-label="Task activity" className={`${mobilePane === "details" ? "hidden md:flex" : "flex"} w-full md:w-80 md:min-h-0 md:shrink-0 flex-col bg-muted/30`}>
+            <div className="shrink-0 p-4 border-b border-border/50">
               <h3 className="text-sm font-medium text-foreground flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-muted-foreground" /> Activity & Comments
               </h3>
             </div>
-            <div className="flex-1 p-4 overflow-y-auto space-y-4">
+            <div className="flex-1 p-4 space-y-4 md:min-h-0 md:overflow-y-auto md:overscroll-contain">
               {[...comments, ...activities].sort((a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()).map((item) => {
                 const isActivity = !!item.action;
                 return (
@@ -682,7 +684,7 @@ export function TaskDetailSheet({
                 );
               })}
             </div>
-            <div className="p-4 border-t border-border/50 bg-background">
+            <div className="shrink-0 p-4 border-t border-border/50 bg-background">
               <div className="flex gap-3">
                 {userProfile?.avatarUrl ? (
                   <img src={userProfile.avatarUrl} alt="Avatar" className="w-8 h-8 rounded-full object-cover shrink-0" />
@@ -704,7 +706,7 @@ export function TaskDetailSheet({
                 </div>
               </div>
             </div>
-          </div>
+          </section>
         </div>
       </SheetContent>
     </Sheet>

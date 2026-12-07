@@ -1,5 +1,5 @@
 import {
-  BellRing, Bot, Calendar, CalendarOff, CheckSquare, FileText, FolderKanban,
+  BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Palette, Shield, Users, FileText, FolderKanban,
   Hash, Inbox, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
@@ -54,7 +54,7 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
 }
 
 
-type SectionId = "home" | "projects" | "chat" | "planner" | "files" | "time" | "ai" | "more";
+type SectionId = "home" | "projects" | "chat" | "planner" | "files" | "time" | "ai" | "more" | "settings";
 export type WorkspaceSection = { id: SectionId; title: string; href: string; items: Item[] };
 
 /** A distinct menu for each rail item, using only routes already available to the role. */
@@ -62,6 +62,8 @@ export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
   const groups = getWorkspaceNavigation(role);
   const group = (id: string) => groups.find((entry) => entry.id === id)?.items ?? [];
   const client = role === "Client";
+  const owner = role === "Super Admin" || role === "Owner";
+  const admin = owner || role === "Admin";
   const operations = group("operations");
   const sections: WorkspaceSection[] = [
     { id: "home", title: "Home", href: "/dashboard", items: client ? [] : [
@@ -77,12 +79,23 @@ export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
     { id: "files", title: "Files", href: "/files", items: group("resources").filter((item) => item.href !== "/ai") },
     { id: "time", title: "Time", href: "/time-tracker", items: operations.filter((item) => item.href !== "/payroll") },
     { id: "ai", title: "AI", href: "/ai", items: client ? [] : [items.assistant] },
-    { id: "more", title: "More", href: "/settings", items: [...group("settings"), ...operations.filter((item) => item.href === "/payroll")] },
+    { id: "more", title: "More", href: "/integrations", items: [
+      ...group("settings").filter((item) => item.href === "/integrations"),
+      ...operations.filter((item) => item.href === "/payroll"),
+    ] },
+    { id: "settings", title: "Settings", href: admin ? "/settings" : "/settings?tab=profile", items: client ? [] : [
+      ...(admin ? [{ ...items.settings, title: "General" }, { title: "Workspace", href: "/settings?tab=workspace", icon: Building2 }] : []),
+      { title: "Team Directory", href: "/settings?tab=team", icon: Users },
+      { title: "My Profile", href: "/settings?tab=profile", icon: CircleUserRound },
+      ...(admin ? [{ title: "Appearance", href: "/settings?tab=appearance", icon: Palette }] : []),
+      ...(owner ? [{ title: "Roles & Permissions", href: "/settings?tab=permissions", icon: Shield }] : []),
+    ] },
   ];
   return sections.filter((section) => section.items.length > 0);
 }
 
 export function getActiveWorkspaceSection(sections: WorkspaceSection[], pathname: string): WorkspaceSection {
+  if (pathname === "/sops") return sections.find(({ id }) => id === "more") ?? sections[0];
   return sections.find((section) => section.items.some(({ href }) => {
     const path = href.split("?")[0];
     return pathname === path || pathname.startsWith(path + "/");

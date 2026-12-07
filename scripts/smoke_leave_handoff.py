@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 
 from smoke_operations import Handler
 
@@ -54,7 +55,7 @@ def check(page, base, width):
     page.goto(base + "dashboard")
     if width < 1024:
         page.get_by_role("button", name="Open workspace navigation").click()
-    page.get_by_role("button", name="Workspace guide", exact=True).click()
+    open_account_tool(page, "Workspace guide")
     chooser = page.get_by_label("Preview a demo role")
     chooser.select_option("Manager")
     if width >= 1024:

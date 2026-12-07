@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -24,14 +25,14 @@ def verify(page, base, width):
 
     def preview(role):
         sidebar()
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         chooser = page.get_by_role("combobox", name="Preview a demo role", exact=True)
         chooser.select_option(role)
         if mobile:
             expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
             sidebar()
         else:
-            page.keyboard.press("Escape")
+            chooser.press("Escape")
         role_container = page.get_by_role("dialog", name="Workspace navigation") if mobile else page.locator("#desktop-workspace-sidebar")
         expect(role_container.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
 
@@ -39,7 +40,7 @@ def verify(page, base, width):
     page.on("pageerror", lambda error: issues.append(str(error)))
     page.goto(base + "dashboard")
     sidebar()
-    page.get_by_role("button", name="Scale demo", exact=True).click()
+    open_account_tool(page, "Scale demo")
     sample = page.get_by_role("dialog", name="Explore a scale demo")
     sample.get_by_text("300 people", exact=False).click()
     sample.get_by_role("button", name="Open sample workspace", exact=True).click()

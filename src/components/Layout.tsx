@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -71,6 +71,9 @@ export default function Layout() {
     if (!mobileNavOpen) setMobileWorkspaceSwitcherOpen(false);
   }, [mobileNavOpen]);
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
+  const [roleGuideOpen, setRoleGuideOpen] = useState(false);
+  const accountMenuTrigger = useRef<HTMLButtonElement>(null);
+  const accountDialogRequested = useRef<"guide" | "scale" | null>(null);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
@@ -246,7 +249,7 @@ export default function Layout() {
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
   const directArea = activeSection.id === "ai";
   const sectionIcons = { home: House, projects: FolderKanban, chat: Hash, planner: CalendarDays,
-    files: FileText, time: Timer, ai: Sparkles, more: Grid3X3 };
+    files: FileText, time: Timer, ai: Sparkles, more: Grid3X3, settings: Settings };
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
@@ -344,7 +347,7 @@ export default function Layout() {
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
     return (
-      <div className={`relative z-50 shrink-0 border-b border-border ${"bg-white dark:bg-background"}`}
+      <div className="relative z-50 shrink-0 border-b border-border bg-white dark:bg-background"
         onBlur={(event) => {
           if (desktop && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
         }}
@@ -394,7 +397,7 @@ export default function Layout() {
         return (
           <Link key={id} to={href} aria-current={selected ? "location" : undefined}
             onClick={!desktop && id === "ai" ? () => setMobileNavOpen(false) : undefined}
-            className="workspace-shell-shortcut focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300">
+            className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300`}>
             <span className="workspace-shell-icon"><Icon aria-hidden /></span>
             <span>{title}</span>
           </Link>
@@ -433,7 +436,8 @@ export default function Layout() {
             const params = new URLSearchParams(location.search);
             const queryMatches = search
               ? [...new URLSearchParams(search)].every(([key, value]) => params.get(key) === value)
-              : !(path === "/tasks" && params.get("scope") === "mine");
+              : !(path === "/tasks" && params.get("scope") === "mine")
+                && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
             const exactPath = location.pathname === path;
             const isActive = queryMatches && (exactPath || (path === "/projects" && location.pathname.startsWith("/projects/")));
             return (
@@ -453,12 +457,6 @@ export default function Layout() {
           })}
         </nav>
       </ScrollArea>
-      <div className="shrink-0 space-y-0.5 px-2.5 pb-2">
-        {isPagesDemo && backendMode === "local" && <Button variant="ghost" className="h-8 w-full justify-start gap-2 px-2.5 text-muted-foreground" onClick={() => { setMobileNavOpen(false); setWorkloadDemoOpen(true); }}>
-          <Database aria-hidden className="size-4" /> Scale demo
-        </Button>}
-        <RoleGuideDialog role={userRole} onStopPreview={isPreviewingRole ? clearRolePreview : undefined} onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => { setUserRole(nextRole); setMobileNavOpen(false); } : undefined} />
-      </div>
     </div>
   );
 
@@ -636,9 +634,9 @@ export default function Layout() {
             </PopoverContent>
           </Popover>
           
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label="Account menu" className="relative ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button ref={accountMenuTrigger} type="button" aria-label="Account menu" className="relative ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <Avatar className="h-8 w-8 border border-primary/20">
                   <AvatarImage src={userProfile?.avatarUrl || undefined} alt="" />
                   <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
@@ -648,7 +646,14 @@ export default function Layout() {
                 <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-background rounded-full ${SHIFT_STATUSES.find(s => s.label === shiftStatus)?.dotClass || "bg-green-500"}`}></span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
+            <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(event) => {
+              const tool = accountDialogRequested.current;
+              accountDialogRequested.current = null;
+              if (!tool) return;
+              event.preventDefault();
+              if (tool === "guide") setRoleGuideOpen(true);
+              else setWorkloadDemoOpen(true);
+            }}>
               <div className="flex items-center justify-start gap-2 p-2">
                 <div className="flex flex-col space-y-1 leading-none">
                   <p className="font-medium">{userProfile?.name || "User"}</p>
@@ -696,6 +701,19 @@ export default function Layout() {
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => {
+                accountDialogRequested.current = "guide";
+              }}>
+                <CircleHelp aria-hidden className="mr-2 size-4" /> Workspace guide
+              </DropdownMenuItem>
+              {isPagesDemo && backendMode === "local" && (
+                <DropdownMenuItem onSelect={() => {
+                  accountDialogRequested.current = "scale";
+                }}>
+                  <Database aria-hidden className="mr-2 size-4" /> Scale demo
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem onClick={async () => {
                 await db.auth.signOut();
                 navigate('/');
@@ -718,9 +736,20 @@ export default function Layout() {
           </Suspense>
         </div>
       </main>
+      <RoleGuideDialog
+        role={userRole}
+        open={roleGuideOpen}
+        onOpenChange={setRoleGuideOpen}
+        returnFocus={() => accountMenuTrigger.current?.focus()}
+        onStopPreview={isPreviewingRole ? clearRolePreview : undefined}
+        onPreviewRole={isPagesDemo && backendMode === "local" ? (nextRole) => {
+          setUserRole(nextRole);
+          if (window.matchMedia("(max-width: 1023px)").matches) setRoleGuideOpen(false);
+        } : undefined}
+      />
       {workloadDemoOpen && (
         <Suspense fallback={null}>
-          <WorkloadDemoDialog open onOpenChange={setWorkloadDemoOpen} />
+          <WorkloadDemoDialog open onOpenChange={setWorkloadDemoOpen} returnFocus={() => accountMenuTrigger.current?.focus()} />
         </Suspense>
       )}
     </div>

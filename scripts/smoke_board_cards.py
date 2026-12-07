@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
 
 
@@ -20,7 +21,7 @@ def check(browser, base, width, baseline=False):
         expect(page.get_by_role("heading", name="Start here")).to_be_visible()
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        page.get_by_role("button", name="Scale demo", exact=True).click()
+        open_account_tool(page, "Scale demo")
         demo = page.get_by_role("dialog", name="Explore a scale demo")
         demo.get_by_text("300 people", exact=False).click()
         demo.get_by_role("button", name="Open sample workspace", exact=True).click()
@@ -127,7 +128,7 @@ def check(browser, base, width, baseline=False):
         expect(page.get_by_role("heading", name="Start here")).to_be_visible()
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        page.get_by_role("button", name="Workspace guide", exact=True).click()
+        open_account_tool(page, "Workspace guide")
         role = page.get_by_label("Preview a demo role")
         expect(role).to_be_visible()
         role.select_option("Client")
