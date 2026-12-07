@@ -22,6 +22,7 @@ interface TaskStepsProps {
 export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, onActivity }: TaskStepsProps) {
   const headingId = useId();
   const addId = useId();
+  const [stepsContainer, setStepsContainer] = useState<HTMLElement | null>(null);
   const [rows, setRows] = useState<Subtask[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -167,7 +168,7 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
   }
 
   return (
-    <section className="space-y-3" aria-labelledby={headingId} aria-busy={busy || loading}>
+    <section ref={setStepsContainer} className="space-y-3" aria-labelledby={headingId} aria-busy={busy || loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={headingId} className="flex items-center gap-2 text-sm font-medium text-foreground">
           <CheckSquare aria-hidden="true" className="size-4 text-muted-foreground" /> Steps
@@ -218,13 +219,14 @@ export function TaskSteps({ taskId, taskTitle, workspaceId, editable, allowAI, o
                       <span className={`break-words [overflow-wrap:anywhere] ${isTaskStepComplete(row) ? "line-through text-muted-foreground" : "text-foreground"}`}>{row.title}</span>
                     </label>
                     {canWrite && (
-                      <DropdownMenu>
+                      // Keep the step menu in the task sheet’s focus boundary.
+                      <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>
                           <Button type="button" variant="ghost" size="icon" aria-label={`Actions for step ${row.title}`} disabled={disabled} className="size-9 shrink-0 text-muted-foreground">
                             <MoreHorizontal aria-hidden="true" className="size-4" />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+                        <DropdownMenuContent portalContainer={stepsContainer} align="end" onCloseAutoFocus={(event) => {
                           if (!movingFocusToRename.current) return;
                           movingFocusToRename.current = false;
                           event.preventDefault();
