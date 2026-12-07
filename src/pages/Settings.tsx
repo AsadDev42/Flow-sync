@@ -1,6 +1,6 @@
 import { appUrl, isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap, Building2, CircleUserRound, Globe2, Palette, Shield, ShieldCheck, UsersRound } from "lucide-react";
+import { MoreHorizontal, Settings2, CreditCard, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap, Building2, CircleUserRound, Globe2, Palette, Shield, ShieldCheck, UsersRound } from "lucide-react";
 import { useWorkspace, type TeamMember, type Workspace } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
@@ -604,6 +604,14 @@ function WorkspaceSettings() {
       <header className="space-y-1.5">
         <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{activeTab === "team" ? "Team directory" : "Settings"}</h1>
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">{activeTab === "team" ? "Find teammates, review workspace access, and manage invitations." : "Manage your profile, workspace preferences, and access."}</p>
+        {directoryState === "ready" && userRole !== "Client" && activeTab !== "team" && (
+          <Button variant="outline" size="sm" asChild className="mt-2 min-h-10 gap-2">
+            <RouterLink to="/billing">
+              <CreditCard className="size-4" aria-hidden="true" />
+              Plans &amp; Billing
+            </RouterLink>
+          </Button>
+        )}
       </header>
 
       {directoryState === "loading" && <p role="status" className="text-sm text-muted-foreground">Checking workspace permissions…</p>}

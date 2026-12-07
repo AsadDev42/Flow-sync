@@ -256,11 +256,10 @@ export default function Layout() {
         {items.map((item) => {
           const [path, search] = item.href.split("?");
           const currentParams = new URLSearchParams(location.search);
-          const onTeam = location.pathname === "/settings" && currentParams.get("tab") === "team";
           const queryMatches = !search || [...new URLSearchParams(search)].every(([key, value]) => currentParams.get(key) === value);
           const exactPath = location.pathname === path;
           const matchesSection = exactPath || (path === "/projects" && location.pathname.startsWith("/projects/"));
-          const isActive = matchesSection && queryMatches && (path !== "/settings" || !!search || !onTeam);
+          const isActive = matchesSection && queryMatches;
           const link = (
             <Link
               key={item.href}

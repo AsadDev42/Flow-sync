@@ -28,6 +28,36 @@ def exercise(browser, base, width):
             if width >= 1024 and picker.is_visible():
                 page.keyboard.press("Escape")
             expect(picker).to_be_hidden()
+
+            def workspace_navigation():
+                if width < 1024:
+                    page.get_by_role("button", name="Open workspace navigation").click()
+                    return page.get_by_role("dialog", name="Workspace navigation").get_by_role("navigation", name="Workspace pages")
+                return page.locator("#desktop-workspace-sidebar").get_by_role("navigation", name="Workspace pages")
+
+            navigation = workspace_navigation()
+            for title in ("Team Directory", "SOPs", "Billing"):
+                expect(navigation.get_by_role("link", name=title, exact=True)).to_have_count(0)
+            if role != "Client":
+                navigation.get_by_role("link", name="Integrations", exact=True).click()
+                page.get_by_role("link", name="SOPs & knowledge").click()
+                expect(page).to_have_url(base + "sops")
+                expect(page.get_by_role("heading", name="SOPs & Knowledge")).to_be_visible()
+                navigation = workspace_navigation()
+            settings = navigation.get_by_role("link", name="Settings", exact=True)
+            if role != "Client":
+                settings.click()
+                team_tab = page.get_by_role("tab", name="Team Directory", exact=True)
+                team_tab.click()
+                expect(page).to_have_url(base + "settings?tab=team")
+                expect(team_tab).to_have_attribute("aria-selected", "true")
+                expect(page.get_by_role("textbox", name="Find a team member")).to_be_visible()
+                settings = workspace_navigation().get_by_role("link", name="Settings", exact=True)
+                expect(settings).to_have_attribute("aria-current", "page")
+            else:
+                expect(settings).to_have_count(0)
+            if width < 1024:
+                page.keyboard.press("Escape")
             page.goto(base + "settings?tab=permissions")
             expect(page.get_by_text("Checking workspace permissions…")).to_be_hidden()
             if role in OWNER_ROLES:
@@ -56,7 +86,15 @@ def exercise(browser, base, width):
                 expect(invite).to_be_enabled()
             elif invite.count():
                 expect(invite).to_be_disabled()
-            page.goto(base + "billing")
+            page.goto(base + "settings")
+            billing = page.get_by_role("link", name="Plans & Billing", exact=True)
+            expect(page.get_by_text("Checking workspace permissions…")).to_be_hidden()
+            if role == "Client":
+                expect(billing).to_have_count(0)
+                page.goto(base + "billing")
+            else:
+                billing.click()
+                expect(page).to_have_url(base + "billing")
             cycle = page.get_by_role("switch", name="Annual billing")
             expect(cycle).to_be_visible()
             old = cycle.get_attribute("aria-checked")
@@ -66,7 +104,7 @@ def exercise(browser, base, width):
             if role not in ADMIN_ROLES:
                 expect(page.get_by_role("button", name="Edit Starter plan", exact=True)).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            print(f"{width}px {role}: direct Settings policy/reload and Billing switch PASS", flush=True)
+            print(f"{width}px {role}: sidebar and Settings/Integrations routes, policy/reload and Billing switch PASS", flush=True)
 
 
 if __name__ == "__main__":

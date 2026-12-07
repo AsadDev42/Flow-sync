@@ -51,7 +51,7 @@ def verify(page, base, width):
         expect(nav.get_by_role("link").nth(0)).to_have_text("Home")
         expect(nav.get_by_role("link").nth(1)).to_have_text("Inbox")
         assert nav.get_by_role("link", name="Project board", exact=True).get_attribute("href").endswith("/kanban")
-        assert nav.get_by_role("link", name="Team Directory", exact=True).get_attribute("href").endswith("/settings?tab=team")
+        expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_count(0)
         expect(nav.get_by_role("link", name="Time Tracker", exact=True)).to_be_visible()
         expect(nav.get_by_role("link", name="Leave", exact=True)).to_be_visible()
         tasks = nav.get_by_role("link", name="My tasks" if role == "Member" else "Tasks", exact=True)

@@ -1,6 +1,6 @@
 import {
-  BellRing, BookOpen, Bot, Calendar, CalendarOff, CheckSquare, CreditCard, FileText, FolderKanban,
-  Hash, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Users, Video, Wallet, Zap, BarChart2,
+  BellRing, Bot, Calendar, CalendarOff, CheckSquare, FileText, FolderKanban,
+  Hash, LayoutDashboard, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "@/contexts/WorkspaceContext";
@@ -20,15 +20,12 @@ const items = {
   leave: { title: "Leave", href: "/leave", icon: CalendarOff },
   payroll: { title: "Payroll", href: "/payroll", icon: Wallet },
   myPayslips: { title: "My payslips", href: "/payroll", icon: Wallet },
-  sops: { title: "SOPs", href: "/sops", icon: BookOpen },
   files: { title: "Files", href: "/files", icon: FileText },
   recording: { title: "Video Recording", href: "/video-recording", icon: Video },
   time: { title: "Time Tracker", href: "/time-tracker", icon: Timer },
   reports: { title: "Reports", href: "/reports", icon: BarChart2 },
   assistant: { title: "AI Assistant", href: "/ai", icon: Bot },
-  team: { title: "Team Directory", href: "/settings?tab=team", icon: Users },
   integrations: { title: "Integrations", href: "/integrations", icon: Zap },
-  billing: { title: "Billing", href: "/billing", icon: CreditCard },
   settings: { title: "Settings", href: "/settings", icon: Settings },
 } satisfies Record<string, Item>;
 
@@ -50,9 +47,9 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
       : [items.projects, items.tasks, items.board] },
     { title: "Chat", items: [items.channels, items.messages] },
     { title: "Schedule", items: [items.calendar, items.reminders] },
-    { title: "Knowledge and tools", items: [items.sops, items.files, items.recording, items.assistant] },
+    { title: "Knowledge and tools", items: [items.files, items.recording, items.assistant] },
     { title: "Time and reports", items: [items.time, items.reports] },
-    { title: "People and pay", items: [items.team, items.leave, admin ? items.payroll : items.myPayslips] },
-    { title: "Workspace setup", items: [items.integrations, items.billing, items.settings] },
+    { title: "People and pay", items: [items.leave, admin ? items.payroll : items.myPayslips] },
+    { title: "Workspace setup", items: [items.integrations, items.settings] },
   ];
 }

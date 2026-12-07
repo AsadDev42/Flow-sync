@@ -10,7 +10,7 @@ type Props<T extends ThreadMessage> = {
   threadOnlySupported?: boolean;
   originalUnavailable?: boolean;
   focusedMessageId?: string;
-  renderReplyActions?: (message: T) => ReactNode;
+  renderReplyActions?: (message: T, isOriginal?: boolean) => ReactNode;
   follow?: { selected: boolean; toggle: () => void };
   renderReactions?: (message: T) => ReactNode;
   renderContent: (message: T) => ReactNode;
@@ -44,9 +44,9 @@ export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, orig
           <article aria-label={originalUnavailable ? "Thread reply" : "Original message"} ref={original.id === focusedMessageId ? focusRow : undefined}
             data-linked-thread-message={original.id === focusedMessageId || undefined}
             className="space-y-1 rounded-xl border border-border/60 bg-muted/30 p-3 data-[linked-thread-message=true]:ring-2 data-[linked-thread-message=true]:ring-primary/70">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-muted-foreground">{originalUnavailable ? "Original message unavailable" : "Original message"}</p>
-              {originalUnavailable && renderReplyActions?.(original)}
+              {renderReplyActions?.(original, true)}
             </div>
             <p className="text-sm"><strong>{original.user}</strong> <span className="text-xs text-muted-foreground">{original.time}</span></p>
             {renderContent(original)}
@@ -59,7 +59,7 @@ export function ChannelThreadDrawer<T extends ThreadMessage>({ channelName, orig
                 <li key={reply.id} ref={(node) => { if (reply.id === focusedMessageId) focusRow.current = node; }}
                   data-linked-thread-message={reply.id === focusedMessageId || undefined}
                   className="space-y-1 rounded-lg border border-border/50 px-3 py-2 data-[linked-thread-message=true]:ring-2 data-[linked-thread-message=true]:ring-primary/70">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="min-w-0 text-sm"><strong>{reply.user}</strong> <span className="text-xs text-muted-foreground">{reply.time}</span></p>
                     {renderReplyActions?.(reply)}
                   </div>
