@@ -46,10 +46,6 @@ def notifications_from_header(browser, base, width):
         if width < 1024:
             page.keyboard.press("Escape")
             expect(nav).to_be_hidden()
-        else:
-            page.get_by_role("button", name="Collapse sidebar").click()
-            expect(nav).to_be_hidden()
-            expect(page.locator("#desktop-section-shortcuts").get_by_role("link", name="Home", exact=True)).to_be_visible()
 
         page.get_by_role("button", name="Notifications", exact=True).click()
         page.get_by_role("button", name="View All Notifications", exact=True).click()

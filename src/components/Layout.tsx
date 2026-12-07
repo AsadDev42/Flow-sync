@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, PanelLeftClose, PanelLeftOpen, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
+import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Sparkles, Grid3X3, House, ListTodo, Hash, FolderKanban, Timer } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -26,7 +26,6 @@ import ScreenRecorder from "./ScreenRecorder";
 import GlobalReminders from "./GlobalReminders";
 import GlobalAIAssistant from "./GlobalAIAssistant";
 
-const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
 const THEME_PREFERENCE = "flowsync.theme.preference";
 type ThemePreference = "workspace" | "light" | "dark";
 
@@ -71,12 +70,6 @@ export default function Layout() {
   useEffect(() => {
     if (!mobileNavOpen) setMobileWorkspaceSwitcherOpen(false);
   }, [mobileNavOpen]);
-  const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(() => {
-    try { return localStorage.getItem(SIDEBAR_PREFERENCE) === "true"; } catch { return false; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(SIDEBAR_PREFERENCE, String(desktopNavCollapsed)); } catch { /* In-memory preference still works. */ }
-  }, [desktopNavCollapsed]);
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
@@ -251,6 +244,7 @@ export default function Layout() {
 
   const sections = getWorkspaceSections(userRole);
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
+  const directArea = activeSection.id === "ai";
   const sectionIcons = { home: House, projects: FolderKanban, chat: Hash, planner: CalendarDays,
     files: FileText, time: Timer, ai: Sparkles, more: Grid3X3 };
 
@@ -323,23 +317,6 @@ export default function Layout() {
     </Dialog>
   );
 
-  const pageSidebarAction = desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar";
-  const renderPageSidebarToggle = (className: string) => (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={pageSidebarAction}
-      aria-expanded={!desktopNavCollapsed}
-      aria-controls="desktop-page-sidebar"
-      title={pageSidebarAction}
-      onClick={() => setDesktopNavCollapsed((collapsed) => !collapsed)}
-      className={`shrink-0 text-muted-foreground ${className}`}
-    >
-      {desktopNavCollapsed ? <PanelLeftOpen aria-hidden className="h-5 w-5" /> : <PanelLeftClose aria-hidden className="h-5 w-5" />}
-    </Button>
-  );
-
   const workspaceSwitcherLabel = `Switch workspace: ${activeWorkspace?.name || "FlowSync"}`;
   const renderWorkspaceIdentity = (compact: boolean, desktop: boolean) => <>
     {activeWorkspace?.logoUrl
@@ -378,15 +355,13 @@ export default function Layout() {
           trigger.current?.focus();
         }}
       >
-        <div className={`flex items-center ${compact ? "h-11 justify-center gap-0 px-1" : desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
+        <div className={`flex items-center ${compact ? (desktop ? "h-11 justify-center gap-0 px-1" : "h-11 px-2") : desktop ? "h-11 gap-1 px-2" : "h-11 gap-1 pl-2 pr-12"}`}>
           <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
             aria-expanded={open} aria-controls={optionId}
-            className={`min-w-0 gap-2 ${compact ? "size-7 p-0" : "h-[30px] max-w-[13rem] justify-start rounded-lg bg-neutral-100 px-2 dark:bg-white/10"}`}
+            className={`min-w-0 gap-2 ${compact ? "size-7 p-0" : "h-[30px] max-w-[15rem] justify-start rounded-lg bg-neutral-100 px-2 dark:bg-white/10"}`}
             onClick={() => setOpen(!open)}>
             {renderWorkspaceIdentity(compact, desktop)}
           </Button>
-          {desktop && renderPageSidebarToggle("h-8 w-8")}
-
         </div>
         <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
           <div className={`max-h-[min(44vh,20rem)] space-y-0.5 overflow-y-auto p-2 ${desktop ? "rounded-lg border border-border bg-popover shadow-lg" : "border-t border-border bg-muted/30"}`}>
@@ -418,6 +393,7 @@ export default function Layout() {
         const selected = id === activeSection.id;
         return (
           <Link key={id} to={href} aria-current={selected ? "location" : undefined}
+            onClick={!desktop && id === "ai" ? () => setMobileNavOpen(false) : undefined}
             className="workspace-shell-shortcut focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-300">
             <span className="workspace-shell-icon"><Icon aria-hidden /></span>
             <span>{title}</span>
@@ -444,8 +420,8 @@ export default function Layout() {
     </DropdownMenu>
   );
 
-  const renderNavigationSidebar = (desktop: boolean) => (
-    <div id={desktop ? "desktop-page-sidebar" : undefined} hidden={desktop && desktopNavCollapsed} className="workspace-shell-panel">
+  const renderNavigationSidebar = () => !directArea && (
+    <div className="workspace-shell-panel">
       <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
         <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
         {renderCreateMenu()}
@@ -534,7 +510,7 @@ export default function Layout() {
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="flex w-[min(320px,100vw)] flex-col gap-0 p-0" onEscapeKeyDown={(event) => {
+        <SheetContent side="left" className={`flex flex-col gap-0 p-0 ${directArea && !mobileWorkspaceSwitcherOpen ? "w-[94px]" : "w-[min(320px,100vw)]"}`} onEscapeKeyDown={(event) => {
           if (!mobileWorkspaceSwitcherOpen) return;
           event.preventDefault();
           setMobileWorkspaceSwitcherOpen(false);
@@ -542,10 +518,10 @@ export default function Layout() {
         }}>
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
-          {renderWorkspaceSwitcher(false)}
+          {renderWorkspaceSwitcher(false, directArea && !mobileWorkspaceSwitcherOpen)}
           <div className="workspace-shell-body">
             {renderSectionRail(false)}
-            {renderNavigationSidebar(false)}
+            {renderNavigationSidebar()}
           </div>
         </SheetContent>
       </Sheet>
@@ -555,12 +531,12 @@ export default function Layout() {
         id="desktop-workspace-sidebar"
         className="workspace-shell-desktop hidden h-full shrink-0 flex-col lg:flex"
         data-layout={(activeWorkspace.appearance?.sidebarLayout || "default").toLowerCase()}
-        data-collapsed={desktopNavCollapsed}
+        data-direct={directArea}
       >
-        {renderWorkspaceSwitcher(true, desktopNavCollapsed)}
+        {renderWorkspaceSwitcher(true, directArea)}
         <div className="workspace-shell-body">
           {renderSectionRail(true)}
-          {renderNavigationSidebar(true)}
+          {renderNavigationSidebar()}
         </div>
       </div>
 

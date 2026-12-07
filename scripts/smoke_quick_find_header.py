@@ -48,10 +48,6 @@ def check(page, base, width):
         print(f'{width}px {which}: trigger {bounds["searchWidth"]:.0f}px, header center offset {bounds["centerOffset"]:.1f}px', flush=True)
 
     assert_measurement("initial")
-    if width >= 1024:
-        page.get_by_role("button", name="Collapse sidebar", exact=True).click()
-        expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_be_visible()
-        assert_measurement("collapsed")
     trigger.focus()
     trigger.press("Space")
     dialog = page.get_by_role("dialog", name="Quick find")

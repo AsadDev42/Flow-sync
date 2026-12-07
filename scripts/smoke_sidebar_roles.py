@@ -79,15 +79,8 @@ def verify(page, base, width):
         print(f"{width}px {role}: 300-person sidebar order, scoped Inbox and real pay destination PASS", flush=True)
 
     if not mobile:
-        collapse = page.get_by_role("button", name="Collapse sidebar", exact=True)
-        collapse.focus()
-        collapse.press("Enter")
-        expect(sidebar()).to_be_hidden()
-        areas = page.locator("#desktop-section-shortcuts")
-        expect(areas.get_by_role("link", name="Projects", exact=True)).to_be_visible()
         page.reload()
-        expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_be_visible()
-        expect(areas.get_by_role("link", name="Home", exact=True)).to_be_visible()
+        expect(page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="More", exact=True)).to_have_attribute("aria-current", "location")
     assert not issues, issues
 
 

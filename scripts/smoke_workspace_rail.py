@@ -15,12 +15,9 @@ def verify(browser, base):
         page.set_default_timeout(7000)
         page.route("https://**/*", lambda route: route.abort())
         page.goto(base + "dashboard")
-        main = page.get_by_role("main")
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
-        close_nav = sidebar.get_by_role("button", name="Collapse sidebar", exact=True)
-        open_nav = sidebar.get_by_role("button", name="Expand sidebar", exact=True)
         expected = (
             ("Home", "dashboard", ["Inbox", "Dashboard"]),
             ("Projects", "projects", ["Projects", "Tasks", "Project board", "My tasks"]),
@@ -28,7 +25,6 @@ def verify(browser, base):
             ("Planner", "calendar", ["Calendar", "Reminders"]),
             ("Files", "files", ["Files", "Video Recording"]),
             ("Time", "time-tracker", ["Time Tracker", "Reports", "Leave"]),
-            ("AI", "ai", ["AI Assistant"]),
             ("More", "settings", ["Integrations", "Settings", "Payroll"]),
         )
 
@@ -37,7 +33,7 @@ def verify(browser, base):
             link.press("Enter")
             expect(page).to_have_url(base + path)
             expect(link).to_have_attribute("aria-current", "location")
-            expect(pages.get_by_role("link")).to_have_text(labels)
+            expect(pages.locator("a > span:first-of-type")).to_have_text(labels)
             expect(pages.get_by_role("heading")).to_have_count(0)
             expect(pages.locator("[aria-current=page]")).to_have_count(1)
 
@@ -57,11 +53,22 @@ def verify(browser, base):
         assert sidebar.get_by_role("button", name=re.compile("Switch workspace:")).bounding_box()["y"] < rail.bounding_box()["y"]
         assert rail.bounding_box()["width"] == 58
         assert rail.locator(".workspace-shell-icon").first.bounding_box()["width"] == 38
-        assert sidebar.locator("#desktop-page-sidebar").bounding_box()["width"] == 342
+        assert sidebar.locator(".workspace-shell-panel").bounding_box()["width"] == 342
         for title, path, labels in expected:
             verify_menu(rail, nav, title, path, labels)
+        expect(sidebar.get_by_role("button", name=re.compile("sidebar|section shortcuts", re.I))).to_have_count(0)
+        rail.get_by_role("link", name="AI", exact=True).click()
+        expect(page).to_have_url(base + "ai")
+        expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+        expect(nav).to_have_count(0)
+        expect(sidebar).to_have_css("width", "66px")
+        page.reload()
+        expect(nav).to_have_count(0)
+        rail.get_by_role("link", name="More", exact=True).click()
+        expect(nav.get_by_role("link", name="Settings", exact=True)).to_be_visible()
         page.go_back()
         expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+        expect(nav).to_have_count(0)
         rail.get_by_role("link", name="Home", exact=True).click()
         sidebar.get_by_role("button", name="Create in workspace").click()
         page.get_by_role("menuitem", name="New task", exact=True).click()
@@ -69,22 +76,6 @@ def verify(browser, base):
         expect(page.get_by_role("dialog", name="Create New Task")).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.get_by_role("dialog", name="Create New Task")).to_be_hidden()
-        expect(close_nav).to_have_attribute("aria-controls", "desktop-page-sidebar")
-        full_width = main.bounding_box()["width"]
-        close_nav.press("Enter")
-        expect(open_nav).to_be_focused()
-        expect(nav).to_be_hidden()
-        expect(rail).to_be_visible()
-        page.wait_for_function("w => document.querySelector('main').getBoundingClientRect().width === w", arg=full_width + 342)
-        verify_switcher(sidebar)
-        page.reload()
-        expect(open_nav).to_be_visible()
-        expect(rail).to_be_visible()
-        expect(nav).to_be_hidden()
-        open_nav.press("Space")
-        expect(close_nav).to_be_focused()
-        expect(nav).to_be_visible()
-
         page.goto(base + "projects")
         expect(nav.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "page")
         for width in (320, 390):
@@ -105,6 +96,16 @@ def verify(browser, base):
             expect(drawer).to_be_hidden()
             expect(trigger).to_be_focused()
             assert page.url.endswith("/notifications")
+            trigger.click()
+            drawer_rail.get_by_role("link", name="AI", exact=True).click()
+            expect(page).to_have_url(base + "ai")
+            expect(drawer).to_be_hidden()
+            trigger.click()
+            expect(drawer_rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
+            expect(drawer_nav).to_have_count(0)
+            drawer_rail.get_by_role("link", name="Projects", exact=True).click()
+            drawer_nav.get_by_role("link", name="Projects", exact=True).click()
+            expect(drawer).to_be_hidden()
 
         trigger.click()
         drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
@@ -149,7 +150,7 @@ def verify(browser, base):
                 rail.get_by_role("link", name="More", exact=True).click()
                 pay_link = "Payroll" if role in ("Admin", "Super Admin", "Owner") else "My payslips"
                 expect(nav.get_by_role("link", name=pay_link, exact=True)).to_have_attribute("href", re.compile(r"/payroll$"))
-        print("Desktop and 320/390px: workspace-first switcher, keyboard and rail collapse persistence, 8 distinct menus, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
+        print("Desktop and 320/390px: workspace-first switcher, keyboard, 7 distinct menus and direct AI, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
 
 
 if __name__ == "__main__":
