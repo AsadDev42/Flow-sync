@@ -6,6 +6,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
+from smoke_theme_toggle import set_theme
 
 
 def exercise(browser, base):
@@ -20,10 +21,9 @@ def exercise(browser, base):
                     page.goto(base + "time-tracker")
                     expect(page.get_by_role("heading", level=1, name="Time Tracker", exact=True)).to_be_visible()
 
-                    dark = page.locator("html").evaluate("(node) => node.classList.contains('dark')")
-                    if dark != (theme == "dark"):
-                        page.get_by_role("button", name=f"Switch to {theme} theme", exact=True).click()
-                    assert page.locator("html").evaluate("(node) => node.classList.contains('dark')") == (theme == "dark")
+                    # Layout updates the theme in a React effect. Wait for the
+                    # real DOM theme before asserting the animation styles.
+                    set_theme(page, theme)
 
                     def check_motion(locator, name, duration):
                         expect(locator).to_be_visible()
