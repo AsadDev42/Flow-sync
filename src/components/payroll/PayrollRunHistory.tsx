@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode, type Ref } from "react";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -33,8 +33,10 @@ function HistoryFilter({ label, value, onChange, children }: {
   );
 }
 
-export default function PayrollRunHistory({ runs, onCreate, onOpen }: {
-  runs: readonly PayrollRun[]; onCreate: () => void; onOpen: (run: PayrollRun) => void;
+export default function PayrollRunHistory({ runs, onCreate, onOpen, headingRef }: {
+  runs: readonly PayrollRun[]; onCreate: () => void;
+  onOpen: (run: PayrollRun, trigger: HTMLButtonElement) => void;
+  headingRef: Ref<HTMLHeadingElement>;
 }) {
   const [filters, setFilters] = useState(emptyRunFilters);
   const [page, setPage] = useState(1);
@@ -58,7 +60,7 @@ export default function PayrollRunHistory({ runs, onCreate, onOpen }: {
     <section className="space-y-4" aria-label="Payroll run history">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-foreground">Payroll run history</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="scroll-m-4 text-lg font-semibold text-foreground focus:outline-none">Payroll run history</h2>
           <p className="mt-1 text-sm text-muted-foreground">Open a month to review payment records, run history and payslips.</p>
         </div>
         <Button size="sm" className="rounded-full" onClick={onCreate}>
@@ -108,7 +110,7 @@ export default function PayrollRunHistory({ runs, onCreate, onOpen }: {
                 <li key={run.id}>
                   <button
                     type="button"
-                    onClick={() => onOpen(run)}
+                    onClick={(event) => onOpen(run, event.currentTarget)}
                     className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-4 text-left text-card-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:gap-3"
                   >
                     <span className="min-w-0 basis-full sm:flex-1">

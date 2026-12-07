@@ -141,6 +141,10 @@ function WorkspaceSettings() {
   const [inviteShare, setInviteShare] = useState<{ email: string; link: string } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const inviteShareRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (inviteOpen && inviteShare) inviteShareRef.current?.focus();
+  }, [inviteOpen, inviteShare]);
   const isDemoInvite = backendMode === "local" || isPagesDemo;
   const [memberToDelete, setMemberToDelete] = useState<any>(null);
   const [transferTarget, setTransferTarget] = useState<TeamMember | null>(null);
@@ -859,7 +863,7 @@ function WorkspaceSettings() {
                 <DialogTrigger asChild>
                   <Button disabled={!isAdmin} className="bg-primary hover:bg-primary/90 text-primary-foreground">Invite Member</Button>
                 </DialogTrigger>
-                <DialogContent>
+                <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto overscroll-contain rounded-lg sm:w-full">
                   <DialogHeader>
                     <DialogTitle>{inviteShare ? "Invite link ready" : "Invite Team Member"}</DialogTitle>
                     <DialogDescription>

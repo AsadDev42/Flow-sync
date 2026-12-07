@@ -622,7 +622,11 @@ export default function Messages() {
 
   // Header entry points may navigate from one DM directly to another.
   useEffect(() => {
-    if (!linkedChatId || !activeWorkspace?.id) return;
+    if (!linkedChatId) {
+      setShowConversation(false);
+      return;
+    }
+    if (!activeWorkspace?.id) return;
     const linked = dms.find((dm) => dm.id === linkedChatId && dm.workspace_id === activeWorkspace.id && !dm.is_archived);
     if (linked && openConversation(linked) && linkedMessageId) {
       setActiveTab("chat");

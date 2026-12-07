@@ -6,7 +6,7 @@ import { notificationDestination } from "@/components/notifications/notification
 import RoleGuideDialog from "@/components/RoleGuideDialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
-import { lazy, Suspense, useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, PanelLeftClose, PanelLeftOpen, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -88,7 +88,11 @@ export default function Layout() {
   const [workloadDemoOpen, setWorkloadDemoOpen] = useState(false);
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
-  const [newWorkspaceColor, setNewWorkspaceColor] = useState("bg-primary");
+  const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false);
+  const [createWorkspaceError, setCreateWorkspaceError] = useState("");
+  const [workspaceStatus, setWorkspaceStatus] = useState("");
+  const workspaceCreatePending = useRef(false);
+  const emptyWorkspaceTrigger = useRef<HTMLButtonElement>(null);
 
   const [notificationMenuOpen, setNotificationMenuOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -310,32 +314,72 @@ export default function Layout() {
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
-    toast({
-      title: "Workspace Switched",
-      description: `You are now viewing ${ws.name}`,
-    });
+    setWorkspaceStatus(`Now viewing ${ws.name}.`);
   };
 
-  const handleCreateWorkspace = async () => {
-    if (!newWorkspaceName) return;
+  const handleCreateWorkspace = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = newWorkspaceName.trim();
+    if (!name || workspaceCreatePending.current) return;
+    workspaceCreatePending.current = true;
+    setIsCreatingWorkspace(true);
+    setCreateWorkspaceError("");
     try {
-      await addWorkspace({
-        name: newWorkspaceName,
-      });
+      await addWorkspace({ name });
       setIsCreateWorkspaceOpen(false);
       setNewWorkspaceName("");
-      toast({
-        title: "Workspace Created",
-        description: `${newWorkspaceName} has been created successfully.`,
-      });
-    } catch (e: any) {
-      toast({
-        variant: "destructive",
-        title: "Failed to Create Workspace",
-        description: e.message || "An unexpected error occurred.",
-      });
+      setWorkspaceStatus(`Workspace ${name} created and selected.`);
+    } catch {
+      setCreateWorkspaceError("Couldn’t create the workspace. Try again.");
+    } finally {
+      workspaceCreatePending.current = false;
+      setIsCreatingWorkspace(false);
     }
   };
+
+  const renderWorkspaceCreateDialog = () => (
+    <Dialog open={isCreateWorkspaceOpen} onOpenChange={(open) => {
+      if (!open && workspaceCreatePending.current) return;
+      if (!open) setCreateWorkspaceError("");
+      setIsCreateWorkspaceOpen(open);
+    }}>
+      <DialogContent className="sm:max-w-[425px]" onCloseAutoFocus={(event) => {
+        const source = workspaceDialogSource.current;
+        workspaceDialogSource.current = null;
+        const trigger = source === "mobile" ? mobileNavTrigger.current :
+          source === "desktop" ? desktopWorkspaceTrigger.current : emptyWorkspaceTrigger.current;
+        if (!trigger) return;
+        event.preventDefault();
+        trigger.focus();
+      }}>
+        <DialogHeader>
+          <DialogTitle>Create Workspace</DialogTitle>
+          <DialogDescription>Create a separate place for your team's work.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleCreateWorkspace}>
+          <div className="grid gap-2 py-4">
+            <Label htmlFor="new-workspace-name">Workspace Name</Label>
+            <Input id="new-workspace-name" placeholder="e.g. Acme Corp" value={newWorkspaceName}
+              readOnly={isCreatingWorkspace}
+              onChange={(event) => {
+                setNewWorkspaceName(event.target.value);
+                if (createWorkspaceError) setCreateWorkspaceError("");
+              }} />
+            {createWorkspaceError && <p role="alert" className="text-sm text-destructive">{createWorkspaceError}</p>}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={isCreatingWorkspace} onClick={() => {
+              setCreateWorkspaceError("");
+              setIsCreateWorkspaceOpen(false);
+            }}>Cancel</Button>
+            <Button type="submit" disabled={isCreatingWorkspace || !newWorkspaceName.trim()}>
+              {isCreatingWorkspace ? "Creating workspace…" : "Create Workspace"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 
   const pageSidebarAction = desktopNavCollapsed ? "Expand sidebar" : "Collapse sidebar";
   const renderPageSidebarToggle = (className: string) => (
@@ -493,38 +537,16 @@ export default function Layout() {
         <div className="text-center space-y-4">
           <h2 className="text-2xl font-bold">No Workspaces Found</h2>
           <p className="text-muted-foreground">Please create a workspace to continue.</p>
-          <Button onClick={() => setIsCreateWorkspaceOpen(true)}>Create Workspace</Button>
+          <Button ref={emptyWorkspaceTrigger} onClick={() => setIsCreateWorkspaceOpen(true)}>Create Workspace</Button>
         </div>
-        <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
-          <DialogContent className="sm:max-w-[425px]">
-            <DialogHeader>
-              <DialogTitle>Create Workspace</DialogTitle>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="name">Workspace Name</Label>
-                <Input 
-                  id="name" 
-                  placeholder="e.g. Acme Corp" 
-                  value={newWorkspaceName}
-                  onChange={(e) => {
-                    setNewWorkspaceName(e.target.value);
-                  }}
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
-              <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {renderWorkspaceCreateDialog()}
       </div>
     );
   }
 
   return (
     <div className="flex h-dvh overflow-hidden w-full bg-background">
+      <div className="sr-only" role="status">{workspaceStatus}</div>
       <a
         href="#workspace-main-content"
         onClick={(event) => {
@@ -572,28 +594,7 @@ export default function Layout() {
         </div>
       </div>
 
-      <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
-        <DialogContent className="sm:max-w-[425px]" onCloseAutoFocus={(event) => {
-          if (!workspaceDialogSource.current) return;
-          event.preventDefault();
-          const trigger = workspaceDialogSource.current === "mobile" ? mobileNavTrigger : desktopWorkspaceTrigger;
-          workspaceDialogSource.current = null;
-          trigger.current?.focus();
-        }}>
-          <DialogHeader>
-            <DialogTitle>Create Workspace</DialogTitle>
-            <DialogDescription>Create a separate place for your team's work.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-2 py-4">
-            <Label htmlFor="new-workspace-name">Workspace Name</Label>
-            <Input id="new-workspace-name" placeholder="e.g. Acme Corp" value={newWorkspaceName} onChange={(event) => setNewWorkspaceName(event.target.value)} />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {renderWorkspaceCreateDialog()}
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">
