@@ -63,43 +63,43 @@
   }
 
   .dark {
-    /* M3 dark scheme derived from the same indigo seed (not the reviewed default) */
-    --background: 252 11.6% 8.4%;
-    --foreground: 312 9.1% 89.2%;
+    /* Dark-only graphite and FlowSync ribbon violet palette. The light theme and logo stay independent. */
+    --background: 0.000 0.000% 9.804%;
+    --foreground: 0.000 0.000% 94.902%;
 
-    --card: 252 11.6% 8.4%;
-    --card-foreground: 312 9.1% 89.2%;
+    --card: 0.000 0.000% 13.333%;
+    --card-foreground: 0.000 0.000% 94.902%;
 
-    --popover: 252 11.6% 8.4%;
-    --popover-foreground: 312 9.1% 89.2%;
+    --popover: 0.000 0.000% 15.294%;
+    --popover-foreground: 0.000 0.000% 94.902%;
 
-    --primary: 245 100% 88%;
-    --primary-foreground: 244 47.1% 20%;
+    --primary: 247.129 100.000% 80.196%;
+    --primary-foreground: 0.000 0.000% 9.804%;
 
-    --secondary: 249 13.4% 30.8%;
-    --secondary-foreground: 248 26.1% 82%;
+    --secondary: 0.000 0.000% 19.608%;
+    --secondary-foreground: 0.000 0.000% 93.333%;
 
-    --muted: 249 13.4% 30.8%;
-    --muted-foreground: 270 11.3% 79.2%;
+    --muted: 0.000 0.000% 17.255%;
+    --muted-foreground: 0.000 0.000% 73.725%;
 
-    --accent: 249 13.4% 30.8%;
-    --accent-foreground: 248 26.1% 82%;
+    --accent: 0.000 0.000% 19.608%;
+    --accent-foreground: 0.000 0.000% 93.333%;
 
     --destructive: 356 100% 28.8%;
     --destructive-foreground: 6 100% 83.5%;
 
-    --border: 264 6.8% 29%;
-    --input: 264 6.8% 29%;
-    --ring: 245 100% 88%;
+    --border: 0.000 0.000% 23.922%;
+    --input: 0.000 0.000% 44.314%;
+    --ring: 247.129 100.000% 80.196%;
 
-    --sidebar-background: 252 11.6% 8.4%;
-    --sidebar-foreground: 312 9.1% 89.2%;
-    --sidebar-primary: 245 100% 88%;
-    --sidebar-primary-foreground: 244 47.1% 20%;
-    --sidebar-accent: 249 13.4% 30.8%;
-    --sidebar-accent-foreground: 248 26.1% 82%;
-    --sidebar-border: 264 6.8% 29%;
-    --sidebar-ring: 245 100% 88%;
+    --sidebar-background: 0.000 0.000% 12.549%;
+    --sidebar-foreground: 0.000 0.000% 94.902%;
+    --sidebar-primary: 247.129 100.000% 80.196%;
+    --sidebar-primary-foreground: 0.000 0.000% 9.804%;
+    --sidebar-accent: 0.000 0.000% 19.608%;
+    --sidebar-accent-foreground: 0.000 0.000% 93.333%;
+    --sidebar-border: 0.000 0.000% 23.922%;
+    --sidebar-ring: 247.129 100.000% 80.196%;
   }
 }
 

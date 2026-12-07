@@ -43,7 +43,7 @@
   --panel-active: #fff;
   --panel-fill: rgb(255 255 255 / 11%);
   --panel-focus: #e2e2e2;
-  background: radial-gradient(ellipse at 88% 0%, #393939 0%, transparent 66%), #202020;
+  background: radial-gradient(ellipse at 88% 0%, #323232 0%, transparent 66%), #1c1c1c;
 }
 
 .workspace-shell-rail {
@@ -63,6 +63,11 @@
   backdrop-filter: blur(16px);
 }
 
+.dark .workspace-shell-rail {
+  border-color: #414141;
+  background: linear-gradient(162deg, rgb(255 255 255 / 7%), transparent 67%), rgb(9 9 9 / 97%);
+}
+
 .workspace-shell-rail-brand {
   display: grid;
   flex: none;
@@ -75,8 +80,9 @@
   flex: 1 0 auto;
   min-height: 0;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 3px;
+  padding-top: 6px;
 }
 
 .workspace-shell-shortcut {
@@ -135,6 +141,8 @@
   backdrop-filter: blur(18px);
 }
 
+.workspace-shell-panel-bottom { border-color: var(--panel-edge); }
+
 .workspace-shell-row {
   display: flex;
   align-items: center;
@@ -153,6 +161,11 @@
 }
 
 .workspace-shell-row[aria-current] { font-weight: 600; }
+
+.dark .workspace-shell-row[aria-current] {
+  background: linear-gradient(90deg, hsl(var(--primary) / 12%), var(--panel-fill) 74%);
+  box-shadow: inset 2px 0 0 hsl(var(--primary));
+}
 
 .workspace-shell-panel .workspace-shell-create,
 .workspace-shell-panel .workspace-shell-badge {

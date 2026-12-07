@@ -891,7 +891,7 @@ export default function Channels() {
                             className="h-8 text-sm"
                           />
                         </div>
-                        <Button onClick={handleCreateChannel} className="w-full h-8 text-xs bg-primary text-white">Create</Button>
+                        <Button onClick={handleCreateChannel} className="w-full h-8 text-xs bg-primary text-white dark:text-primary-foreground">Create</Button>
                       </div>
                     </PopoverContent>
                   </Popover>
@@ -1272,7 +1272,7 @@ export default function Channels() {
               <div className="flex-1 p-6 overflow-y-auto bg-background">
                 <div className="flex items-center justify-between mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Workspace tasks</h3>
-                  <Button asChild className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
+                  <Button asChild className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Link to="/tasks?new=1"><Plus className="w-4 h-4 mr-2" /> Create Task</Link></Button>
                 </div>
                 {workspaceTasks.length === 0 ? (
                   <div className="p-12 text-center text-muted-foreground border border-dashed border-border/50 rounded-2xl">No tasks in this workspace yet.</div>
@@ -1294,7 +1294,7 @@ export default function Channels() {
               <div className="flex-1 p-6 overflow-y-auto bg-background">
                 <div className="flex items-center justify-between mb-6">
                   <h3 className="text-lg font-[700] text-foreground">Shared Files</h3>
-                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
+                  <Button onClick={() => fileInputRef.current?.click()} className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground rounded-xl shadow-sm"><Plus className="w-4 h-4 mr-2" /> Attach to message</Button>
                 </div>
                 {(() => {
                   const files = messages.flatMap((m: any) => (m.attachments || []).map((a: any) => ({ ...a, from: m.user, time: m.time })));

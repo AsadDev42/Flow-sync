@@ -294,7 +294,7 @@ export default function Onboarding() {
           {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="flex items-center flex-1 last:flex-none">
               <div className={`w-10 h-10 shrink-0 rounded-full flex items-center justify-center font-bold text-sm transition-colors ${
-                step >= i ? "bg-primary text-white shadow-lg shadow-primary/20" : "bg-white/5 text-muted-foreground border border-white/10"
+                step >= i ? "bg-primary text-white dark:text-primary-foreground shadow-lg shadow-primary/20" : "bg-white/5 text-muted-foreground border border-white/10"
               }`}>
                 {i}
               </div>
@@ -460,7 +460,7 @@ export default function Onboarding() {
             <Button variant="ghost" onClick={() => step > 1 ? setStep(step - 1) : null} className={step === 1 ? "invisible" : ""} disabled={loading}>Back</Button>
             <div className="flex gap-4">
               {step > 1 && <Button variant="ghost" onClick={nextStep} disabled={loading}>Skip</Button>}
-              <Button onClick={nextStep} disabled={loading || (step === 1 && !workspaceData.name.trim())} className="bg-primary hover:bg-primary/90 text-white px-8">
+              <Button onClick={nextStep} disabled={loading || (step === 1 && !workspaceData.name.trim())} className="bg-primary hover:bg-primary/90 text-white dark:text-primary-foreground px-8">
                 {loading ? "Saving..." : (step === 5 ? "Complete Setup" : "Continue")}
               </Button>
             </div>

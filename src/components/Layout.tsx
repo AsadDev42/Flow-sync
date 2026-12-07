@@ -438,42 +438,54 @@ export default function Layout() {
     </DropdownMenu>
   );
 
-  const renderNavigationSidebar = () => (
-    <div className="workspace-shell-panel">
-      <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
-        <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
-        {renderCreateMenu()}
-      </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <nav aria-label="Workspace pages" className="px-2.5 pb-2">
-          {activeSection.items.map((item) => {
-            const [path, search] = item.href.split("?");
-            const params = new URLSearchParams(location.search);
-            const queryMatches = search
-              ? [...new URLSearchParams(search)].every(([key, value]) => params.get(key) === value)
-              : !(path === "/tasks" && params.get("scope") === "mine")
-                && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
-            const exactPath = location.pathname === path;
-            const isActive = queryMatches && (exactPath || (path === "/projects" && location.pathname.startsWith("/projects/")));
-            return (
-              <Link key={item.href} to={item.href} aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  if (path === "/projects") setSelectedProjectId(null);
-                }}
-                className="workspace-shell-row">
-                <item.icon aria-hidden className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                {path === "/reminders" && remindersCount > 0 && (
-                  <Badge variant="secondary" className="workspace-shell-badge min-w-5 px-1.5 py-0 text-xs">{remindersCount}</Badge>
-                )}
-              </Link>
-            );
-          })}
+  const renderNavigationRow = (item: (typeof activeSection.items)[number]) => {
+    const [path, search] = item.href.split("?");
+    const params = new URLSearchParams(location.search);
+    const queryMatches = search
+      ? [...new URLSearchParams(search)].every(([key, value]) => params.get(key) === value)
+      : !(path === "/tasks" && params.get("scope") === "mine")
+        && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
+    const exactPath = location.pathname === path;
+    const isActive = queryMatches && (exactPath || (path === "/projects" && location.pathname.startsWith("/projects/")));
+    return (
+      <Link key={item.href} to={item.href} aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
+        onClick={() => {
+          setMobileNavOpen(false);
+          if (path === "/projects") setSelectedProjectId(null);
+        }}
+        className="workspace-shell-row">
+        <item.icon aria-hidden className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        {path === "/reminders" && remindersCount > 0 && (
+          <Badge variant="secondary" className="workspace-shell-badge min-w-5 px-1.5 py-0 text-xs">{remindersCount}</Badge>
+        )}
+      </Link>
+    );
+  };
+
+  const renderNavigationSidebar = () => {
+    const assistant = activeSection.items.find((item) => item.href === "/ai");
+    return (
+      <div className="workspace-shell-panel">
+        <div className="flex min-h-[49px] shrink-0 items-center justify-between gap-2 px-3.5">
+          <h2 className="truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
+          {renderCreateMenu()}
+        </div>
+        <nav aria-label="Workspace pages" className="flex min-h-0 flex-1 flex-col">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="px-2.5 pb-2">
+              {activeSection.items.filter((item) => item !== assistant).map(renderNavigationRow)}
+            </div>
+          </ScrollArea>
+          {assistant && (
+            <div className="workspace-shell-panel-bottom shrink-0 border-t px-2.5 py-2">
+              {renderNavigationRow(assistant)}
+            </div>
+          )}
         </nav>
-      </ScrollArea>
-    </div>
-  );
+      </div>
+    );
+  };
 
   if (isLoadingWorkspaces) {
     return (
