@@ -632,7 +632,7 @@ export default function Layout() {
           <div className="min-w-0 justify-self-center md:col-start-2 md:row-start-1 md:w-full">
             <WorkspaceQuickFind />
           </div>
-          <div className="flex items-center justify-end gap-0.5 justify-self-end sm:gap-2 md:col-start-3 md:row-start-1">
+          <div className="flex items-center justify-end gap-0.5 justify-self-end sm:gap-2 md:col-start-3 md:row-start-1 lg:gap-0.5 xl:gap-2">
           <GlobalReminders />
           <GlobalAIAssistant />
           
