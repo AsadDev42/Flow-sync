@@ -44,14 +44,15 @@ export interface KanbanCardProps {
   isDragging?: boolean;
 }
 
+// The destructive token is a filled-control color, not readable warning text on a dark card.
+const boardWarningText = "text-red-700 dark:text-red-300";
+
 function priorityClasses(priority: string) {
   switch (priority) {
     case "Urgent":
-      return "text-destructive bg-destructive/10";
+      return `${boardWarningText} bg-red-100 dark:bg-red-950/70`;
     case "High":
-      // Same priority mapping as the Tasks page priorityChipClass (Phase 4b sweep):
-      // High sits in the destructive family, one step lighter than Urgent.
-      return "text-destructive bg-destructive/5";
+      return `${boardWarningText} bg-red-50 dark:bg-red-950/35`;
     case "Medium":
       return "bg-secondary text-secondary-foreground";
     default:
@@ -172,7 +173,7 @@ export default function KanbanCard({
       )}
 
       <div className="flex items-center justify-between pt-3 border-t border-border/50">
-        <div className={cn("flex items-center gap-1 text-xs font-medium", overdue ? "text-destructive" : "text-muted-foreground")}>
+        <div className={cn("flex items-center gap-1 text-xs font-medium", overdue ? boardWarningText : "text-muted-foreground")}>
           {task.due_date ? (
             <>
               <Calendar className="w-3.5 h-3.5" />

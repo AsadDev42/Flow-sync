@@ -14,6 +14,8 @@ from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_workspace_rail import verify as workspace_rail
 from smoke_task_detail_height import verify as task_detail_height
+from smoke_task_grid_click import verify as task_grid_click
+from smoke_kanban_warning_contrast import exercise as kanban_warning_contrast
 from smoke_settings_layout import verify as settings_layout
 from smoke_settings_general_polish import verify as settings_general
 from smoke_settings_people_polish import verify as settings_people
@@ -74,6 +76,7 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_rail(browser, base)
+                kanban_warning_contrast(browser, base)
                 for width, height in ((904, 1254), (390, 750)):
                     with browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce") as sheet_context:
                         task_detail_height(sheet_context.new_page(), base, width, height)
@@ -87,6 +90,7 @@ def main():
                     with browser.new_context(viewport={"width": width, "height": 850}, timezone_id="UTC", reduced_motion="reduce") as report_context:
                         reports_date_range(report_context.new_page(), base, width)
                     quick_task_create(browser, base, width)
+                    task_grid_click(browser, base, width)
                     project_task_create(browser, base, width)
                     if width == 390:
                         starter_project(browser, base, width)

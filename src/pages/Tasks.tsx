@@ -736,24 +736,27 @@ export default function Tasks() {
               {filteredTasks.slice(0, visibleTaskLimit).map((task, i) => (
                 <motion.div
                   key={task.id}
+                  data-task-card={gridView ? task.id : undefined}
                   initial={reduceMotion ? false : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={reduceMotion ? { opacity: 1 } : { opacity: 0, y: -3 }}
                   transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 34, delay: Math.min(i * 0.018, 0.09) }}
-                  className={gridView ? "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 min-w-0 p-4 items-start rounded-xl border border-border bg-card transition-colors hover:bg-muted/30" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-3 py-2 items-start transition-colors hover:bg-muted/30 sm:gap-x-3 sm:p-4 xl:grid-cols-12 xl:items-center"}
+                  className={gridView ? "relative isolate grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 min-w-0 p-4 items-start rounded-xl border border-border bg-card transition-colors hover:bg-muted/30" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-3 py-2 items-start transition-colors hover:bg-muted/30 sm:gap-x-3 sm:p-4 xl:grid-cols-12 xl:items-center"}
                 >
                   <div className={gridView ? "col-start-1 row-start-1 min-w-0 flex items-start gap-2" : "col-start-1 row-start-1 min-w-0 flex items-center gap-2 xl:col-span-4 xl:col-start-auto xl:row-start-auto"}>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className={`h-8 w-8 rounded-lg border shrink-0 ${task.status === "Done" ? "bg-accent border-accent text-accent-foreground" : "border-border text-muted-foreground hover:border-accent hover:text-accent"}`}
+                      className={`h-8 w-8 rounded-lg border shrink-0 ${gridView ? "relative z-20" : ""} ${task.status === "Done" ? "bg-accent border-accent text-accent-foreground" : "border-border text-muted-foreground hover:border-accent hover:text-accent"}`}
                       onClick={(e) => handleToggleDone(task, e)}
                       aria-label={task.status === "Done" ? "Mark task as To Do" : "Mark task as Done"}
                     >
                       <CheckSquare className="w-3 h-3" />
                     </Button>
                     <div className="min-w-0">
-                      <button type="button" onClick={() => openTask(task)} className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
+                      {/* Stretch the existing named button over the grid card without nesting its other actions. */}
+                      <button type="button" onClick={() => openTask(task)}
+                        className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none ${gridView ? "cursor-pointer after:absolute after:inset-0 after:z-10 after:rounded-xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring" : "focus-visible:ring-2 focus-visible:ring-ring"} ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
                         {task.title}
                       </button>
                       <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -793,7 +796,7 @@ export default function Tasks() {
                   <div className={gridView ? "col-start-2 row-start-1 flex justify-end" : "col-start-2 row-start-1 flex justify-end gap-1 xl:col-span-1 xl:col-start-auto xl:row-start-auto"}>
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label={`Actions for ${task.title}`} onClick={(e) => e.stopPropagation()}>
+                        <Button variant="ghost" size="icon" className={`h-9 w-9 text-muted-foreground hover:text-foreground ${gridView ? "relative z-20" : ""}`} aria-label={`Actions for ${task.title}`} onClick={(e) => e.stopPropagation()}>
                           <MoreHorizontal className="w-4 h-4" />
                         </Button>
                       </DropdownMenuTrigger>
