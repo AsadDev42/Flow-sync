@@ -6,7 +6,7 @@ import {
 import type { UserRole } from "@/contexts/WorkspaceContext";
 
 type Item = { title: string; href: string; icon: LucideIcon };
-type Group = { title: string; items: Item[] };
+type Group = { id: string; title: string; items: Item[] };
 const items = {
   home: { title: "Home", href: "/dashboard", icon: LayoutDashboard },
   projects: { title: "Projects", href: "/projects", icon: FolderKanban },
@@ -34,22 +34,21 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
   // Guests already have their own Notifications via the header. Do not add a
   // Dashboard shortcut for them; retain the former shared sidebar scope.
   if (role === "Client") return [
-    { title: "Shared work", items: [items.projects, items.board] },
-    { title: "Chat", items: [items.messages] },
-    { title: "Schedule", items: [items.calendar] },
-    { title: "Knowledge", items: [items.files] },
+    { id: "work", title: "Shared work", items: [items.projects, items.board] },
+    { id: "chat", title: "Chat", items: [items.messages] },
+    { id: "plan", title: "Plan", items: [items.calendar] },
+    { id: "resources", title: "Resources", items: [items.files] },
   ];
   const admin = role === "Super Admin" || role === "Owner" || role === "Admin";
   return [
-    { title: "Start", items: [items.home] },
-    { title: role === "Member" ? "My work" : "Team work", items: role === "Member"
+    { id: "home", title: "Home", items: [items.home] },
+    { id: "work", title: role === "Member" ? "My work" : "Work", items: role === "Member"
       ? [items.myTasks, items.projects, items.board]
       : [items.projects, items.tasks, items.board] },
-    { title: "Chat", items: [items.channels, items.messages] },
-    { title: "Schedule", items: [items.calendar, items.reminders] },
-    { title: "Knowledge and tools", items: [items.files, items.recording, items.assistant] },
-    { title: "Time and reports", items: [items.time, items.reports] },
-    { title: "People and pay", items: [items.leave, admin ? items.payroll : items.myPayslips] },
-    { title: "Workspace setup", items: [items.integrations, items.settings] },
+    { id: "chat", title: "Chat", items: [items.channels, items.messages] },
+    { id: "plan", title: "Plan", items: [items.calendar, items.reminders] },
+    { id: "resources", title: "Resources", items: [items.files, items.recording, items.assistant] },
+    { id: "operations", title: "Operations", items: [items.time, items.reports, items.leave, admin ? items.payroll : items.myPayslips] },
+    { id: "settings", title: "Workspace setup", items: [items.integrations, items.settings] },
   ];
 }

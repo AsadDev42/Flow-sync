@@ -22,6 +22,8 @@ interface ManualEntryDialogProps {
   onOpenChange: (open: boolean) => void;
   entry?: TimeEntry | null;
   initialDate: string;
+  initialTaskId?: string;
+  initialProjectId?: string;
   tasks: Task[];
   projects: Project[];
   onSave: (data: ManualEntryData) => void | Promise<void>;
@@ -36,7 +38,7 @@ function localTimeValue(iso: string): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-export default function ManualEntryDialog({ open, onOpenChange, entry, initialDate, tasks, projects, onSave }: ManualEntryDialogProps) {
+export default function ManualEntryDialog({ open, onOpenChange, entry, initialDate, initialTaskId, initialProjectId, tasks, projects, onSave }: ManualEntryDialogProps) {
   const isEdit = !!entry;
   const [date, setDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -70,10 +72,10 @@ export default function ManualEntryDialog({ open, onOpenChange, entry, initialDa
       setStartTime(initialDate === today ? localTimeValue(previousHour.toISOString()) : "09:00");
       setEndTime(initialDate === today ? localTimeValue(now.toISOString()) : "10:00");
       setDescription("");
-      setTaskId(NONE);
-      setProjectId(NONE);
+      setTaskId(initialTaskId ?? NONE);
+      setProjectId(initialProjectId ?? NONE);
     }
-  }, [open, entry, initialDate]);
+  }, [open, entry, initialDate, initialTaskId, initialProjectId]);
 
   const handleSave = async () => {
     if (!date || !endDate || !startTime || !endTime) {

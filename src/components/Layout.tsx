@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, PanelLeftClose, PanelLeftOpen, ChevronsLeft, ChevronsRight } from "lucide-react";
+import { Database, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, PanelLeftClose, PanelLeftOpen, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -16,10 +16,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useToast } from "@/hooks/use-toast";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import ScreenRecorder from "./ScreenRecorder";
@@ -28,6 +28,7 @@ import GlobalAIAssistant from "./GlobalAIAssistant";
 
 const SIDEBAR_PREFERENCE = "flowsync.sidebar.collapsed";
 const WORKSPACE_RAIL_PREFERENCE = "flowsync.workspaceRail.collapsed";
+const SECTION_RAIL_WIDTH = 48;
 const THEME_PREFERENCE = "flowsync.theme.preference";
 type ThemePreference = "workspace" | "light" | "dark";
 
@@ -63,6 +64,15 @@ export default function Layout() {
   const { toast } = useToast();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileWorkspaceSwitcherOpen, setMobileWorkspaceSwitcherOpen] = useState(false);
+  const [desktopWorkspaceSwitcherOpen, setDesktopWorkspaceSwitcherOpen] = useState(false);
+  const mobileWorkspaceTrigger = useRef<HTMLButtonElement>(null);
+  const mobileNavTrigger = useRef<HTMLButtonElement>(null);
+  const desktopWorkspaceTrigger = useRef<HTMLButtonElement>(null);
+  const workspaceDialogSource = useRef<"mobile" | "desktop" | null>(null);
+  useEffect(() => {
+    if (!mobileNavOpen) setMobileWorkspaceSwitcherOpen(false);
+  }, [mobileNavOpen]);
   const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_PREFERENCE) === "true"; } catch { return false; }
   });
@@ -248,9 +258,9 @@ export default function Layout() {
   const navBadgeClass = (compact: boolean) => compact
     ? "absolute right-0.5 top-0.5 bg-primary px-1 py-0 text-[9px] tabular-nums text-primary-foreground"
     : "bg-primary/20 text-primary text-xs px-1.5 py-0 min-w-[20px] text-center";
-  const renderNavGroup = ({ title, items }: (typeof navGroups)[number], compact: boolean) => (
-    <div key={title} className="mb-2 last:mb-0">
-      <h4 className="sr-only">{title}</h4>
+  const renderNavGroup = ({ id, title, items }: (typeof navGroups)[number], compact: boolean, desktop: boolean) => (
+    <div key={id} id={desktop ? `workspace-section-${id}` : undefined} className="mb-3 scroll-m-2 last:mb-0">
+      {id !== "home" && <h3 className={compact ? "sr-only" : "px-4 pb-1 text-xs font-semibold text-muted-foreground"}>{title}</h3>}
       <div className="space-y-0.5 px-2">
         {items.map((item) => {
           const [path, search] = item.href.split("?");
@@ -344,113 +354,117 @@ export default function Layout() {
     </Button>
   );
 
-  const renderWorkspaceRail = (desktop = false) => (
-    <div className="sidebar-container w-[72px] shrink-0 flex flex-col items-center py-4 bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] border-r border-border h-full">
-      <TooltipProvider delayDuration={0}>
-        <div className="space-y-4 flex-1 flex flex-col items-center w-full">
-          {workspaces.map((ws) => (
-            <Tooltip key={ws.id}>
-              <TooltipTrigger asChild>
-                <button 
-                  onClick={() => handleWorkspaceSwitch(ws)}
-                  aria-label={`Switch to ${ws.name}`}
-                  aria-pressed={activeWorkspace?.id === ws.id}
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-sm transition-all overflow-hidden ${activeWorkspace?.id === ws.id ? "bg-primary text-primary-foreground shadow-lg ring-2 ring-offset-2 ring-offset-background" : "bg-slate-300 dark:bg-slate-800 hover:bg-slate-400 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"}`}
-                >
-                  {ws.logoUrl ? (
-                    <img src={ws.logoUrl} alt={ws.name} className="w-full h-full object-cover bg-white" />
-                  ) : (
-                    ws.initials
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">{ws.name}</TooltipContent>
-            </Tooltip>
-          ))}
-
-          <div className="w-8 h-px bg-border my-2" />
-
-          <div className="flex flex-col items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => setIsCreateWorkspaceOpen(true)}
-                  aria-label="Add workspace"
-                  className="w-12 h-12 rounded-2xl border-2 border-dashed border-border flex items-center justify-center text-muted-foreground hover:border-primary hover:text-primary transition-colors"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">Add Workspace</TooltipContent>
-            </Tooltip>
-            {desktop && renderPageSidebarToggle("h-10 w-10")}
-          </div>
-        </div>
-      </TooltipProvider>
-
-      <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Create Workspace</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="name">Workspace Name</Label>
-              <Input 
-                id="name" 
-                placeholder="e.g. Acme Corp" 
-                value={newWorkspaceName}
-                onChange={(e) => {
-                  setNewWorkspaceName(e.target.value);
-                }}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
-            <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-
-  const workspaceRailAction = desktopWorkspaceRailCollapsed ? "Expand workspace switcher" : "Collapse workspace switcher";
+  const sectionRailAction = desktopWorkspaceRailCollapsed ? "Show section shortcuts" : "Hide section shortcuts";
   const desktopNavigationWidth = desktopNavCollapsed ? 56 :
     activeWorkspace?.appearance?.sidebarLayout === "Compact" ? 168 :
     activeWorkspace?.appearance?.sidebarLayout === "Expanded" ? 308 : 216;
 
-  const renderNavigationSidebar = (compact = false, desktop = false) => (
-    <div id={desktop ? "desktop-page-sidebar" : undefined} className="sidebar-container flex h-full min-w-0 flex-1 flex-col border-r border-border bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))]">
-      <div className={`shrink-0 flex items-center border-b border-border ${compact && desktop
-        ? "min-h-16 flex-col justify-center gap-0.5 px-2 py-1.5"
-        : desktop ? "h-16 gap-2 px-3" : "h-16 gap-3 px-6"}`}>
-        {activeWorkspace?.logoUrl
-          ? <img src={activeWorkspace.logoUrl} alt="" className="h-8 w-8 rounded-lg object-cover bg-white shrink-0" />
-          : <FlowSyncMark /> }
-        <div className={compact ? "sr-only" : "min-w-0"}>
-          <h2 className="truncate text-sm font-bold text-foreground" title={activeWorkspace?.name}>{activeWorkspace?.name || "FlowSync"}</h2>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</p>
-        </div>
-        {desktop && <div className={compact ? "flex flex-col items-center gap-0.5" : "ml-auto flex shrink-0 items-center gap-0.5"}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={workspaceRailAction}
-            aria-expanded={!desktopWorkspaceRailCollapsed}
-            aria-controls="desktop-workspace-switcher"
-            title={workspaceRailAction}
-            onClick={() => setDesktopWorkspaceRailCollapsed((collapsed) => !collapsed)}
-            className="h-8 w-8 shrink-0 text-muted-foreground"
-          >
-            {desktopWorkspaceRailCollapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}
+  const workspaceSwitcherLabel = `Switch workspace: ${activeWorkspace?.name || "FlowSync"}`;
+  const renderWorkspaceIdentity = (compact: boolean) => <>
+    {activeWorkspace?.logoUrl
+      ? <img src={activeWorkspace.logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-lg bg-white object-cover" />
+      : <FlowSyncMark />}
+    {!compact && <>
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate text-sm font-semibold">{activeWorkspace?.name || "FlowSync"}</span>
+        <span className="block truncate text-xs text-muted-foreground">{isPagesDemo ? `Sample role: ${userRole}` : userRole}</span>
+      </span>
+      <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    </>}
+  </>;
+  const renderWorkspaceOption = (ws: (typeof workspaces)[number]) => <>
+    <span aria-hidden className="mr-2 grid size-6 shrink-0 place-items-center rounded bg-primary/10 text-xs text-primary">
+      {ws.logoUrl ? <img src={ws.logoUrl} alt="" className="size-6 rounded object-cover" /> : ws.initials}
+    </span>
+    <span className="min-w-0 flex-1 truncate">{ws.name}</span>
+    {activeWorkspace?.id === ws.id && <Check aria-hidden className="ml-2 size-4 shrink-0 text-primary" />}
+  </>;
+  const addWorkspaceLabel = <><Plus aria-hidden className="mr-2 size-4" /> Add workspace</>;
+  const renderWorkspaceSwitcher = (desktop: boolean, compact = false) => {
+    const open = desktop ? desktopWorkspaceSwitcherOpen : mobileWorkspaceSwitcherOpen;
+    const setOpen = desktop ? setDesktopWorkspaceSwitcherOpen : setMobileWorkspaceSwitcherOpen;
+    const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
+    const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
+    return (
+      <div className="relative shrink-0 border-b border-border"
+        onBlur={(event) => {
+          if (desktop && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        }}
+        onKeyDown={(event) => {
+          if (!desktop || !open || event.key !== "Escape") return;
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }}
+      >
+        <div className={`flex items-center ${compact ? "flex-col gap-1 px-1 py-2" : "h-16 gap-1 pl-2 " + (desktop ? "pr-2" : "pr-12")}`}>
+          <Button ref={trigger} type="button" variant="ghost" aria-label={workspaceSwitcherLabel}
+            aria-expanded={open} aria-controls={optionId}
+            className={`min-w-0 gap-2 ${compact ? "size-10 p-0" : "h-11 flex-1 justify-start px-2"}`}
+            onClick={() => setOpen(!open)}>
+            {renderWorkspaceIdentity(compact)}
           </Button>
-        </div>}
+          {desktop && renderPageSidebarToggle("h-8 w-8")}
+          {desktop && !compact && <Button type="button" variant="ghost" size="icon"
+            aria-label={sectionRailAction} aria-expanded={!desktopWorkspaceRailCollapsed} aria-controls="desktop-section-shortcuts"
+            title={sectionRailAction} className="size-8 shrink-0 text-muted-foreground"
+            onClick={() => setDesktopWorkspaceRailCollapsed((collapsed) => !collapsed)}
+          >{desktopWorkspaceRailCollapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}</Button>}
+        </div>
+        <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
+          <div className={`max-h-[min(44vh,20rem)] space-y-0.5 overflow-y-auto p-2 ${desktop ? "rounded-lg border border-border bg-popover shadow-lg" : "border-t border-border bg-muted/30"}`}>
+            {workspaces.map((ws) => (
+              <Button key={ws.id} type="button" variant="ghost" className="w-full justify-start px-2 text-left"
+                aria-current={activeWorkspace?.id === ws.id ? "true" : undefined}
+                onClick={() => {
+                  if (activeWorkspace?.id !== ws.id) handleWorkspaceSwitch(ws);
+                  setOpen(false);
+                  trigger.current?.focus();
+                }}>{renderWorkspaceOption(ws)}</Button>
+            ))}
+            <Button type="button" variant="ghost" className="w-full justify-start px-2" onClick={() => {
+              setOpen(false);
+              if (!desktop) setMobileNavOpen(false);
+              workspaceDialogSource.current = desktop ? "desktop" : "mobile";
+              setIsCreateWorkspaceOpen(true);
+            }}>{addWorkspaceLabel}</Button>
+          </div>
+        </div>
       </div>
+    );
+  };
+
+  const renderSectionRail = () => (
+    <div id="desktop-section-shortcuts" role="group" aria-label="Section shortcuts" hidden={desktopWorkspaceRailCollapsed || desktopNavCollapsed}
+      className="shrink-0 border-r border-border bg-muted/30" style={{ width: SECTION_RAIL_WIDTH }}>
+      <div className="flex max-h-full flex-col items-center gap-0.5 overflow-y-auto py-2">
+        {navGroups.filter(({ id }) => id !== "home").map(({ id, title, items }) => {
+          const Icon = items[0].icon;
+          return (
+            <Tooltip key={id}>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 text-muted-foreground hover:text-primary"
+                  aria-label={`Jump to ${title}`}
+                  onClick={() => {
+                    const link = document.getElementById(`workspace-section-${id}`)?.querySelector("a");
+                    link?.focus({ preventScroll: true });
+                    link?.scrollIntoView({ block: "nearest" });
+                  }}
+                ><Icon aria-hidden className="size-4" /></Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{title}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderNavigationSidebar = (compact = false, desktop = false) => (
+    <div id={desktop ? "desktop-page-sidebar" : undefined} className="sidebar-container flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))]">
       <ScrollArea className="min-h-0 flex-1 py-3">
         <nav id={compact ? "workspace-pages-compact" : undefined} aria-label="Workspace pages">
-          {navGroups.filter((group) => group.items.length > 0).map((group) => renderNavGroup(group, compact))}
+          {navGroups.filter((group) => group.items.length > 0).map((group) => renderNavGroup(group, compact, desktop))}
         </nav>
       </ScrollArea>
       <div className="shrink-0 space-y-0.5 border-t border-border p-2">
@@ -523,16 +537,24 @@ export default function Layout() {
         Skip to main content
       </a>
       {/* Mobile Sidebar */}
-      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+      <Sheet open={mobileNavOpen} onOpenChange={(open) => {
+        if (!open) setMobileWorkspaceSwitcherOpen(false);
+        setMobileNavOpen(open);
+      }}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Open workspace navigation" className="lg:hidden absolute top-3 left-3 z-50">
+          <Button ref={mobileNavTrigger} variant="ghost" size="icon" aria-label="Open workspace navigation" className="lg:hidden absolute top-3 left-3 z-50">
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className="w-[min(320px,100vw)] p-0 flex">
+        <SheetContent side="left" className="flex w-[min(320px,100vw)] flex-col gap-0 p-0" onEscapeKeyDown={(event) => {
+          if (!mobileWorkspaceSwitcherOpen) return;
+          event.preventDefault();
+          setMobileWorkspaceSwitcherOpen(false);
+          mobileWorkspaceTrigger.current?.focus();
+        }}>
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SheetDescription className="sr-only">Switch workspaces or open a workspace page.</SheetDescription>
-          {renderWorkspaceRail()}
+          {renderWorkspaceSwitcher(false)}
           {renderNavigationSidebar()}
         </SheetContent>
       </Sheet>
@@ -540,14 +562,38 @@ export default function Layout() {
       {/* Desktop Sidebar */}
       <div
         id="desktop-workspace-sidebar"
-        className="hidden h-full shrink-0 lg:flex"
-        style={{ width: desktopNavigationWidth + (desktopWorkspaceRailCollapsed ? 0 : 72) }}
+        className="sidebar-container hidden h-full shrink-0 flex-col border-r border-border bg-[var(--sidebar-bg,hsl(var(--sidebar-background)))] lg:flex"
+        style={{ width: desktopNavigationWidth + (desktopWorkspaceRailCollapsed || desktopNavCollapsed ? 0 : SECTION_RAIL_WIDTH) }}
       >
-        <div id="desktop-workspace-switcher" role="group" aria-label="Workspace switcher" hidden={desktopWorkspaceRailCollapsed} className="h-full shrink-0">
-          {renderWorkspaceRail(!desktopWorkspaceRailCollapsed)}
+        {renderWorkspaceSwitcher(true, desktopNavCollapsed)}
+        <div className="flex min-h-0 flex-1">
+          {renderSectionRail()}
+          {renderNavigationSidebar(desktopNavCollapsed, true)}
         </div>
-        {renderNavigationSidebar(desktopNavCollapsed, true)}
       </div>
+
+      <Dialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen}>
+        <DialogContent className="sm:max-w-[425px]" onCloseAutoFocus={(event) => {
+          if (!workspaceDialogSource.current) return;
+          event.preventDefault();
+          const trigger = workspaceDialogSource.current === "mobile" ? mobileNavTrigger : desktopWorkspaceTrigger;
+          workspaceDialogSource.current = null;
+          trigger.current?.focus();
+        }}>
+          <DialogHeader>
+            <DialogTitle>Create Workspace</DialogTitle>
+            <DialogDescription>Create a separate place for your team's work.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2 py-4">
+            <Label htmlFor="new-workspace-name">Workspace Name</Label>
+            <Input id="new-workspace-name" placeholder="e.g. Acme Corp" value={newWorkspaceName} onChange={(event) => setNewWorkspaceName(event.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsCreateWorkspaceOpen(false)}>Cancel</Button>
+            <Button onClick={handleCreateWorkspace}>Create Workspace</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 flex flex-col overflow-hidden relative">

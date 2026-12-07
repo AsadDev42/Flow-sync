@@ -1,4 +1,6 @@
 import ProjectDiscussion from "@/components/projects/ProjectDiscussion";
+import { ProjectFinances } from "@/components/projects/ProjectFinances";
+import { canUseLocalProjectFinance } from "@/lib/backend/localProjectFinance";
 import ProjectTaskReferences from "@/components/projects/ProjectTaskReferences";
 import { backendMode } from "@/lib/backend";
 import { isOverdueTask } from "@/lib/taskStatus";
@@ -29,9 +31,10 @@ export default function ProjectWorkspace() {
   const { activeWorkspace, userProfile, userRole, rolePermissions, teamMembers, setSelectedProjectId } = useWorkspace();
   const tabParam = params.get('tab');
   const discussionAvailable = backendMode === 'local' && userRole !== 'Client';
-  const tab = tabParam === 'tasks' || tabParam === 'members' || (tabParam === 'discussion' && discussionAvailable) ? tabParam : 'overview';
+  const financesAvailable = backendMode === 'local' && canUseLocalProjectFinance(userRole);
+  const tab = tabParam === 'tasks' || tabParam === 'members' || (tabParam === 'discussion' && discussionAvailable) || (tabParam === 'finances' && financesAvailable) ? tabParam : 'overview';
   const setTab = (nextTab: string) => {
-    if (nextTab !== 'overview' && nextTab !== 'tasks' && nextTab !== 'members' && !(nextTab === 'discussion' && discussionAvailable)) return;
+    if (nextTab !== 'overview' && nextTab !== 'tasks' && nextTab !== 'members' && !(nextTab === 'discussion' && discussionAvailable) && !(nextTab === 'finances' && financesAvailable)) return;
     setParams(previous => {
       const next = new URLSearchParams(previous);
       if (nextTab === 'overview') next.delete('tab');
@@ -94,7 +97,7 @@ export default function ProjectWorkspace() {
   return <PageContainer><Link to="/projects" className="text-xs text-muted-foreground inline-flex items-center gap-2 hover:text-primary"><ArrowLeft className="w-3.5 h-3.5" /> All projects</Link>
     <PageHeader title={project.name} description={project.description || 'Your team’s shared project workspace.'} badge={<Badge variant="secondary">{project.is_archived ? 'Archived' : project.status}</Badge>} actions={<>{access.edit && <Button variant="outline" onClick={() => navigate(`/projects?project=${encodeURIComponent(project.id)}&edit=${encodeURIComponent(project.id)}`)}><Pencil /> Edit project</Button>}<Button onClick={() => board()}><FolderKanban /> Open task board</Button></>} />
     <div className="grid grid-cols-2 xl:grid-cols-4 gap-4"><StatCard label="Total tasks" value={progress.total} icon={ListTodo} /><StatCard label="Completed" value={progress.done} icon={FolderKanban} /><StatCard label="Members" value={members.length} icon={Users} /><StatCard label="Due date" value={<span className="text-base">{project.due_date ? new Date(project.due_date).toLocaleDateString() : 'Not scheduled'}</span>} icon={CalendarDays} /></div>
-    <Tabs value={tab} onValueChange={setTab}><TabsList className="h-auto max-w-full flex-wrap justify-start"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="tasks">Tasks · {tasks.length}</TabsTrigger><TabsTrigger value="members">Members · {members.length}</TabsTrigger>{discussionAvailable && <TabsTrigger value="discussion">Discussion</TabsTrigger>}</TabsList>
+    <Tabs value={tab} onValueChange={setTab}><TabsList className="h-auto max-w-full flex-wrap justify-start"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="tasks">Tasks · {tasks.length}</TabsTrigger><TabsTrigger value="members">Members · {members.length}</TabsTrigger>{discussionAvailable && <TabsTrigger value="discussion">Discussion</TabsTrigger>}{financesAvailable && <TabsTrigger value="finances">Finances</TabsTrigger>}</TabsList>
       <TabsContent value="overview" className="mt-5 grid lg:grid-cols-[2fr_1fr] gap-5"><Card className="p-6 space-y-5"><h2 className="text-base font-semibold">Project overview</h2><p className="text-sm text-muted-foreground whitespace-pre-wrap leading-7">{project.description || 'Add a description so everyone knows what success looks like.'}</p><div className="border-t border-border pt-5"><div className="flex justify-between text-xs mb-3"><span>Delivery progress</span><span className="font-semibold">{progress.percent}%</span></div><Progress value={progress.percent} /><p className="text-xs text-muted-foreground mt-2">{progress.done} of {progress.total} tasks complete</p></div>{overdueCount > 0 && (
         <Button variant="outline" className="w-full justify-between gap-2" asChild>
           <Link to={`/projects/${encodeURIComponent(project.id)}?tab=tasks&focus=overdue`}>
@@ -147,6 +150,10 @@ export default function ProjectWorkspace() {
       {discussionAvailable && project.id === projectId && project.workspace_id === activeWorkspace?.id && <TabsContent value="discussion" className="mt-5">
         <ProjectDiscussion key={JSON.stringify([activeWorkspace.id, userProfile.id, userRole, project.id])}
           workspaceId={activeWorkspace.id} projectId={project.id} commentId={params.get('comment') ?? undefined} />
+      </TabsContent>}
+      {financesAvailable && activeWorkspace && project.id === projectId && project.workspace_id === activeWorkspace.id && <TabsContent value="finances" className="mt-5">
+        <ProjectFinances key={JSON.stringify([activeWorkspace.id, userProfile.id, userRole, project.id])}
+          workspaceId={activeWorkspace.id} projectId={project.id} actorId={userProfile.id} />
       </TabsContent>}
       <TabsContent value="members" className="mt-5 space-y-4">{access.members && <div className="flex flex-wrap gap-2"><select aria-label="Add project member" className="border border-input rounded-lg bg-card px-3 h-9 text-sm" value={addMember} onChange={e => setAddMember(e.target.value)}><option value="">Select a team member</option>{teamMembers.filter(m => !m.inviteId && !members.some(r => r.user_id === m.id)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select><Button disabled={!addMember || busy} onClick={async () => { setBusy(true); try { await db.projects.members.add(project.id, addMember, activeWorkspace!.id); setAddMember(''); await load(); toast.success('Member added.'); } catch (e: any) { toast.error(e.message); } finally { setBusy(false); } }}>Add member</Button></div>}{members.length ? <Card className="divide-y divide-border">{members.map(m => { const person = teamMembers.find(p => p.id === m.user_id); return <div key={m.id || m.user_id} className="flex items-center gap-3 p-4"><span className="rounded-full w-9 h-9 bg-primary/10 text-primary flex items-center justify-center text-xs font-semibold">{(person?.name || m.profiles?.name || 'TM').split(' ').map(s => s[0]).join('').slice(0, 2)}</span><div className="flex-1"><p className="text-sm font-medium">{person?.name || m.profiles?.name || 'Team member'}</p><p className="text-xs text-muted-foreground">{person?.role || 'Project member'}</p></div>{access.members && <Button size="sm" variant="ghost" disabled={busy} onClick={async () => { setBusy(true); try { await db.projects.members.remove(m.id); await load(); } catch (e: any) { toast.error(e.message); } finally { setBusy(false); } }}>Remove</Button>}</div>; })}</Card> : <EmptyState icon={Users} title="No project members" description={access.members ? 'Add workspace members to build this project team.' : 'An administrator can assign members to this project.'} />}</TabsContent>
     </Tabs>

@@ -22,8 +22,12 @@ import {
 import { allowsDefaultProjectCreation, projectAccess, isProjectVisible } from "../projectAccess";
 import { resolveMentionedMembers } from "../messageMentions";
 import { parseProjectStarterTasks } from "../projectStarter";
+import { taskAccess } from "../taskAccess";
+import { parseTaskEstimate, validateTaskDates } from "../taskPlanning";
 import { verifyWorkspaceRole } from "./workspaceMembership";
 import { canSaveWorkspaceGeneral, workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
+
+import { scopeTaskCommentReplies, stageTaskCommentReply, type ReplyTarget } from "./taskCommentReplies";
 
 const DB_KEY = 'flowsync_local_db_v1';
 const READ_SNAPSHOT_MIN_CHARS = 100_000;
@@ -139,6 +143,81 @@ function saveDb(tables: Record<string, Row[]>) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); } catch { /* quota */ }
 }
 
+type ChildTaskTarget = { workspaceId: string; projectId: string; taskId: string };
+
+function childTaskScope(tables: LocalTables, { workspaceId, projectId, taskId }: ChildTaskTarget) {
+  const unavailable = () => new Error("Subtasks are not available for this task.");
+  const actor = DEMO_USER.id;
+  const memberships = tables.workspace_members ?? [];
+  const membership = verifyWorkspaceRole(memberships, workspaceId, actor, true);
+  const preview = sessionStorage.getItem(`flowsync.demo.role.${workspaceId}`);
+  const projects = (tables.projects ?? []).filter(row => row.id === projectId);
+  const tasks = tables.tasks ?? [];
+  const roots = tasks.filter(row => row.id === taskId);
+  const project = projects[0];
+  const task = roots[0];
+  const exact = (row: Row) => row.project_id === projectId && row.workspace_id === workspaceId;
+  if (!membership || membership.role === "Client" || preview === "Client" ||
+    projects.length !== 1 || project.workspace_id !== workspaceId || roots.length !== 1 || !exact(task)) throw unavailable();
+  const projectMembers = (tables.project_members ?? []).filter(exact);
+  const assigned = tasks.some(row => exact(row) && !row.is_archived && row.assignee_id === actor);
+  if (!isProjectVisible({ ...project, project_members: projectMembers }, actor,
+    projectAccess(membership.role).viewAll && preview !== "Member", assigned ? [projectId] : [])) throw unavailable();
+
+  const ids = new Set(projectMembers.map(row => row.user_id));
+  if (project.created_by) ids.add(project.created_by);
+  const workspaceRows = new Map<string, Row[]>();
+  for (const row of memberships) {
+    if (row.workspace_id !== workspaceId || !ids.has(row.user_id)) continue;
+    const bucket = workspaceRows.get(row.user_id);
+    if (bucket) bucket.push(row); else workspaceRows.set(row.user_id, [row]);
+  }
+  const names = new Map((tables.profiles ?? []).map(row => [row.id, row.name]));
+  const people = [...workspaceRows].flatMap(([id, rows]) => {
+    const role = verifyWorkspaceRole(rows, workspaceId, id, true)?.role;
+    return role && role !== "Client" ? [{ id, name: String(names.get(id) || "Team member") }] : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const live = (row: Row) => !row.is_archived && String(row.status).trim().toLowerCase() !== "archived";
+  return { exact, task, tasks, people, live, canAdd: live(project) && live(task) && !task.parent_task_id };
+}
+
+export const localChildTasks = {
+  read(target: ChildTaskTarget) {
+    const tables = reusableReadSnapshot() ?? loadDb();
+    const { exact, task, tasks, people, live, canAdd } = childTaskScope(tables, target);
+    const unique = new Map<string, number>();
+    for (const row of tasks) unique.set(row.id, (unique.get(row.id) ?? 0) + 1);
+    const summarize = (row: Row) => ({ id: String(row.id), title: String(row.title), status: String(row.status || "To Do"),
+      assigneeId: typeof row.assignee_id === "string" ? row.assignee_id : null });
+    const parent = task.parent_task_id && tasks.find(row => row.id === task.parent_task_id && !row.parent_task_id &&
+      row.id !== task.id && exact(row) && live(row) && unique.get(row.id) === 1);
+    return {
+      parent: parent ? summarize(parent) : null,
+      children: task.parent_task_id ? [] : tasks.filter(row => row.parent_task_id === task.id && exact(row) &&
+        row.id !== task.id && live(row) && unique.get(row.id) === 1).map(summarize),
+      people, canAdd,
+    };
+  },
+  create(target: ChildTaskTarget, title: string, assigneeId: string | null) {
+    const tables = loadDb();
+    const { exact, canAdd, people, tasks } = childTaskScope(tables, target);
+    if (!canAdd) throw new Error("Subtasks can only be added to an active top-level task.");
+    const name = title.trim();
+    if (!name || name.length > 160) throw new Error("Enter a subtask name of 160 characters or fewer.");
+    if (assigneeId && !people.some(person => person.id === assigneeId)) throw new Error("Choose an active member of this project.");
+    const position = tasks.reduce((max, row) => exact(row) && Number.isFinite(row.position) ? Math.max(max, row.position + 1) : max, 0);
+    const child = {
+      id: genId(), workspace_id: target.workspaceId, project_id: target.projectId, parent_task_id: target.taskId,
+      title: name, assignee_id: assigneeId, status: "To Do", priority: "Medium", description: null,
+      due_date: null, tags: [], position, created_at: new Date().toISOString(),
+    };
+    tasks.push(child);
+    localStorage.setItem(DB_KEY, JSON.stringify(tables));
+    emitLocalEvent({ table: "tasks", eventType: "INSERT", old: null, new: child });
+    return child;
+  },
+};
+
 /** Replace only the selected demo workspace's General fields in one strict write. */
 export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, values: WorkspaceGeneralValues) {
   const previous = localStorage.getItem(DB_KEY);
@@ -159,6 +238,53 @@ export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, 
     .concat({ ...latestRow, id: latestRow?.id ?? workspaceId, workspace_id: workspaceId, settings: { ...previousSettings, ...settings } });
   // Do not use the generic adapter's best-effort save; quota failures must reject.
   localStorage.setItem(DB_KEY, JSON.stringify(tables));
+}
+
+/** Browser-local only: writes the actual scoped task row, with no fake hosted fallback. */
+export function saveLocalTaskPlanning(
+  target: { workspaceId: string; projectId: string; taskId: string },
+  start: string | null,
+  estimateInput: string,
+) {
+  const { workspaceId, projectId, taskId } = target;
+  const previous = localStorage.getItem(DB_KEY);
+  if (!previous) throw new Error("Open this task again before saving.");
+  const tables = JSON.parse(previous) as LocalTables;
+  const tasks = (tables.tasks ?? []).filter(row => row.id === taskId);
+  const projects = (tables.projects ?? []).filter(row => row.id === projectId);
+  const project = projects[0];
+  const task = tasks[0];
+  const actor = DEMO_USER.id;
+  const member = verifyWorkspaceRole(tables.workspace_members ?? [], workspaceId, actor, true);
+  const preview = sessionStorage.getItem(`flowsync.demo.role.${workspaceId}`);
+  if (!member || projects.length !== 1 || tasks.length !== 1 || project.workspace_id !== workspaceId
+    || task.project_id !== projectId || project.is_archived || task.is_archived || (task.workspace_id != null && task.workspace_id !== workspaceId)) {
+    throw new Error("Planning is not available for this task.");
+  }
+  const permissions = localStorage.getItem("oneflow_rolePermissions");
+  const matrix = permissions == null ? null : JSON.parse(permissions);
+  const canEdit = (role: string) => taskAccess(role, {
+    "Edit Tasks": matrix == null ? ["Admin", "Manager", "Team Lead", "Member"].includes(role)
+      : matrix?.[role]?.["Edit Tasks"] === true,
+  }).edit;
+  const scoped = (row: Row) => row.project_id === projectId && (row.workspace_id == null || row.workspace_id === workspaceId);
+  const inline = (Array.isArray(project.project_members) ? project.project_members : []).filter((row: Row) =>
+    (row.project_id == null || row.project_id === projectId) && (row.workspace_id == null || row.workspace_id === workspaceId));
+  const members = [...inline, ...(tables.project_members ?? []).filter(scoped)];
+  const hasAssignment = (tables.tasks ?? []).some(row => scoped(row) && !row.is_archived && row.assignee_id === actor);
+  if (!canEdit(member.role) || (preview && !canEdit(preview))
+    || !isProjectVisible({ ...project, project_members: members }, actor,
+      projectAccess(member.role).viewAll && preview !== "Member", hasAssignment ? [projectId] : [])) {
+    throw new Error("You do not have permission to edit planning for this task.");
+  }
+  validateTaskDates(start, task.due_date);
+  const estimate = parseTaskEstimate(estimateInput);
+  const old = { ...task };
+  task.planned_start_date = start;
+  task.estimate_minutes = estimate;
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  emitLocalEvent({ table: "tasks", eventType: "UPDATE", new: { ...task }, old });
+  return { planned_start_date: start, estimate_minutes: estimate };
 }
 
 export type LocalProjectComment = {
@@ -248,6 +374,25 @@ export const localProjectDiscussion = {
     localStorage.setItem(DB_KEY, JSON.stringify(tables));
     for (const newRow of notifications) emitLocalEvent({ table: "notifications", eventType: "INSERT", old: null, new: newRow });
     return comment;
+  },
+};
+
+/** Demo-only, single-level replies. Refresh scope before every operation. */
+export const localTaskCommentReplies = {
+  read(target: ReplyTarget) {
+    const { replies, names, canPost } = scopeTaskCommentReplies(loadDb(), target, DEMO_SESSION.user.id,
+      sessionStorage.getItem(`flowsync.demo.role.${target.workspaceId}`));
+    return { replies, members: [...names].map(([id, name]) => ({ id, name })), canPost };
+  },
+  post(target: ReplyTarget, value: string) {
+    const previous = localStorage.getItem(DB_KEY);
+    if (!previous) throw new Error("Open the task again before replying.");
+    const tables = JSON.parse(previous) as Record<string, Row[]>;
+    const { row, notifications } = stageTaskCommentReply(tables, target, DEMO_SESSION.user.id,
+      sessionStorage.getItem(`flowsync.demo.role.${target.workspaceId}`), value);
+    localStorage.setItem(DB_KEY, JSON.stringify(tables));
+    for (const newRow of notifications) emitLocalEvent({ table: "notifications", eventType: "INSERT", old: null, new: newRow });
+    return row;
   },
 };
 
@@ -434,8 +579,37 @@ export class LocalQueryBuilder {
     }
 
     if (this.action === 'update') {
+      const planningDueChange = this.table === 'tasks' && Object.prototype.hasOwnProperty.call(this.payload, 'due_date')
+        && rows.some(row => this.matches(row) && Boolean(row.planned_start_date));
+      if (planningDueChange) {
+        try {
+          for (const row of rows) if (this.matches(row) && row.planned_start_date) {
+            validateTaskDates(row.planned_start_date, this.payload.due_date);
+          }
+        } catch (error) { return { data: null, error, count: 0 }; }
+      }
       const updated: Row[] = [];
       const events: LocalBusEvent[] = [];
+      if (this.table === "tasks") {
+        const has = (key: string) => Object.prototype.hasOwnProperty.call(this.payload, key);
+        for (const row of rows) {
+          if (!this.matches(row)) continue;
+          if ((has("parent_task_id") && this.payload.parent_task_id !== row.parent_task_id) ||
+            (["workspace_id", "project_id"].some(key => has(key) && this.payload[key] !== row[key]) &&
+              (row.parent_task_id || rows.some(other => other.parent_task_id === row.id &&
+                other.project_id === row.project_id && other.workspace_id === row.workspace_id)))) {
+            return { data: null, error: { message: "Subtasks must stay with their parent project." }, count: 0 };
+          }
+          if (row.parent_task_id && this.payload.assignee_id && this.payload.assignee_id !== row.assignee_id) {
+            try {
+              const { people } = childTaskScope(tables, { workspaceId: row.workspace_id, projectId: row.project_id, taskId: row.id });
+              if (!people.some(person => person.id === this.payload.assignee_id)) throw new Error();
+            } catch {
+              return { data: null, error: { message: "Choose an active member of this project." }, count: 0 };
+            }
+          }
+        }
+      }
       for (const row of rows) {
         if (this.matches(row)) {
           const old = { ...row };
@@ -444,7 +618,10 @@ export class LocalQueryBuilder {
           events.push({ table: this.table, eventType: 'UPDATE', new: { ...row }, old });
         }
       }
-      saveDb(tables);
+      if (planningDueChange) {
+        try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); }
+        catch (error) { return { data: null, error, count: 0 }; }
+      } else saveDb(tables);
       for (const e of events) emitLocalEvent(e);
       const data = this.isSingle || this.isMaybeSingle ? updated[0] ?? null : updated;
       return { data, error: null, count: updated.length };

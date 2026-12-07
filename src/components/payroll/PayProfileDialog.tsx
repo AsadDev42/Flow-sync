@@ -270,6 +270,13 @@ export default function PayProfileDialog({
         </DialogHeader>
 
         <div className="grid gap-4 py-2">
+          <div className="rounded-lg border border-border p-3">
+            <p className="text-sm font-medium">Payslip email</p>
+            <p className="break-all text-sm text-muted-foreground">{member.email || "No directory email listed"}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Directory email is read-only here. When delivery is enabled, a paid payslip goes to the employee’s verified sign-in email, which may differ.
+            </p>
+          </div>
           {template && <p className="text-sm text-muted-foreground">Starting from {template.name}. Review the salary and components before saving.</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="grid gap-2">

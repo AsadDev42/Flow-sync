@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import PayrollTemplateLibrary from "@/components/payroll/PayrollTemplateLibrary";
 import type { PayrollTemplate } from "@/lib/payrollTemplates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -44,7 +45,7 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { db } from "@/lib/db";
-import { backendMode } from "@/lib/backend";
+import { backendMode, getHostedPayrollAccountId } from "@/lib/backend";
 import { isPagesDemo } from "@/lib/appRouting";
 import { formatMoney, monthPeriod } from "@/lib/payroll";
 import { toast } from "sonner";
@@ -56,6 +57,7 @@ import type {
   PayrollRun,
   Payslip,
 } from "@/lib/database.types";
+import PayrollRunHistory from "@/components/payroll/PayrollRunHistory";
 import PayrollStatusChip from "@/components/payroll/PayrollStatusChip";
 import PayslipView from "@/components/payroll/PayslipView";
 import PayProfileDialog from "@/components/payroll/PayProfileDialog";
@@ -122,8 +124,36 @@ function MyPayslips({
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+function payslipEmailStatus(slip: Payslip): string {
+  switch (slip.payslip_email_delivery?.status) {
+    case "demo_preview": return "Email preview only · no email sent";
+    case "accepted": return "Accepted by email provider";
+    case "recipient_unverified": return "Email not sent · verified work account required";
+    case "not_configured": return "Email delivery is not configured";
+    case "failed": return "Email needs review · delivery not confirmed";
+    case "processing":
+      return Date.now() - Date.parse(slip.payslip_email_delivery.checked_at) < 10 * 60 * 1000
+        ? "Processing payslip email" : "Email needs review · delivery not confirmed";
+    default: return "No payslip email recorded yet";
+  }
+}
+
 export default function Payroll() {
   const workspace = useWorkspace();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedWorkspaceId = searchParams.get("slip") ? searchParams.get("workspace") : null;
+  if (linkedWorkspaceId && workspace.activeWorkspace?.id !== linkedWorkspaceId) {
+    const target = workspace.workspaces.find((entry) => entry.id === linkedWorkspaceId);
+    const clearUrl = () => setSearchParams({}, { replace: true });
+    return <div className="space-y-3 max-w-6xl mx-auto">
+      <h1 className="text-3xl font-bold tracking-tight">Payroll</h1>
+      <p role="status" className="text-muted-foreground">{workspace.isLoadingWorkspaces
+        ? "Checking workspace access…"
+        : target ? "This payslip belongs to another workspace you can access." : "This payslip is not available to this account."}</p>
+      {target && <Button onClick={() => workspace.setActiveWorkspace(target)}>Open payroll in {target.name}</Button>}
+      <Button variant="ghost" onClick={clearUrl}>Back to Payroll</Button>
+    </div>;
+  }
   // Never carry an open run, sensitive dialog or pending detail selection into
   // a different workspace or identity. The server still owns authorization.
   const viewKey = JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole]);
@@ -131,6 +161,8 @@ export default function Payroll() {
 }
 
 function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }: ReturnType<typeof useWorkspace>) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedSlipId = searchParams.get("slip");
   const reduceMotion = useReducedMotion();
   const myId = userProfile?.id;
   const workspaceId = activeWorkspace?.id;
@@ -154,7 +186,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const profileSearchInput = useRef<HTMLInputElement>(null);
   const [profileSearch, setProfileSearch] = useState("");
   const [profilePage, setProfilePage] = useState(1);
-  const [payrollTab, setPayrollTab] = useState("profiles");
+  const [payrollTab, setPayrollTab] = useState(linkedSlipId ? "mine" : "profiles");
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const [runItems, setRunItems] = useState<PayrollItem[]>([]);
   const [runPayslips, setRunPayslips] = useState<Payslip[]>([]);
@@ -213,7 +245,8 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     setLoading(true);
     setLoadError(null);
     try {
-      const mine = await db.payroll.payslips.listMine(workspaceId, myId);
+      const signedInId = backendMode === "firebase" ? await getHostedPayrollAccountId() : myId;
+      const mine = signedInId === myId ? await db.payroll.payslips.listMine(workspaceId, signedInId) : [];
       setMyPayslips((mine ?? []) as Payslip[]);
       if (isAdmin) {
         const [profileData, runData, advanceData] = await Promise.all([
@@ -514,6 +547,24 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const pageEmployees = visibleEmployees.slice(pageStart, pageStart + PAYROLL_PAGE_SIZE);
   const payslipByItem = useMemo(() => new Map(runPayslips.map((s) => [s.payroll_item_id, s])), [runPayslips]);
 
+  const linkedSlip = linkedSlipId && searchParams.get("workspace") === workspaceId
+    ? myPayslips.find((slip) => slip.id === linkedSlipId && slip.workspace_id === workspaceId &&
+        slip.user_id === myId && slip.status === "paid")
+    : undefined;
+  const unavailableLink = !loading && linkedSlipId && !linkedSlip;
+  useEffect(() => {
+    if (linkedSlipId) setPayrollTab("mine");
+  }, [linkedSlipId]);
+  const dismissPayslip = () => {
+    setViewPayslip(null);
+    if (linkedSlipId) setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.delete("workspace");
+      next.delete("slip");
+      return next;
+    }, { replace: true });
+  };
+
   if (loadError && !loading) {
     return (
       <div className="flex flex-col items-center justify-center h-full max-w-2xl mx-auto text-center space-y-6">
@@ -533,6 +584,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const header = (
     <div>
       <h1 className="text-3xl font-bold tracking-tight">Payroll</h1>
+      {unavailableLink && <p role="status" className="mt-2 text-sm text-muted-foreground">This payslip is not available to this account.</p>}
       <p className="text-muted-foreground mt-1">
         {isAdmin
           ? "Pay profiles, monthly runs, advances and payslips."
@@ -557,7 +609,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       <div className="space-y-6 max-w-6xl mx-auto">
         {header}
         {loading ? loadingSkeleton : <MyPayslips payslips={myPayslips} onView={setViewPayslip} />}
-        <PayslipDialog payslip={viewPayslip} onClose={() => setViewPayslip(null)} workspaceName={workspaceName} />
+        <PayslipDialog payslip={viewPayslip ?? linkedSlip ?? null} onClose={dismissPayslip} workspaceName={workspaceName} />
       </div>
     );
   }
@@ -666,44 +718,10 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
 
           {/* ── Payroll Runs ─────────────────────────────────────────── */}
           <TabsContent value="runs" className="space-y-4">
-            {!selectedRun ? (
-              <>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-semibold text-foreground">Runs</h2>
-                  <Button size="sm" className="rounded-full" onClick={openMonthlyDraft}>
-                    <Plus className="w-4 h-4 mr-2" /> New payroll run
-                  </Button>
-                </div>
-                {runs.length === 0 ? (
-                  <Card className="p-8 text-center text-muted-foreground">
-                    No payroll runs yet. Create the first run once pay profiles are set up.
-                  </Card>
-                ) : (
-                  <div className="space-y-2">
-                    {runs.map((run) => (
-                      <button
-                        key={run.id}
-                        type="button"
-                        onClick={() => openRun(run)}
-                        className="w-full flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-4 rounded-xl border border-border/50 bg-card text-left hover:bg-secondary/50 transition-colors"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm text-foreground">{run.period_label}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Created {formatPayrollDate(run.created_at)} · {run.headcount}{" "}
-                            {run.headcount === 1 ? "person" : "people"}
-                          </p>
-                        </div>
-                        <span className="text-sm tabular-nums text-foreground">
-                          Net {formatMoney(run.total_net, run.currency)}
-                        </span>
-                        <PayrollStatusChip status={run.status} />
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
+            <div hidden={!!selectedRun}>
+              <PayrollRunHistory runs={runs} onCreate={openMonthlyDraft} onOpen={openRun} />
+            </div>
+            {selectedRun && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <Button variant="ghost" size="sm" onClick={() => { ++runRequest.current; setSelectedRun(null); }} disabled={runBusy}>
@@ -843,6 +861,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                                 {item.status === "paid" ? (
                                   <div className="min-w-28 space-y-1">
                                     <PayrollStatusChip status={item.status} />
+                                    {slip?.status === "paid" && <p className="text-xs text-muted-foreground">
+                                      {payslipEmailStatus(slip)}
+                                    </p>}
                                     <p className="text-xs text-muted-foreground">
                                       {[item.payment_method, item.paid_at ? formatPayrollDate(item.paid_at) : null].filter(Boolean).join(" · ")}
                                     </p>
@@ -1003,7 +1024,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
         />
       )}
 
-      <PayslipDialog payslip={viewPayslip} onClose={() => setViewPayslip(null)} workspaceName={workspaceName} />
+      <PayslipDialog payslip={viewPayslip ?? linkedSlip ?? null} onClose={dismissPayslip} workspaceName={workspaceName} />
 
       {/* New run */}
       <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>

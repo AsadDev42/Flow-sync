@@ -1,3 +1,4 @@
+import { subscribeLocalBus } from "@/lib/backend/local";
 import { SavedTaskViews } from "@/components/tasks/SavedTaskViews";
 import { taskViewAvailability, taskViewFilters, taskViewKey, taskViewParams, type TaskViewFilters } from "@/lib/savedTaskViews";
 import { WorkRequestForm } from "@/components/tasks/WorkRequestForm";
@@ -202,6 +203,15 @@ export default function Tasks() {
   useEffect(() => {
     loadTasks();
   }, [loadTasks]);
+
+  useEffect(() => {
+    if (backendMode !== "local" || !loadedWorkspaceId || loadedWorkspaceId !== activeWorkspaceId) return;
+    return subscribeLocalBus(({ table, eventType, new: row }) => {
+      if (table !== "tasks" || eventType !== "INSERT" || !row?.parent_task_id ||
+        row.workspace_id !== activeWorkspaceId || !projects.some(project => project.id === row.project_id)) return;
+      setTasks(previous => previous.some(task => task.id === row.id) ? previous : [row, ...previous]);
+    });
+  }, [activeWorkspaceId, loadedWorkspaceId, projects]);
 
   // ── Create ──────────────────────────────────────────────────────────────
   const [isAddOpen, setIsAddOpen] = useState(false);
