@@ -109,6 +109,11 @@ def verify(browser, base):
 
         trigger.click()
         drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
+        drawer.get_by_role("button", name="Close", exact=True).click()
+        expect(drawer).to_be_hidden()
+        expect(trigger).to_be_focused()
+        trigger.click()
+        drawer = page.get_by_role("dialog", name="Workspace navigation", exact=True)
         drawer.get_by_role("button", name="Switch workspace: FlowSync Workspace", exact=True).click()
         drawer.get_by_role("button", name="Add workspace", exact=True).click()
         create = page.get_by_role("dialog", name="Create Workspace", exact=True)

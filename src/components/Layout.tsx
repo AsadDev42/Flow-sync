@@ -510,7 +510,7 @@ export default function Layout() {
             <Menu className="h-5 w-5" />
           </Button>
         </SheetTrigger>
-        <SheetContent side="left" className={`flex flex-col gap-0 p-0 ${directArea && !mobileWorkspaceSwitcherOpen ? "w-[94px]" : "w-[min(320px,100vw)]"}`} onEscapeKeyDown={(event) => {
+        <SheetContent side="left" className={`flex flex-col gap-0 p-0 [&>button]:z-[55] ${directArea && !mobileWorkspaceSwitcherOpen ? "w-[94px]" : "w-[min(320px,100vw)]"}`} onEscapeKeyDown={(event) => {
           if (!mobileWorkspaceSwitcherOpen) return;
           event.preventDefault();
           setMobileWorkspaceSwitcherOpen(false);
