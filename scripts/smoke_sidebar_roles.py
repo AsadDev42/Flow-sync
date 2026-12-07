@@ -47,20 +47,30 @@ def verify(page, base, width):
 
     for role in ("Member", "Manager", "Admin"):
         preview(role)
-        nav = sidebar()
-        expect(nav.get_by_role("link").nth(0)).to_have_text("Home")
-        expect(nav.get_by_role("link").nth(1)).to_have_text("Inbox")
+        container = page.get_by_role("dialog", name="Workspace navigation") if mobile else page.locator("#desktop-workspace-sidebar")
+        areas = container.get_by_role("navigation", name="Workspace areas")
+
+        def open_area(name):
+            nav = sidebar()
+            areas.get_by_role("link", name=name, exact=True).click()
+            return nav
+
+        nav = open_area("Projects")
         assert nav.get_by_role("link", name="Project board", exact=True).get_attribute("href").endswith("/kanban")
-        expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_count(0)
-        expect(nav.get_by_role("link", name="Time Tracker", exact=True)).to_be_visible()
-        expect(nav.get_by_role("link", name="Leave", exact=True)).to_be_visible()
         tasks = nav.get_by_role("link", name="My tasks" if role == "Member" else "Tasks", exact=True)
         assert tasks.get_attribute("href").endswith("/tasks?scope=mine" if role == "Member" else "/tasks")
+        nav = open_area("Time")
+        expect(nav.get_by_role("link", name="Time Tracker", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Leave", exact=True)).to_be_visible()
+        nav = open_area("Home")
+        expect(nav.get_by_role("link").nth(0)).to_have_text("Inbox")
+        expect(nav.get_by_role("link").nth(1)).to_have_text("Dashboard")
+        expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_count(0)
         nav.get_by_role("link", name="Inbox", exact=True).click()
         expect(page.get_by_role("heading", name="Notifications", exact=True)).to_be_visible()
         if mobile:
             expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
-        pay = sidebar().get_by_role("link", name="Payroll" if role == "Admin" else "My payslips", exact=True)
+        pay = open_area("More").get_by_role("link", name="Payroll" if role == "Admin" else "My payslips", exact=True)
         pay.click()
         expect(page.get_by_role("heading", name="Payroll", exact=True)).to_be_visible()
         if role != "Admin":
@@ -72,12 +82,12 @@ def verify(page, base, width):
         collapse = page.get_by_role("button", name="Collapse sidebar", exact=True)
         collapse.focus()
         collapse.press("Enter")
-        compact = sidebar()
-        expect(compact.get_by_role("link", name="Inbox", exact=True)).to_be_visible()
-        expect(compact.get_by_role("link", name="Project board", exact=True)).to_be_visible()
+        expect(sidebar()).to_be_hidden()
+        areas = page.locator("#desktop-section-shortcuts")
+        expect(areas.get_by_role("link", name="Projects", exact=True)).to_be_visible()
         page.reload()
         expect(page.get_by_role("button", name="Expand sidebar", exact=True)).to_be_visible()
-        expect(sidebar().get_by_role("link", name="Home", exact=True)).to_be_visible()
+        expect(areas.get_by_role("link", name="Home", exact=True)).to_be_visible()
     assert not issues, issues
 
 

@@ -35,26 +35,25 @@ def check_browser(page, base, width):
         expect(expand).to_be_focused()
         assert expand.get_attribute("aria-expanded") == "false"
         assert main.bounding_box()["width"] > expanded_size + 90
-        page.get_by_role("navigation", name="Workspace pages").get_by_role(
-            "link", name="Projects", exact=True
-        ).click()
+        areas = page.get_by_role("navigation", name="Workspace areas")
+        areas.get_by_role("link", name="Projects", exact=True).click()
         expect(page).to_have_url(re.compile(r"#/projects$"))
         page.reload()
         expect(expand).to_be_visible()
-        expect(page.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "page")
+        expect(areas.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "location")
+        expand.click()
+        expect(collapse).to_be_focused()
         page.get_by_role("button", name="Workspace guide", exact=True).click()
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
-        expand.click()
-        expect(collapse).to_be_focused()
         assert main.bounding_box()["width"] == expanded_size
     else:
         expect(page.get_by_role("button", name="Collapse sidebar", exact=True)).to_have_count(0)
         menu = page.get_by_role("button", name="Open workspace navigation", exact=True)
         menu.click()
         nav = page.get_by_role("dialog", name="Workspace navigation")
-        expect(nav.get_by_role("link", name="Projects", exact=True)).to_be_visible()
-        nav.get_by_role("link", name="Projects", exact=True).click()
+        nav.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Projects", exact=True).click()
+        nav.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Projects", exact=True).click()
         expect(nav).to_be_hidden()
         expect(page).to_have_url(re.compile(r"#/projects$"))
 

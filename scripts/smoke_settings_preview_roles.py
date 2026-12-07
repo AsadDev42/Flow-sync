@@ -31,9 +31,16 @@ def exercise(browser, base, width):
 
             def workspace_navigation():
                 if width < 1024:
-                    page.get_by_role("button", name="Open workspace navigation").click()
-                    return page.get_by_role("dialog", name="Workspace navigation").get_by_role("navigation", name="Workspace pages")
-                return page.locator("#desktop-workspace-sidebar").get_by_role("navigation", name="Workspace pages")
+                    drawer = page.get_by_role("dialog", name="Workspace navigation")
+                    if not drawer.is_visible():
+                        page.get_by_role("button", name="Open workspace navigation").click()
+                    container = drawer
+                else:
+                    container = page.locator("#desktop-workspace-sidebar")
+                more = container.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="More", exact=True)
+                if role != "Client" and more.get_attribute("aria-current") != "location":
+                    more.click()
+                return container.get_by_role("navigation", name="Workspace pages")
 
             navigation = workspace_navigation()
             for title in ("Team Directory", "SOPs", "Billing"):

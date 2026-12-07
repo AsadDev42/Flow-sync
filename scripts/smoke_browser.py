@@ -41,18 +41,15 @@ def notifications_from_header(browser, base, width):
         nav = page.get_by_role("navigation", name="Workspace pages")
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
-        if width >= 1024:
-            expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
-        else:
-            expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
+        expect(nav.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
+        expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(1)
         if width < 1024:
             page.keyboard.press("Escape")
             expect(nav).to_be_hidden()
         else:
             page.get_by_role("button", name="Collapse sidebar").click()
-            expect(nav.get_by_role("link", name="Home", exact=True)).to_be_visible()
-            expect(nav.locator('a[href$="/notifications"]')).to_have_count(0)
+            expect(nav).to_be_hidden()
+            expect(page.locator("#desktop-section-shortcuts").get_by_role("link", name="Home", exact=True)).to_be_visible()
 
         page.get_by_role("button", name="Notifications", exact=True).click()
         page.get_by_role("button", name="View All Notifications", exact=True).click()
