@@ -262,7 +262,10 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     setLoadError(null);
     try {
       const signedInId = backendMode === "firebase" ? await getHostedPayrollAccountId() : myId;
-      const mine = signedInId === myId ? await db.payroll.payslips.listMine(workspaceId, signedInId) : [];
+      if (signedInId !== myId) {
+        throw new Error("Hosted payroll needs your verified workspace account. Demo accounts cannot open salary records.");
+      }
+      const mine = await db.payroll.payslips.listMine(workspaceId, signedInId);
       setMyPayslips((mine ?? []) as Payslip[]);
       if (isAdmin) {
         const [profileData, runData, advanceData] = await Promise.all([
@@ -332,6 +335,19 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     }
   }, [workspaceId, selectedRun, fetchRunDetail]);
 
+  const draftPeriod = monthPeriod(runYear, runMonth);
+  const eligibleProfiles = profiles.filter(profile => profile.status === "active" &&
+    (!profile.joining_date || profile.joining_date <= draftPeriod.end) &&
+    (!profile.effective_from || profile.effective_from <= draftPeriod.end));
+  const existingDraftPeriod = runs.find(run => run.period_start === draftPeriod.start);
+  const duplicateProfiles = new Set(eligibleProfiles.map(profile => profile.user_id)).size !== eligibleProfiles.length;
+  const mixedCurrencies = new Set(eligibleProfiles.map(profile => profile.currency)).size > 1;
+  const draftIssue = existingDraftPeriod ? `A run for ${draftPeriod.label} already exists.`
+    : !eligibleProfiles.length ? "No eligible pay profiles for this month. Set up an active pay profile first."
+    : duplicateProfiles ? "An employee has duplicate pay profiles. Review Pay Profiles before continuing."
+    : mixedCurrencies ? "This run contains more than one currency. Review Pay Profiles before continuing."
+    : null;
+
   const latestClosedRun = runs.reduce<PayrollRun | undefined>((latest, run) =>
     run.status !== "draft" && (!latest || run.period_end > latest.period_end) ? run : latest, undefined);
 
@@ -345,9 +361,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
 
   // ── Run actions ──────────────────────────────────────────────────────────
   const createRun = async () => {
-    if (!workspaceId || !myId) return;
+    if (!workspaceId || !myId || draftIssue || creatingRun) return;
     const multiplier = Number(overtimeMultiplier);
-    if (overtimeEnabled && (overtimeMultiplier === "" || Number.isNaN(multiplier) || multiplier <= 0)) {
+    if (overtimeEnabled && (overtimeMultiplier === "" || !Number.isFinite(multiplier) || multiplier <= 0)) {
       toast.error("Enter a valid overtime multiplier.");
       return;
     }
@@ -438,7 +454,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
         by: myId,
         byName: userProfile?.name,
       });
-      toast.success("All items marked paid");
+      toast.success(needsPaymentSync ? "Payment record reconciled" : "All items marked paid");
       setMarkAllPaidOpen(false);
       await Promise.all([refreshRun(), fetchAll()]);
     } catch (err) {
@@ -563,6 +579,16 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const pageStart = (currentPage - 1) * PAYROLL_PAGE_SIZE;
   const pageEmployees = visibleEmployees.slice(pageStart, pageStart + PAYROLL_PAGE_SIZE);
   const payslipByItem = useMemo(() => new Map(runPayslips.map((s) => [s.payroll_item_id, s])), [runPayslips]);
+
+  const hasMissingSlips = runItems.some(item => !payslipByItem.has(item.id));
+  const needsPaymentSync = selectedRun?.status === "finalised" && !pendingCount && runItems.length > 0 && !hasMissingSlips;
+  const draftReviewIssue = selectedRun?.status === "draft" && !runLoading && !runError
+    ? !runItems.length || runItems.length !== selectedRun.headcount
+      ? "This draft is missing employee records. Check Pay Profiles and recreate the draft."
+      : runItems.some(item => !Number.isFinite(item.net) || item.net < 0)
+        ? "Review employees with a negative or invalid net salary before finalising."
+        : null
+    : null;
 
   const linkedSlip = linkedSlipId && searchParams.get("workspace") === workspaceId
     ? myPayslips.find((slip) => slip.id === linkedSlipId && slip.workspace_id === workspaceId &&
@@ -765,18 +791,24 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       >
                         <Trash2 className="w-4 h-4 mr-2" /> Delete draft
                       </Button>
-                      <Button size="sm" onClick={() => setFinaliseOpen(true)}>
+                      <Button size="sm" onClick={() => setFinaliseOpen(true)} disabled={runLoading || !!runError || !!draftReviewIssue || runBusy}>
                         <Check className="w-4 h-4 mr-2" /> Finalise
                       </Button>
                     </>
                   )}
-                  {selectedRun.status === "finalised" && !runLoading && !runError && pendingCount > 0 && (
+                  {selectedRun.status === "finalised" && !runLoading && !runError && !hasMissingSlips && (pendingCount > 0 || needsPaymentSync) && (
                     <Button size="sm" onClick={() => setMarkAllPaidOpen(true)}>
-                      <Banknote className="w-4 h-4 mr-2" /> Mark all paid
+                      <Banknote className="w-4 h-4 mr-2" /> {needsPaymentSync ? "Finish payment record" : "Mark all paid"}
                     </Button>
                   )}
                 </div>
 
+                {draftReviewIssue && <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">{draftReviewIssue}</p>}
+                {selectedRun.status !== "draft" && !runLoading && !runError && hasMissingSlips && (
+                  <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">
+                    Some employee rows are missing payslips. Payment recording is blocked for those rows until reviewed.
+                  </p>
+                )}
                 {runTotals && (
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
@@ -908,7 +940,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                                       Adjust
                                     </Button>
                                   )}
-                                  {selectedRun.status === "finalised" && item.status === "pending" && (
+                                  {selectedRun.status === "finalised" && slip && item.status === "pending" && (
                                     <Button size="sm" onClick={() => { setPayMethod(PAYMENT_METHODS[0]); setPayReference(""); setMarkPaidItem(item); }}>
                                       Mark paid
                                     </Button>
@@ -1064,9 +1096,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             )}
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>Month</Label>
+                <Label htmlFor="payroll-run-month">Month</Label>
                 <Select value={String(runMonth)} onValueChange={(v) => setRunMonth(Number(v))}>
-                  <SelectTrigger>
+                  <SelectTrigger id="payroll-run-month">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1079,9 +1111,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label>Year</Label>
+                <Label htmlFor="payroll-run-year">Year</Label>
                 <Select value={String(runYear)} onValueChange={(v) => setRunYear(Number(v))}>
-                  <SelectTrigger>
+                  <SelectTrigger id="payroll-run-year">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1102,8 +1134,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             </div>
             {overtimeEnabled && (
               <div className="grid gap-2">
-                <Label>Overtime multiplier</Label>
+                <Label htmlFor="payroll-overtime-multiplier">Overtime multiplier</Label>
                 <Input
+                  id="payroll-overtime-multiplier"
                   type="number"
                   min="0"
                   step="0.1"
@@ -1116,11 +1149,21 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
               </div>
             )}
           </div>
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+            <span>{draftIssue ?? `${eligibleProfiles.length} eligible employee${eligibleProfiles.length === 1 ? "" : "s"} · ${eligibleProfiles[0].currency}`}</span>
+            {existingDraftPeriod ? <Button variant="outline" size="sm" onClick={() => {
+              setNewRunOpen(false);
+              openRun(existingDraftPeriod);
+            }}>Open existing run</Button> : draftIssue ? <Button variant="outline" size="sm" onClick={() => {
+              setNewRunOpen(false);
+              setPayrollTab("profiles");
+            }}>Open Pay Profiles</Button> : null}
+          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewRunOpen(false)} disabled={creatingRun}>
               Cancel
             </Button>
-            <Button onClick={createRun} disabled={creatingRun}>
+            <Button onClick={createRun} disabled={creatingRun || !!draftIssue}>
               {creatingRun ? "Creating…" : "Create draft run"}
             </Button>
           </DialogFooter>
@@ -1191,15 +1234,17 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       <Dialog open={markAllPaidOpen} onOpenChange={setMarkAllPaidOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Mark all paid</DialogTitle>
+            <DialogTitle>{needsPaymentSync ? "Finish payment record" : "Mark all paid"}</DialogTitle>
             <DialogDescription>
-              Record {pendingCount} outstanding {pendingCount === 1 ? "payment" : "payments"} for {selectedRun?.period_label} with this method. This does not transfer money.
+              {needsPaymentSync
+                ? "Sync payslips with their existing payment records and close the run. This does not record new payments or transfer money."
+                : `Record ${pendingCount} outstanding ${pendingCount === 1 ? "payment" : "payments"} for ${selectedRun?.period_label} with this method. This does not transfer money.`}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-2 py-2">
-            <Label>Payment method</Label>
+          {!needsPaymentSync && <div className="grid gap-2 py-2">
+            <Label htmlFor="payroll-all-payment-method">Payment method</Label>
             <Select value={allPayMethod} onValueChange={setAllPayMethod}>
-              <SelectTrigger>
+              <SelectTrigger id="payroll-all-payment-method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1210,13 +1255,13 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setMarkAllPaidOpen(false)} disabled={runBusy}>
               Cancel
             </Button>
             <Button onClick={submitMarkAllPaid} disabled={runBusy}>
-              {runBusy ? "Saving…" : "Mark all paid"}
+              {runBusy ? "Saving…" : needsPaymentSync ? "Finish payment record" : "Mark all paid"}
             </Button>
           </DialogFooter>
         </DialogContent>

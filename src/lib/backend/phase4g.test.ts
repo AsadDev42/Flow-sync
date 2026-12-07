@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { LocalQueryBuilder } from "./local";
 import { DEMO_USER } from "./localData";
 import { db } from "../db";
@@ -220,6 +220,58 @@ describe("Phase 4g — payroll repos (local backend)", () => {
     }]);
     return profile;
   }
+
+  function january(workspaceId: string) {
+    return { workspaceId, periodStart: "2026-01-01", periodEnd: "2026-01-31",
+      overtimeEnabled: false, overtimeMultiplier: 1.5, createdBy: ME };
+  }
+
+  it("rejects empty and future-only runs without writing a payroll record", async () => {
+    const ws = uniq("ws_no_eligible_payroll");
+    await expect(db.payroll.runs.createDraft(january(ws))).rejects.toThrow(/no eligible pay profiles/i);
+    const profile = await seedProfileWithLeave(ws);
+    await db.payroll.profiles.update(profile.id, { joining_date: "2026-02-01" });
+    await expect(db.payroll.runs.createDraft(january(ws))).rejects.toThrow(/no eligible pay profiles/i);
+    expect(await db.payroll.runs.list(ws)).toEqual([]);
+  });
+
+  it("rejects combined currencies instead of adding unlike amounts", async () => {
+    const ws = uniq("ws_mixed_currency_payroll");
+    await seedProfileWithLeave(ws);
+    await db.payroll.profiles.create({ workspace_id: ws, user_id: OTHER, basic_salary: 100, currency: "USD" });
+    await expect(db.payroll.runs.createDraft(january(ws))).rejects.toThrow(/different currencies/i);
+    expect(await db.payroll.runs.list(ws)).toEqual([]);
+  });
+
+  it("keeps the run a draft when saving its payslips fails, then retries safely", async () => {
+    const ws = uniq("ws_payroll_atomic");
+    await seedProfileWithLeave(ws);
+    const run = await db.payroll.runs.createDraft(january(ws));
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("Storage full"); });
+    try {
+      await expect(db.payroll.runs.finalise(run.id, { by: ME })).rejects.toThrow("Storage full");
+    } finally {
+      write.mockRestore();
+    }
+    expect((await db.payroll.runs.get(run.id))?.status).toBe("draft");
+    expect(await db.payroll.payslips.listForRun(run.id)).toEqual([]);
+    const attempts = await Promise.allSettled([
+      db.payroll.runs.finalise(run.id, { by: ME }),
+      db.payroll.runs.finalise(run.id, { by: ME }),
+    ]);
+    expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(await db.payroll.payslips.listForRun(run.id)).toHaveLength(1);
+  });
+
+  it("blocks finalising an incomplete legacy draft", async () => {
+    const ws = uniq("ws_payroll_incomplete");
+    await seedProfileWithLeave(ws);
+    const run = await db.payroll.runs.createDraft(january(ws));
+    const [item] = await db.payroll.runs.items(run.id);
+    await new LocalQueryBuilder("payroll_items").delete().eq("id", item.id);
+    await expect(db.payroll.runs.finalise(run.id, { by: ME })).rejects.toThrow(/no eligible|missing employee/i);
+    expect((await db.payroll.runs.get(run.id))?.status).toBe("draft");
+  });
 
   it("profiles + components CRUD with enrichment", async () => {
     const ws = uniq("ws_profiles");

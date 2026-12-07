@@ -114,13 +114,14 @@ draft ──finalise──▶ finalised ──all items paid──▶ paid
   └─ one-off lines      └─ locked: no line edits, ever
 ```
 
-- **Draft** — created by `runs.createDraft`. A second run for the same
+- **Draft** — created by `runs.createDraft`. The run and employee rows save together. Empty periods, mixed currencies and duplicate employee profiles are blocked. Joining and effective dates determine eligibility. A second run for the same
   workspace + `period_start` is rejected
   (`A payroll run already exists for this period`). Items can be adjusted
   (one-off lines only; structure lines are read-only in the UI), and the
   draft can be deleted (`runs.removeDraft`).
-- **Finalised** — `runs.finalise` locks the run and generates one
-  payslip per item. After this point corrections happen as an adjustment
+- **Finalised** — `runs.finalise` locks the run and saves one payslip
+  per item in the same operation. Incomplete drafts and negative net amounts
+  must be reviewed before finalising. After this point corrections happen as an adjustment
   in the *next* run, never by editing history (§12 audit rule).
 - **Paid** — items are marked paid individually (`runs.markItemPaid`,
   recording method + optional reference) or in bulk
@@ -219,3 +220,15 @@ browser's "Save as PDF" for a PDF copy).
   generated file; payslips are not emailed (a notification is sent
   instead, per §12's out-of-scope list).
 - Runs are monthly; other pay cycles are out of scope for v1.
+
+
+## Connecting to a hosted workspace
+
+GitHub Pages intentionally uses browser-local demo data and does not send
+email or transfer money. Do not use it with real employee or salary records.
+The Firebase repository can use scoped documents for protected storage; the
+hosted site must first have a configured Firebase project, deployed Firestore
+rules, a real verified sign-in with matching app identity, and properly
+provisioned workspace membership. Never reuse demo identity in hosted payroll.
+For sender setup and paid payslip delivery prerequisites, see
+[Paid payslip email](./payslip-email-delivery.md).
