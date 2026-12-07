@@ -146,8 +146,8 @@ export function ChatSidebarHeading({ title, to, label }: { title: string; to: "/
   return (
     <div className="flex min-w-0 items-center justify-between gap-3">
       <h1 className="shrink-0 whitespace-nowrap text-xl font-bold tracking-tight">{title}</h1>
-      <Button variant="ghost" size="sm" className="h-9 shrink-0 gap-1 rounded-lg px-1 text-xs text-muted-foreground hover:text-foreground" asChild>
-        <Link to={to}>{label}<ChevronRight className="size-3.5" aria-hidden="true" /></Link>
+      <Button variant="ghost" size="sm" className="h-auto min-h-9 min-w-0 gap-1 whitespace-normal rounded-lg px-1 py-1 text-right text-xs leading-tight text-muted-foreground hover:text-foreground" asChild>
+        <Link to={to}><span className="min-w-0">{label}</span><ChevronRight className="size-3.5 shrink-0" aria-hidden="true" /></Link>
       </Button>
     </div>
   );

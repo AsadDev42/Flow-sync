@@ -41,14 +41,26 @@ def exercise(browser, base):
             layout = page.locator(".chat-layout")
             compact = rail.bounding_box()["width"]
             assert 210 <= compact <= 263, (route, compact, layout.bounding_box())
-            assert rail.evaluate("el => el.scrollWidth <= el.clientWidth")
+            assert rail.evaluate("el => el.scrollWidth <= el.clientWidth"), (route, page.viewport_size, rail.evaluate("el => [el.scrollWidth, el.clientWidth]"))
             assert pane.bounding_box()["x"] >= rail.bounding_box()["x"] + compact - 1
             selected = page.url
             assert f"?{param}=" in selected
             page.set_viewport_size({"width": 1100, "height": 680})
             expect(pane).to_be_visible()
             expect(rail).to_be_visible()
-            assert rail.evaluate("el => el.scrollWidth <= el.clientWidth")
+            assert rail.evaluate("el => el.scrollWidth <= el.clientWidth"), (route, page.viewport_size, rail.evaluate("el => [el.scrollWidth, el.clientWidth]"))
+            # Exercise a wider fallback font without changing the actual app scale.
+            style = page.add_style_tag(content=".chat-list h1, .chat-list a { letter-spacing: 0.08em; }")
+            link = rail.get_by_role("link", name="Direct messages" if route == "channels" else "Channels", exact=True)
+            expect(link).to_be_in_viewport(ratio=1)
+            assert link.evaluate("""el => {
+                const box = el.getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(el.querySelector("span"));
+                return [...text.getClientRects(), el.querySelector("svg").getBoundingClientRect()]
+                    .every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
+            }"""), route
+            style.evaluate("el => el.remove()")
             page.set_viewport_size({"width": 1728, "height": 1000})
             expect(pane).to_be_visible()
             expect(rail).to_be_visible()
