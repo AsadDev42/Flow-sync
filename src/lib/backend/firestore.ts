@@ -18,12 +18,13 @@
  */
 import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, getDoc,
-  query, where, documentId, runTransaction, orderBy, limit as fsLimit, onSnapshot, type Firestore,
+  query, where, documentId, runTransaction, writeBatch, orderBy, limit as fsLimit, onSnapshot, type Firestore,
 } from 'firebase/firestore';
 import {
   ref, uploadBytes, getDownloadURL, listAll, deleteObject, type FirebaseStorage,
 } from 'firebase/storage';
 
+import { checkPayrollRows, MAX_ATOMIC_PAYROLL_ITEMS, type FinalisePayroll, type PayrollRow } from "./payrollWrites";
 import { workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
 
 export async function saveFirestoreWorkspaceGeneral(fs: Firestore, workspaceId: string, values: WorkspaceGeneralValues) {
@@ -38,6 +39,41 @@ export async function saveFirestoreWorkspaceGeneral(fs: Firestore, workspaceId: 
       workspace_id: workspaceId,
       settings: { ...workspaceSettingsRecord(previous.data()?.settings), ...settings },
     }, { mergeFields: ["workspace_id", "settings"] });
+  });
+}
+
+export async function createFirestorePayrollDraft(fs: Firestore, run: PayrollRow, items: PayrollRow[]) {
+  checkPayrollRows(items);
+  const batch = writeBatch(fs);
+  const runRef = doc(collection(fs, "payroll_runs"));
+  const created_at = new Date().toISOString();
+  batch.set(runRef, { ...run, created_at });
+  for (const item of items) {
+    batch.set(doc(collection(fs, "payroll_items")), { ...item, created_at, payroll_run_id: runRef.id });
+  }
+  await batch.commit();
+  return { ...run, id: runRef.id, created_at };
+}
+
+export function finaliseFirestorePayroll(fs: Firestore, runId: string, itemIds: string[], result: FinalisePayroll) {
+  if (itemIds.length > MAX_ATOMIC_PAYROLL_ITEMS) throw new Error("This run exceeds the 450-employee limit.");
+  return runTransaction(fs, async transaction => {
+    const runRef = doc(fs, "payroll_runs", runId);
+    const snapshot = await transaction.get(runRef);
+    const data = snapshot.data();
+    if (!data || data.status !== "draft") throw new Error("Only draft runs can be finalised");
+    const run = { ...data, id: runId };
+    const snapshots = await Promise.all(itemIds.map(id => transaction.get(doc(fs, "payroll_items", id))));
+    const items = snapshots.flatMap(item => {
+      const row = item.data();
+      return row && row.payroll_run_id === runId && row.workspace_id === data.workspace_id ? [{ ...row, id: item.id }] : [];
+    });
+    if (items.length !== itemIds.length) throw new Error("This draft changed. Refresh the run and try again.");
+    const { patch, slips } = result(run, items);
+    const created_at = new Date().toISOString();
+    for (const slip of slips) transaction.set(doc(collection(fs, "payslips")), { ...slip, created_at });
+    transaction.update(runRef, patch);
+    return { ...run, ...patch };
   });
 }
 
@@ -116,6 +152,22 @@ export class FirestoreQueryBuilder {
         return { data, error: null, count: saved.length };
       }
 
+      if (this.idEquals !== undefined && !this.filters.length && this.action === 'select') {
+        const snapshot = await getDoc(doc(colRef, this.idEquals));
+        const row = snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null;
+        return { data: this.isSingle || this.isMaybeSingle ? row : row ? [row] : [], error: null, count: row ? 1 : 0 };
+      }
+      if (this.idEquals !== undefined && this.action === 'update') {
+        const refDoc = doc(colRef, this.idEquals);
+        const row = await runTransaction(this.fs, async tx => {
+          const snapshot = await tx.get(refDoc);
+          const previous = snapshot.data();
+          if (!previous || !this.filters.every(f => f.op === '==' && previous[f.col] === f.val)) return null;
+          tx.update(refDoc, this.payload);
+          return { ...previous, ...this.payload, id: snapshot.id };
+        });
+        return { data: this.isSingle || this.isMaybeSingle ? row : row ? [row] : [], error: null, count: row ? 1 : 0 };
+      }
       if (this.action === 'update' || this.action === 'delete') {
         const snap = await getDocs(this.buildQuery());
         let count = 0;

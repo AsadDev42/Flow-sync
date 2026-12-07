@@ -1,3 +1,4 @@
+import { checkPayrollRows, type FinalisePayroll, type PayrollRow } from "./payrollWrites";
 /**
  * LOCAL backend implementation — the clearly-flagged demo fallback.
  *
@@ -141,6 +142,40 @@ function reusableReadSnapshot(): LocalTables | undefined {
 
 function saveDb(tables: Record<string, Row[]>) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(tables)); } catch { /* quota */ }
+}
+
+export function createLocalPayrollDraft(run: PayrollRow, items: PayrollRow[]) {
+  checkPayrollRows(items);
+  const tables = loadDb();
+  const runs = (tables.payroll_runs ??= []);
+  if (runs.some(r => r.workspace_id === run.workspace_id && r.period_start === run.period_start)) {
+    throw new Error("A payroll run already exists for this period");
+  }
+  const created_at = new Date().toISOString();
+  const saved = { ...run, id: genId(), created_at };
+  runs.push(saved);
+  (tables.payroll_items ??= []).push(...items.map(item => ({
+    ...item, id: genId(), created_at, payroll_run_id: saved.id,
+  })));
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  return saved;
+}
+
+export function finaliseLocalPayroll(runId: string, _itemIds: string[], result: FinalisePayroll) {
+  const tables = loadDb();
+  const run = (tables.payroll_runs ?? []).find(row => row.id === runId);
+  if (!run || run.status !== "draft") throw new Error("Only draft runs can be finalised");
+  const items = (tables.payroll_items ?? []).filter(row => row.payroll_run_id === runId && row.workspace_id === run.workspace_id);
+  const { patch, slips } = result(run, items);
+  const savedSlips = (tables.payslips ??= []);
+  if (savedSlips.some(slip => slip.payroll_run_id === runId)) {
+    throw new Error("This draft already has payslips. Review the run before finalising.");
+  }
+  const created_at = new Date().toISOString();
+  savedSlips.push(...slips.map(slip => ({ ...slip, id: genId(), created_at })));
+  Object.assign(run, patch);
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  return run;
 }
 
 type ChildTaskTarget = { workspaceId: string; projectId: string; taskId: string };

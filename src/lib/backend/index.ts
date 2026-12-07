@@ -19,8 +19,8 @@
  */
 import { firestore, firebaseAuth, firebaseStorage, isFirebaseConfigured } from '../firebase';
 import { isPagesDemo } from '../appRouting';
-import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel, saveFirestoreWorkspaceGeneral } from './firestore';
-import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral } from './local';
+import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel, saveFirestoreWorkspaceGeneral, createFirestorePayrollDraft, finaliseFirestorePayroll } from './firestore';
+import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral, createLocalPayrollDraft, finaliseLocalPayroll } from './local';
 
 export type BackendMode = 'firebase' | 'local';
 
@@ -84,4 +84,17 @@ export async function getHostedPayrollAccountId(): Promise<string | null> {
 export function saveTaskPlanning(target: Parameters<typeof saveLocalTaskPlanning>[0], start: string | null, estimate: string) {
   if (backendMode !== "local") throw new Error("Planning is available only in the local demo.");
   return saveLocalTaskPlanning(target, start, estimate);
+}
+
+
+export function createPayrollDraft(run: import("./payrollWrites").PayrollRow, items: import("./payrollWrites").PayrollRow[]) {
+  if (backendMode === "local") return createLocalPayrollDraft(run, items);
+  if (!firestore) throw new Error("Payroll storage is not configured.");
+  return createFirestorePayrollDraft(firestore, run, items);
+}
+
+export function finalisePayroll(runId: string, itemIds: string[], build: import("./payrollWrites").FinalisePayroll) {
+  if (backendMode === "local") return finaliseLocalPayroll(runId, itemIds, build);
+  if (!firestore) throw new Error("Payroll storage is not configured.");
+  return finaliseFirestorePayroll(firestore, runId, itemIds, build);
 }
