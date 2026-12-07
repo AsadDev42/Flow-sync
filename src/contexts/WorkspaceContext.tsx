@@ -624,7 +624,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const saveGeneralSettings = async (id: string, values: WorkspaceGeneralValues) => {
     const actor = roleScope.current.userId;
-    if (!actor || roleScope.current.workspaceId !== id || !values.name.trim()) {
+    if (!actor || roleScope.current.workspaceId !== id || (values.name !== undefined && !values.name.trim())) {
       throw new Error("Open this workspace again before saving.");
     }
     if (backendMode === "firebase") {
@@ -635,7 +635,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         throw new Error("You no longer have permission to change this workspace.");
       }
     }
-    // Respect an earlier logo or appearance update without delaying this
+    // Respect an earlier logo update without delaying this
     // explicit Save by the live-control debounce.
     const pending = pendingWorkspaceWrite.current;
     if (pending?.id === id) {

@@ -33,11 +33,11 @@ export async function saveFirestoreWorkspaceGeneral(fs: Firestore, workspaceId: 
   await runTransaction(fs, async transaction => {
     const [workspace, previous] = await Promise.all([transaction.get(workspaceRef), transaction.get(settingsRef)]);
     if (!workspace.exists()) throw new Error("This workspace is no longer available.");
-    transaction.update(workspaceRef, { name });
+    if (name !== undefined) transaction.update(workspaceRef, { name });
     transaction.set(settingsRef, {
       workspace_id: workspaceId,
       settings: { ...workspaceSettingsRecord(previous.data()?.settings), ...settings },
-    }, { merge: true });
+    }, { mergeFields: ["workspace_id", "settings"] });
   });
 }
 

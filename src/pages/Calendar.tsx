@@ -776,18 +776,23 @@ function CalendarWorkspace() {
             }}
           >
             <div className="flex justify-between items-start">
-              <span className={`text-sm font-medium ${isSameDay(cloneDay, new Date()) ? "bg-primary text-primary-foreground w-6 h-6 rounded-full flex items-center justify-center" : ""}`}>
+              <button
+                type="button"
+                aria-label={`Open ${format(cloneDay, "EEEE, MMMM d, yyyy")}`}
+                className={`min-h-6 min-w-6 rounded-full text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${isSameDay(cloneDay, new Date()) ? "bg-primary text-primary-foreground" : ""}`}
+                onClick={(e) => { e.stopPropagation(); setCurrentDate(cloneDay); setView("Day"); }}
+              >
                 {format(cloneDay, "d")}
-              </span>
+              </button>
             </div>
             <div className="mt-2 space-y-1">
               {shownLeave.map((request) => renderLeaveChip(request, cloneDay))}
               {shownOccurrences.map((occ) => (
-                <div key={occ.key} className={`text-xs p-1 rounded truncate cursor-pointer ${typeChipClass(occ.event.type)}`} onClick={(ev) => { ev.stopPropagation(); openDetails(occ.event, occ.date); }}>
+                <button type="button" key={occ.key} className={`block w-full text-left text-xs p-1 rounded truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${typeChipClass(occ.event.type)}`} onClick={(ev) => { ev.stopPropagation(); openDetails(occ.event, occ.date); }}>
                   {occ.event.source === 'reminder' ? <BellRing className="w-3 h-3 inline mr-1" /> : null}
                   {format(occ.date, 'HH:mm')} {occ.event.title}
                   {occ.event.is_recurring ? <Repeat className="w-3 h-3 inline ml-1" /> : null}
-                </div>
+                </button>
               ))}
               {hiddenCount > 0 && (
                 <div className="text-xs text-muted-foreground pl-1">+{hiddenCount} more</div>
@@ -900,7 +905,9 @@ function CalendarWorkspace() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-foreground flex items-center gap-2">
-                      {event.title}
+                      <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event, occ.date); }}>
+                        {event.title}
+                      </button>
                       {event.source === 'reminder' && <Badge variant="secondary" className="text-[10px]">Reminder</Badge>}
                       {event.is_recurring && <Repeat className="w-3.5 h-3.5 text-muted-foreground" />}
                     </h3>
@@ -986,15 +993,16 @@ function CalendarWorkspace() {
                     const top = (occ.date.getHours() + occ.date.getMinutes() / 60) * 64;
                     const height = occ.event.source === 'event' ? Math.max(32, (occ.event.durationMinutes / 60) * 64) : 32;
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={occ.key}
-                        className={`absolute left-1 right-1 p-1 rounded-md text-xs cursor-pointer shadow-sm overflow-hidden ${typeBlockClass(occ.event.type)}`}
+                        className={`absolute left-1 right-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring p-1 rounded-md text-xs cursor-pointer shadow-sm overflow-hidden ${typeBlockClass(occ.event.type)}`}
                         style={{ top: `${top}px`, height: `${height}px` }}
                         onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
                       >
-                        <div className="font-medium truncate">{occ.event.title}</div>
-                        <div className="text-[10px] opacity-90">{format(occ.date, 'HH:mm')}</div>
-                      </div>
+                        <span className="block font-medium truncate">{occ.event.title}</span>
+                        <span className="block text-[10px] opacity-90">{format(occ.date, 'HH:mm')}</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -1040,16 +1048,17 @@ function CalendarWorkspace() {
                 const top = (occ.date.getHours() + occ.date.getMinutes() / 60) * 64;
                 const height = occ.event.source === 'event' ? Math.max(48, (occ.event.durationMinutes / 60) * 64) : 48;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={occ.key}
-                    className={`absolute left-2 right-4 p-2 rounded-lg cursor-pointer shadow-md ${typeBlockClass(occ.event.type)}`}
+                    className={`absolute left-2 right-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring p-2 rounded-lg cursor-pointer shadow-md ${typeBlockClass(occ.event.type)}`}
                     style={{ top: `${top}px`, height: `${height}px` }}
                     onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
                   >
-                    <div className="font-medium">{occ.event.title}</div>
-                    <div className="text-xs opacity-90 mt-1">{format(occ.date, 'HH:mm')}{occ.event.duration ? ` (${occ.event.duration})` : ''} - {occ.event.type}</div>
-                    {occ.event.description && <div className="text-xs opacity-80 mt-1 truncate">{occ.event.description}</div>}
-                  </div>
+                    <span className="block font-medium">{occ.event.title}</span>
+                    <span className="block text-xs opacity-90 mt-1">{format(occ.date, 'HH:mm')}{occ.event.duration ? ` (${occ.event.duration})` : ''} - {occ.event.type}</span>
+                    {occ.event.description && <span className="block text-xs opacity-80 mt-1 truncate">{occ.event.description}</span>}
+                  </button>
                 );
               })}
             </div>
@@ -1077,7 +1086,9 @@ function CalendarWorkspace() {
           </div>
           <div>
             <h4 className="font-semibold text-sm text-foreground flex items-center gap-1.5">
-              {event.title}
+              <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event); }}>
+                {event.title}
+              </button>
               {event.is_recurring && <Repeat className="w-3 h-3 text-muted-foreground" />}
             </h4>
             <p className="text-xs text-muted-foreground">
@@ -1331,7 +1342,14 @@ function CalendarWorkspace() {
                             return (
                               <Badge key={pId} variant="secondary" className="flex items-center gap-1">
                                 {m?.name || m?.email}
-                                <X className="w-3 h-3 cursor-pointer" onClick={() => setNewEvent({ ...newEvent, participants: newEvent.participants?.filter(id => id !== pId) })} />
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${m?.name || m?.email || "participant"}`}
+                                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                                  onClick={() => setNewEvent({ ...newEvent, participants: newEvent.participants?.filter(id => id !== pId) })}
+                                >
+                                  <X className="w-3 h-3" aria-hidden="true" />
+                                </button>
                               </Badge>
                             );
                           })}

@@ -124,9 +124,9 @@ export default function SopEditorDialog({ open, onOpenChange, doc, categories, o
           </div>
 
           <div className="grid gap-2">
-            <Label>Category</Label>
+            <Label htmlFor="sop-category">Category</Label>
             <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger>
+              <SelectTrigger id="sop-category">
                 <SelectValue placeholder="Select a category" />
               </SelectTrigger>
               <SelectContent>

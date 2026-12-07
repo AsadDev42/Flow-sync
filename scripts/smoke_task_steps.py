@@ -18,7 +18,8 @@ def check(page, base, width):
     page.get_by_role("heading", name="Task Steps sample", exact=True).click()
     page.get_by_role("tab", name="Tasks", exact=True).click()
     page.get_by_role("link", name="Open in Tasks", exact=True).click()
-    project_id = page.get_by_role("combobox", name="Filter by project").input_value()
+    project_id = parse_qs(urlparse(page.url).fragment.split("?", 1)[1])["project"][0]
+    expect(page.get_by_role("combobox", name="Filter by project")).to_have_value(project_id)
     page.get_by_role("button", name="New Task", exact=True).click()
     form = page.get_by_role("dialog", name="Create New Task")
     title = "Check the shared handoff"

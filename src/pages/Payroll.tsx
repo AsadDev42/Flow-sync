@@ -151,6 +151,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [viewPayslip, setViewPayslip] = useState<Payslip | null>(null);
 
   // Runs
+  const profileSearchInput = useRef<HTMLInputElement>(null);
+  const [profileSearch, setProfileSearch] = useState("");
+  const [profilePage, setProfilePage] = useState(1);
   const [payrollTab, setPayrollTab] = useState("profiles");
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const [runItems, setRunItems] = useState<PayrollItem[]>([]);
@@ -190,6 +193,20 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [cancelAdvanceTarget, setCancelAdvanceTarget] = useState<Advance | null>(null);
 
   const profileByUser = useMemo(() => new Map(profiles.map((p) => [p.user_id, p])), [profiles]);
+  const matchingProfiles = useMemo(() => {
+    const query = profileSearch.trim().toLocaleLowerCase();
+    if (!query) return teamMembers;
+    return teamMembers.filter((member) => {
+      const profile = profileByUser.get(member.id);
+      return [member.name, member.email, profile?.user_name, profile?.user_email]
+        .some((value) => value?.toLocaleLowerCase().includes(query));
+    });
+  }, [profileSearch, teamMembers, profileByUser]);
+  const profilePageCount = Math.max(1, Math.ceil(matchingProfiles.length / PAYROLL_PAGE_SIZE));
+  const currentProfilePage = Math.min(profilePage, profilePageCount);
+  const profileOffset = (currentProfilePage - 1) * PAYROLL_PAGE_SIZE;
+  const visibleProfiles = matchingProfiles.slice(profileOffset, profileOffset + PAYROLL_PAGE_SIZE);
+
 
   const fetchAll = useCallback(async () => {
     if (!workspaceId || !myId) return;
@@ -571,49 +588,75 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             {teamMembers.length === 0 ? (
               <Card className="p-8 text-center text-muted-foreground">No team members in this workspace yet.</Card>
             ) : (
-              <div className="space-y-2">
-                {teamMembers.map((m) => {
-                  const profile = profileByUser.get(m.id);
-                  return (
-                    <motion.div
-                      key={m.id}
-                      initial={reduceMotion ? false : { opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={spring}
-                      className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-xl border border-border/50 bg-card"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-sm text-foreground">{profile?.user_name ?? m.name}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">{profile?.user_email ?? m.email}</p>
-                      </div>
-                      {profile ? (
-                        <>
-                          <span className="text-sm tabular-nums text-foreground">
-                            {formatMoney(profile.basic_salary, profile.currency)}
-                            <span className="text-muted-foreground"> / month</span>
-                          </span>
-                          <PayrollStatusChip status={profile.status} />
-                        </>
-                      ) : (
-                        <span className="text-sm text-muted-foreground">Not set</span>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setProfileTarget({
-                            member: { id: m.id, name: m.name, email: m.email },
-                            profile: profile ?? null,
-                          })
-                        }
-                      >
-                        <Pencil className="w-3.5 h-3.5 mr-1.5" />
-                        {profile ? "Edit" : "Set up"}
-                      </Button>
-                    </motion.div>
-                  );
-                })}
-              </div>
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input ref={profileSearchInput} className="w-full sm:max-w-xs" aria-label="Find an employee" placeholder="Search by name or email"
+                    value={profileSearch} onChange={(event) => { setProfileSearch(event.target.value); setProfilePage(1); }} />
+                  {profileSearch && <Button variant="ghost" size="sm" aria-label="Clear employee search" onClick={() => {
+                    setProfileSearch(""); setProfilePage(1); profileSearchInput.current?.focus();
+                  }}>Clear</Button>}
+                </div>
+                {matchingProfiles.length === 0 ? (
+                  <Card className="p-8 text-center text-muted-foreground">No employees match your search.</Card>
+                ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 justify-between">
+                    <p className="text-sm text-muted-foreground" role="status">
+                      Showing {profileOffset + 1}–{profileOffset + visibleProfiles.length} of {matchingProfiles.length} {matchingProfiles.length === 1 ? "employee" : "employees"}
+                    </p>
+                    {profilePageCount > 1 && <nav aria-label="Pay profile pages" className="flex flex-wrap items-center gap-2">
+                      <Button variant="outline" size="sm" aria-label="Previous profile page" disabled={currentProfilePage === 1}
+                        onClick={() => setProfilePage(currentProfilePage - 1)}>Previous</Button>
+                      <Button variant="outline" size="sm" aria-label="Next profile page" disabled={currentProfilePage === profilePageCount}
+                        onClick={() => setProfilePage(currentProfilePage + 1)}>Next</Button>
+                    </nav>}
+                  </div>
+                  <div className="space-y-2">
+                    {visibleProfiles.map((m) => {
+                      const profile = profileByUser.get(m.id);
+                      return (
+                        <motion.div
+                          key={m.id}
+                          initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={spring}
+                          className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-xl border border-border/50 bg-card"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <p className="font-medium text-sm text-foreground">{profile?.user_name ?? m.name}</p>
+                            <p className="text-xs text-muted-foreground mt-0.5">{profile?.user_email ?? m.email}</p>
+                          </div>
+                          {profile ? (
+                            <>
+                              <span className="text-sm tabular-nums text-foreground">
+                                {formatMoney(profile.basic_salary, profile.currency)}
+                                <span className="text-muted-foreground"> / month</span>
+                              </span>
+                              <PayrollStatusChip status={profile.status} />
+                            </>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">Not set</span>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setProfileTarget({
+                                member: { id: m.id, name: m.name, email: m.email },
+                                profile: profile ?? null,
+                              })
+                            }
+                          >
+                            <Pencil className="w-3.5 h-3.5 mr-1.5" />
+                            {profile ? "Edit" : "Set up"}
+                          </Button>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                </>
+                )}
+              </>
             )}
             <p className="text-xs text-muted-foreground flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" />
@@ -1187,9 +1230,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
           </DialogHeader>
           <div className="grid gap-4 py-2">
             <div className="grid gap-2">
-              <Label>Team member</Label>
+              <Label htmlFor="advance-member">Team member</Label>
               <Select value={advMemberId} onValueChange={setAdvMemberId}>
-                <SelectTrigger>
+                <SelectTrigger id="advance-member">
                   <SelectValue placeholder="Pick a member" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1203,8 +1246,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>Amount</Label>
+                <Label htmlFor="advance-amount">Amount</Label>
                 <Input
+                  id="advance-amount"
                   type="number"
                   min="0"
                   value={advAmount}
@@ -1213,13 +1257,13 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                 />
               </div>
               <div className="grid gap-2">
-                <Label>Date</Label>
-                <Input type="date" value={advDate} onChange={(e) => setAdvDate(e.target.value)} />
+                <Label htmlFor="advance-date">Date</Label>
+                <Input id="advance-date" type="date" value={advDate} onChange={(e) => setAdvDate(e.target.value)} />
               </div>
             </div>
             <div className="grid gap-2">
-              <Label>Reason (optional)</Label>
-              <Input value={advReason} onChange={(e) => setAdvReason(e.target.value)} placeholder="Why is this advance given?" />
+              <Label htmlFor="advance-reason">Reason (optional)</Label>
+              <Input id="advance-reason" value={advReason} onChange={(e) => setAdvReason(e.target.value)} placeholder="Why is this advance given?" />
             </div>
           </div>
           <DialogFooter>
@@ -1246,8 +1290,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2 py-2">
-            <Label>Recovered amount</Label>
+            <Label htmlFor="advance-recovery-amount">Recovered amount</Label>
             <Input
+              id="advance-recovery-amount"
               type="number"
               min="0"
               value={recoveryAmount}

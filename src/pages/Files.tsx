@@ -495,7 +495,7 @@ function WorkspaceFiles() {
           </div>
 
           <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-            <SelectTrigger className="w-32 bg-background border-border">
+            <SelectTrigger aria-label="Sort files by" className="w-28 bg-background border-border">
               <SortAsc className="w-3.5 h-3.5 mr-1.5" />
               <SelectValue />
             </SelectTrigger>
@@ -506,6 +506,16 @@ function WorkspaceFiles() {
               <SelectItem value="type">Type</SelectItem>
             </SelectContent>
           </Select>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={sortDir === "asc" ? "Change file sort to descending" : "Change file sort to ascending"}
+            title={sortDir === "asc" ? "Sort descending" : "Sort ascending"}
+            onClick={() => toggleSort(sortKey)}
+          >
+            <SortAsc aria-hidden="true" className={`h-4 w-4 ${sortDir === "desc" ? "rotate-180" : ""}`} />
+          </Button>
 
           <div className="flex border border-border rounded-md overflow-hidden bg-background">
             <button
@@ -600,7 +610,7 @@ function WorkspaceFiles() {
                 </div>
               ) : (
                 <Card className="overflow-hidden">
-                  <div className="grid grid-cols-12 gap-4 px-4 py-2.5 text-xs font-medium text-muted-foreground border-b border-border bg-muted/30">
+                  <div className="hidden grid-cols-12 gap-3 px-4 py-2.5 lg:grid text-xs font-medium text-muted-foreground border-b border-border bg-muted/30">
                     <button className="col-span-4 text-left flex items-center gap-1" onClick={() => toggleSort("name")}>
                       Name {sortKey === "name" && <SortAsc className={`w-3 h-3 ${sortDir === "desc" ? "rotate-180" : ""}`} />}
                     </button>
@@ -617,26 +627,45 @@ function WorkspaceFiles() {
                     {files.map((file) => {
                       const { Icon, color, bg } = getFileIcon(file.fileType);
                       return (
-                        <div key={file.id} className="grid grid-cols-12 gap-4 px-4 py-3 items-center hover:bg-muted/30 transition-colors group">
-                          <div className="col-span-4 flex items-center gap-3 min-w-0">
-                            <div className={`w-8 h-8 shrink-0 rounded ${bg} flex items-center justify-center`}>
-                              <Icon className={`w-4 h-4 ${color}`} />
+                        <div key={file.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-2.5 items-center lg:grid-cols-12 lg:px-4 hover:bg-muted/30 transition-colors group">
+                          <div className="min-w-0 lg:col-span-4">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className={`h-8 w-8 shrink-0 rounded ${bg} flex items-center justify-center`}>
+                                <Icon aria-hidden="true" className={`w-4 h-4 ${color}`} />
+                              </div>
+                              {isPreviewable(file.fileType) ? (
+                                <button
+                                  type="button"
+                                  aria-label={`Preview ${file.name}`}
+                                  className="min-h-9 min-w-0 truncate rounded text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  title={file.name}
+                                  onClick={() => setPreviewItem(file)}
+                                >
+                                  {file.name}
+                                </button>
+                              ) : (
+                                <span className="truncate text-sm font-medium text-foreground" title={file.name}>{file.name}</span>
+                              )}
                             </div>
-                            <span className="font-medium text-foreground text-sm truncate">{file.name}</span>
+                            <div className="ml-10 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground lg:hidden">
+                              <span>{file.size}</span>
+                              <span>{file.date}</span>
+                              <span className="max-w-full truncate">{file.owner}</span>
+                            </div>
                           </div>
-                          <div className="col-span-2 text-sm text-muted-foreground">{file.size}</div>
-                          <div className="col-span-2 text-sm text-muted-foreground">{file.date}</div>
-                          <div className="col-span-3 flex items-center gap-2 min-w-0">
+                          <div className="hidden text-sm text-muted-foreground lg:col-span-2 lg:block">{file.size}</div>
+                          <div className="hidden text-sm text-muted-foreground lg:col-span-2 lg:block">{file.date}</div>
+                          <div className="hidden min-w-0 items-center gap-2 lg:col-span-3 lg:flex">
                             {file.ownerAvatar ? (
-                              <img src={file.ownerAvatar} alt={file.owner} className="w-5 h-5 rounded-full object-cover shrink-0" />
+                              <img src={file.ownerAvatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover" />
                             ) : (
-                              <div className="w-5 h-5 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                              <div aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10">
                                 <span className="text-[10px] font-medium text-primary">{file.owner.charAt(0).toUpperCase()}</span>
                               </div>
                             )}
-                            <span className="text-sm text-muted-foreground truncate">{file.owner}</span>
+                            <span className="truncate text-sm text-muted-foreground">{file.owner}</span>
                           </div>
-                          <div className="col-span-1 flex justify-end">
+                          <div className="flex justify-end lg:col-span-1">
                             <FileActions
                               file={file}
                               allFolders={allFolders}

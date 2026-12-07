@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal, Settings2, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap, Building2, CircleUserRound, Globe2, Palette, Shield, ShieldCheck, UsersRound } from "lucide-react";
-import { useWorkspace, type TeamMember } from "@/contexts/WorkspaceContext";
+import { useWorkspace, type TeamMember, type Workspace } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
 import { useToast } from "@/hooks/use-toast";
@@ -175,8 +175,12 @@ function WorkspaceSettings() {
   const [editMemberRole, setEditMemberRole] = useState("");
   const [localName, applyWorkspaceName] = useState(activeWorkspace?.name || "");
   const setLocalName = (value: string) => { workspaceDraft.current.name++; applyWorkspaceName(value); };
-  const [savingGeneral, setSavingGeneral] = useState(false);
-  const [generalSaveError, setGeneralSaveError] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSaveError, setSettingsSaveError] = useState<{ section: string; message: string } | null>(null);
+  const [appearanceDraft, setAppearanceDraft] = useState<NonNullable<Workspace["appearance"]> | null>(null);
+  const appearance = appearanceDraft ?? activeWorkspace?.appearance ?? {};
+  const setAppearance = (patch: Partial<NonNullable<Workspace["appearance"]>>) =>
+    setAppearanceDraft(draft => ({ ...(draft ?? activeWorkspace?.appearance), ...patch }));
   const generalSaveLock = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [suggestedColors, setSuggestedColors] = useState<{primary: string, secondary: string, accent: string} | null>(null);
@@ -405,46 +409,38 @@ function WorkspaceSettings() {
     if (!workspaceDraft.current.name) applyWorkspaceName(activeWorkspace.name);
   }, [activeWorkspace?.id, activeWorkspace?.name, activeWorkspace?.brandColor, activeWorkspace?.accentColor]);
 
-  const handleSaveGeneral = async () => {
-    if (!activeWorkspace || !isAdmin || !localName.trim() || generalSaveLock.current) return;
+  const handleSaveSettings = async (section: "general" | "workspace" | "appearance") => {
+    const saveAppearance = section === "appearance";
+    if (!activeWorkspace || !isAdmin || (!saveAppearance && !localName.trim()) || generalSaveLock.current) return;
     generalSaveLock.current = true;
-    setSavingGeneral(true);
-    setGeneralSaveError("");
+    setSavingSettings(true);
+    setSettingsSaveError(null);
     const submittedDraft = { ...workspaceDraft.current };
     try {
       await saveGeneralSettings(activeWorkspace.id, {
-        name: localName.trim(),
+        ...(!saveAppearance ? { name: localName.trim() } : {}),
+        ...(saveAppearance ? { appearance: Object.fromEntries(Object.entries(appearance).filter((entry): entry is [string, string] => typeof entry[1] === "string")) } : {}),
         brandColor: localBrandColor,
         accentColor: localAccentColor,
         color: localBrandColor.startsWith("#") ? "bg-primary text-primary-foreground ring-primary" : `${localBrandColor} text-white ring-${localBrandColor.replace("bg-", "")}`,
       });
       for (const key of ["name", "brandColor", "accentColor"] as const) {
+        if (key === "name" && saveAppearance) continue;
         if (workspaceDraft.current[key] === submittedDraft[key]) workspaceDraft.current[key] = 0;
       }
-      toast({ title: "Settings Saved", description: "Workspace settings have been updated successfully." });
+      if (saveAppearance) setAppearanceDraft(draft => draft === appearanceDraft ? null : draft);
+      toast({ title: saveAppearance ? "Appearance Saved" : "Settings Saved", description: "Workspace settings have been updated." });
     } catch (error) {
-      setGeneralSaveError(error instanceof DOMException && error.name === "QuotaExceededError"
+      setSettingsSaveError({ section, message: error instanceof DOMException && error.name === "QuotaExceededError"
         ? "Browser storage is full. Free up space and try again."
-        : error instanceof Error ? error.message : "Workspace settings couldn’t be saved. Try again.");
+        : error instanceof Error ? error.message : "Workspace settings couldn’t be saved. Try again." });
     } finally {
       generalSaveLock.current = false;
-      setSavingGeneral(false);
+      setSavingSettings(false);
     }
   };
-
-  const handleSaveWorkspace = () => {
-    if (!activeWorkspace || !isAdmin || !localName.trim()) return;
-    updateWorkspace(activeWorkspace.id, {
-      name: localName.trim(),
-      brandColor: localBrandColor,
-      accentColor: localAccentColor,
-      color: localBrandColor.startsWith('#') ? 'bg-primary text-primary-foreground ring-primary' : `${localBrandColor} text-white ring-${localBrandColor.replace('bg-', '')}`
-    });
-    toast({
-      title: "Settings Saved",
-      description: "Workspace settings have been updated successfully.",
-    });
-  };
+  const saveError = (section: string) => settingsSaveError?.section === section &&
+    <p role="alert" className="text-sm text-foreground">{settingsSaveError.message}</p>;
   const directory = teamMembers;
   const memberQuery = memberSearch.trim().toLowerCase();
   const filteredDirectory = useMemo(() => directory.filter((member) =>
@@ -688,10 +684,10 @@ function WorkspaceSettings() {
           </div>
 
           <div className="space-y-3 border-y border-border/70 px-1 py-3">
-            {generalSaveError && <p role="alert" className="text-sm text-foreground">{generalSaveError}</p>}
+            {saveError("general")}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
-              <Button type="button" onClick={handleSaveGeneral} disabled={savingGeneral || !localName.trim()} className="w-full sm:ml-auto sm:w-auto">{savingGeneral ? "Saving…" : "Save Changes"}</Button>
+              <Button type="button" onClick={() => void handleSaveSettings("general")} disabled={savingSettings || !localName.trim()} className="w-full sm:ml-auto sm:w-auto">{savingSettings ? "Saving…" : "Save Changes"}</Button>
             </div>
           </div>
 
@@ -823,9 +819,12 @@ function WorkspaceSettings() {
                     <Switch aria-label="Custom login page unavailable" disabled checked={false} />
                   </div>
           </Card>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/70 px-1 py-3">
-            <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
-            <Button type="button" onClick={handleSaveWorkspace} className="w-full sm:ml-auto sm:w-auto">Save Changes</Button>
+          <div className="space-y-3 border-y border-border/70 px-1 py-3">
+            {saveError("workspace")}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">Changes apply to this workspace.</p>
+              <Button type="button" onClick={() => void handleSaveSettings("workspace")} disabled={savingSettings || !localName.trim()} className="w-full sm:ml-auto sm:w-auto">{savingSettings ? "Saving…" : "Save Changes"}</Button>
+            </div>
           </div>
         </TabsContent>}
 
@@ -1005,10 +1004,12 @@ function WorkspaceSettings() {
                               onSelect={() => setTransferTarget(member)}>Transfer Ownership{backendMode !== "local" ? " (unavailable)" : ""}</DropdownMenuItem>
                           )}
 
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive dark:text-red-500 dark:focus:text-red-500" onClick={() => setMemberToDelete(member)}>
-                            {member.status === 'Pending' ? 'Cancel Invitation' : 'Remove from Workspace'}
-                          </DropdownMenuItem>
+                          {member.status !== 'Pending' && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem className="text-destructive focus:text-destructive dark:text-red-500 dark:focus:text-red-500" onClick={() => setMemberToDelete(member)}>Remove from Workspace</DropdownMenuItem>
+                            </>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
@@ -1292,7 +1293,7 @@ function WorkspaceSettings() {
         {permittedTab("appearance") && <TabsContent value="appearance" className="space-y-4 sm:space-y-5">
           <header className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Appearance</h2>
-            <p className="text-sm leading-relaxed text-muted-foreground">Customize the look and feel of your workspace.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">Customize the look and feel of your workspace. Select Save Appearance to apply your changes.</p>
           </header>
           <Card className="min-w-0 space-y-4 p-4 sm:p-6" aria-label="Interface">
               <div className="space-y-1">
@@ -1302,7 +1303,7 @@ function WorkspaceSettings() {
               <div className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Default workspace theme</Label>
-                  <Select value={activeWorkspace.appearance?.themeMode || 'system'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, themeMode: val as any } })}>
+                  <Select value={appearance.themeMode || 'system'} onValueChange={(val) => setAppearance({ themeMode: val as "light" | "dark" | "system" })}>
                     <SelectTrigger aria-label="Default workspace theme">
                       <SelectValue placeholder="Select theme" />
                     </SelectTrigger>
@@ -1316,7 +1317,7 @@ function WorkspaceSettings() {
                 </div>
                 <div className="space-y-2">
                   <Label>Font Selection</Label>
-                  <Select value={activeWorkspace.appearance?.font || 'Inter'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, font: val } })}>
+                  <Select value={appearance.font || 'Inter'} onValueChange={(val) => setAppearance({ font: val })}>
                     <SelectTrigger aria-label="Font Selection">
                       <SelectValue placeholder="Select font" />
                     </SelectTrigger>
@@ -1330,7 +1331,7 @@ function WorkspaceSettings() {
                 </div>
                 <div className="space-y-2">
                   <Label>Density Options</Label>
-                  <Select value={activeWorkspace.appearance?.density || 'Comfortable'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, density: val } })}>
+                  <Select value={appearance.density || 'Comfortable'} onValueChange={(val) => setAppearance({ density: val })}>
                     <SelectTrigger aria-label="Density Options">
                       <SelectValue placeholder="Select density" />
                     </SelectTrigger>
@@ -1343,7 +1344,7 @@ function WorkspaceSettings() {
                 </div>
                 <div className="space-y-2">
                   <Label>Sidebar Layout</Label>
-                  <Select value={activeWorkspace.appearance?.sidebarLayout || 'Standard'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, sidebarLayout: val } })}>
+                  <Select value={appearance.sidebarLayout || 'Standard'} onValueChange={(val) => setAppearance({ sidebarLayout: val })}>
                     <SelectTrigger aria-label="Sidebar Layout">
                       <SelectValue placeholder="Select layout" />
                     </SelectTrigger>
@@ -1371,7 +1372,6 @@ function WorkspaceSettings() {
                             aria-label="Custom primary color" value={localBrandColor.startsWith('#') ? localBrandColor : '#3B82F6'}
                             onChange={(e) => {
                               setLocalBrandColor(e.target.value);
-                              updateWorkspace(activeWorkspace.id, { brandColor: e.target.value });
                             }}
                             className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                           />
@@ -1388,7 +1388,6 @@ function WorkspaceSettings() {
                             aria-label="Custom accent color" value={localAccentColor.startsWith('#') ? localAccentColor : '#6366F1'}
                             onChange={(e) => {
                               setLocalAccentColor(e.target.value);
-                              updateWorkspace(activeWorkspace.id, { accentColor: e.target.value });
                             }}
                             className="absolute inset-[-10px] w-12 h-12 cursor-pointer"
                           />
@@ -1403,7 +1402,7 @@ function WorkspaceSettings() {
                       <Label>Secondary</Label>
                       <div className="flex gap-2 items-center">
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Secondary" value={activeWorkspace.appearance?.secondaryColor || '#64748B'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, secondaryColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                          <input type="color" aria-label="Secondary" value={appearance.secondaryColor || '#64748B'} onChange={(e) => setAppearance({ secondaryColor: e.target.value })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
                         </div>
                       </div>
                     </div>
@@ -1411,7 +1410,7 @@ function WorkspaceSettings() {
                       <Label>Text Color</Label>
                       <div className="flex gap-2 items-center">
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Text Color" value={activeWorkspace.appearance?.textColor || '#0F172A'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, textColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                          <input type="color" aria-label="Text Color" value={appearance.textColor || '#0F172A'} onChange={(e) => setAppearance({ textColor: e.target.value })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
                         </div>
                       </div>
                     </div>
@@ -1419,7 +1418,7 @@ function WorkspaceSettings() {
                       <Label>Background</Label>
                       <div className="flex gap-2 items-center">
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Background" value={activeWorkspace.appearance?.backgroundColor || '#0B1020'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, backgroundColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                          <input type="color" aria-label="Background" value={appearance.backgroundColor || '#0B1020'} onChange={(e) => setAppearance({ backgroundColor: e.target.value })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
                         </div>
                       </div>
                     </div>
@@ -1427,7 +1426,7 @@ function WorkspaceSettings() {
                       <Label>Sidebar</Label>
                       <div className="flex gap-2 items-center">
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Sidebar" value={activeWorkspace.appearance?.sidebarColor || '#131B2E'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, sidebarColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                          <input type="color" aria-label="Sidebar" value={appearance.sidebarColor || '#131B2E'} onChange={(e) => setAppearance({ sidebarColor: e.target.value })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
                         </div>
                       </div>
                     </div>
@@ -1435,7 +1434,7 @@ function WorkspaceSettings() {
                       <Label>Card Color</Label>
                       <div className="flex gap-2 items-center">
                         <div className="relative w-8 h-8 rounded-full overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Card Color" value={activeWorkspace.appearance?.cardColor || '#1A2438'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, cardColor: e.target.value } })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
+                          <input type="color" aria-label="Card Color" value={appearance.cardColor || '#1A2438'} onChange={(e) => setAppearance({ cardColor: e.target.value })} className="absolute inset-[-10px] w-12 h-12 cursor-pointer" />
                         </div>
                       </div>
                     </div>
@@ -1461,22 +1460,14 @@ function WorkspaceSettings() {
                             setLocalBrandColor(preset.p);
                             setLocalAccentColor(preset.a);
 
-                            // Get existing appearance or create new one
-                            const currentAppearance = activeWorkspace.appearance || {};
-
-                            updateWorkspace(activeWorkspace.id, {
-                              brandColor: preset.p,
-                              accentColor: preset.a,
-                              appearance: {
-                                ...currentAppearance,
-                                backgroundColor: undefined,
-                                cardColor: undefined,
-                                sidebarColor: undefined,
-                                textColor: undefined,
-                                secondaryColor: undefined,
-                                gradientStart: undefined,
-                                gradientEnd: undefined
-                              }
+                            setAppearance({
+                              backgroundColor: undefined,
+                              cardColor: undefined,
+                              sidebarColor: undefined,
+                              textColor: undefined,
+                              secondaryColor: undefined,
+                              gradientStart: undefined,
+                              gradientEnd: undefined,
                             });
                           }}
                         >
@@ -1497,18 +1488,18 @@ function WorkspaceSettings() {
                       <div className="space-y-2">
                         <Label className="text-xs text-muted-foreground">Start Color</Label>
                         <div className="relative w-full h-8 rounded-md overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="Start Color" value={activeWorkspace.appearance?.gradientStart || '#4F8CFF'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientStart: e.target.value } })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
+                          <input type="color" aria-label="Start Color" value={appearance.gradientStart || '#4F8CFF'} onChange={(e) => setAppearance({ gradientStart: e.target.value })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
                         </div>
                       </div>
                       <div className="space-y-2">
                         <Label className="text-xs text-muted-foreground">End Color</Label>
                         <div className="relative w-full h-8 rounded-md overflow-hidden border border-border/50 cursor-pointer">
-                          <input type="color" aria-label="End Color" value={activeWorkspace.appearance?.gradientEnd || '#6C5CE7'} onChange={(e) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientEnd: e.target.value } })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
+                          <input type="color" aria-label="End Color" value={appearance.gradientEnd || '#6C5CE7'} onChange={(e) => setAppearance({ gradientEnd: e.target.value })} className="absolute inset-[-10px] w-full h-12 cursor-pointer" />
                         </div>
                     </div>
                       <div className="space-y-2">
                         <Label className="text-xs text-muted-foreground">Direction</Label>
-                        <Select value={activeWorkspace.appearance?.gradientDirection || 'to right'} onValueChange={(val) => updateWorkspace(activeWorkspace.id, { appearance: { ...activeWorkspace.appearance, gradientDirection: val } })}>
+                        <Select value={appearance.gradientDirection || 'to right'} onValueChange={(val) => setAppearance({ gradientDirection: val })}>
                           <SelectTrigger aria-label="Direction">
                             <SelectValue placeholder="Direction" />
                           </SelectTrigger>
@@ -1531,15 +1522,7 @@ function WorkspaceSettings() {
                           key={i}
                           variant="outline"
                           className="h-auto min-h-10 min-w-0 justify-start gap-2 whitespace-normal py-2 text-left"
-                          onClick={() => {
-                            updateWorkspace(activeWorkspace.id, {
-                              appearance: {
-                                ...activeWorkspace.appearance,
-                                gradientStart: preset.start,
-                                gradientEnd: preset.end
-                              }
-                            });
-                          }}
+                          onClick={() => setAppearance({ gradientStart: preset.start, gradientEnd: preset.end })}
                         >
                           <div className="size-4 shrink-0 rounded-full" style={{ background: `linear-gradient(to right, ${preset.start}, ${preset.end})` }} />
                           <span className="text-xs">{preset.name}</span>
@@ -1548,10 +1531,8 @@ function WorkspaceSettings() {
                     </div>
           </Card>
           <div className="flex flex-wrap items-center justify-end gap-3 border-y border-border/70 px-1 py-3">
-              <Button onClick={() => {
-                handleSaveWorkspace();
-                toast({ title: "Appearance Saved", description: "Your workspace appearance has been updated." });
-              }} className="w-full sm:w-auto">Save Appearance</Button>
+              {settingsSaveError?.section === "appearance" && <div className="w-full">{saveError("appearance")}</div>}
+              <Button type="button" onClick={() => void handleSaveSettings("appearance")} disabled={savingSettings} className="w-full sm:w-auto">{savingSettings ? "Saving…" : "Save Appearance"}</Button>
 
               <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
                 <DialogTrigger asChild>
@@ -1565,7 +1546,7 @@ function WorkspaceSettings() {
                   </DialogHeader>
                   <div className="py-2">
                     <p className="text-sm text-muted-foreground">
-                      This will reset your custom colors, gradients, and theme presets. Your theme mode (Light/Dark), font, density, and layout will not be changed.
+                      This selects the default colors and gradients. Save Appearance to apply them. Your theme mode, font, density, and layout stay the same.
                     </p>
                   </div>
                   <DialogFooter>
@@ -1574,28 +1555,21 @@ function WorkspaceSettings() {
                       variant="destructive"
                       onClick={() => {
                         setLocalBrandColor('bg-blue-500');
-                        setLocalAccentColor('bg-blue-100');
+                        setLocalAccentColor('bg-indigo-500');
 
-                        const currentAppearance = activeWorkspace.appearance || {};
-
-                        updateWorkspace(activeWorkspace.id, {
-                          brandColor: 'bg-blue-500',
-                          accentColor: 'bg-blue-100',
-                          appearance: {
-                            ...currentAppearance,
-                            backgroundColor: undefined,
-                            cardColor: undefined,
-                            sidebarColor: undefined,
-                            textColor: undefined,
-                            secondaryColor: undefined,
-                            gradientStart: undefined,
-                            gradientEnd: undefined,
-                            gradientTheme: undefined,
-                            gradientDirection: undefined
-                          }
+                        setAppearance({
+                          backgroundColor: undefined,
+                          cardColor: undefined,
+                          sidebarColor: undefined,
+                          textColor: undefined,
+                          secondaryColor: undefined,
+                          gradientStart: undefined,
+                          gradientEnd: undefined,
+                          gradientTheme: undefined,
+                          gradientDirection: undefined,
                         });
                         setResetDialogOpen(false);
-                        toast({ title: "Appearance Reset", description: "Workspace appearance has been reset to default." });
+                        toast({ title: "Defaults selected", description: "Save Appearance to apply the default colors." });
                       }}
                     >
                       Reset

@@ -62,7 +62,7 @@ export const db: any =
 export { isFirebaseConfigured };
 
 
-/** General Settings confirms actual persistence; this is not the debounced live appearance path. */
+/** Resolve only after the workspace settings are persisted. */
 export async function saveWorkspaceGeneral(workspaceId: string, actorId: string, values: import("./workspaceGeneral").WorkspaceGeneralValues) {
   if (backendMode === "local") return saveLocalWorkspaceGeneral(workspaceId, actorId, values);
   if (!firestore || firebaseAuth?.currentUser?.uid !== actorId) {

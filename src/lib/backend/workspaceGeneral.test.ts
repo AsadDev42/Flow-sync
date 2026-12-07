@@ -33,6 +33,24 @@ describe("durable demo General settings", () => {
     expect(readLocalWorkspaceSettings(["ws_unrelated"], actor).size).toBe(0);
   });
 
+  it("replaces appearance on reset without renaming the workspace or losing the logo", async () => {
+    await new LocalQueryBuilder("workspace_settings").insert({
+      workspace_id: workspaceId,
+      settings: { logoUrl: "demo-logo.svg", appearance: { density: "Compact", gradientStart: "#aabbcc" } },
+    });
+    const { name: _name, ...palette } = values;
+    const readName = async () => {
+      const workspace = await new LocalQueryBuilder("workspaces").select("*").eq("id", workspaceId).single();
+      return workspace.data.name;
+    };
+    const before = await readName();
+    saveLocalWorkspaceGeneral(workspaceId, actor, { ...palette, appearance: { density: "Compact" } });
+    expect(await readName()).toBe(before);
+    const stored = readLocalWorkspaceSettings([workspaceId], actor).get(workspaceId);
+    expect(stored?.appearance).toEqual({ density: "Compact" });
+    expect(stored?.logoUrl).toBe("demo-logo.svg");
+  });
+
   it("rejects unresolved and nonadmin membership without writing", async () => {
     await new LocalQueryBuilder("workspace_members").update({ role: "Member" }).eq("workspace_id", workspaceId).eq("user_id", actor);
     const before = localStorage.getItem(key);

@@ -1,4 +1,4 @@
-import { openAssignmentsByMember, projectsNeedingAttention } from "@/components/dashboard/dashboardItems";
+import { dashboardProjectProgress, openAssignmentsByMember, projectsNeedingAttention } from "@/components/dashboard/dashboardItems";
 import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
 import StartHereGuide from "@/components/dashboard/StartHereGuide";
@@ -223,7 +223,7 @@ function WorkspaceDashboard() {
           client.from('workspace_members').select('*, profiles(name, avatar_url, status)').eq('workspace_id', activeWorkspace.id),
           client.from('tasks').select('*').eq('workspace_id', activeWorkspace.id).eq('assignee_id', userProfile.id),
           client.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5),
-          seesWorkspaceWork ? client.from('tasks').select('id, assignee_id, status, is_archived').eq('workspace_id', workspaceId) : null,
+          seesWorkspaceWork ? client.from('tasks').select('id, assignee_id, status, is_archived, project_id').eq('workspace_id', workspaceId) : null,
           isAdminRole
             ? db.leaveRequests.list(workspaceId, { status: 'pending' }).catch(() => null)
             : db.leaveRequests.list(workspaceId, { status: 'pending', approverId: userId }).catch(() => null),
@@ -370,7 +370,7 @@ function WorkspaceDashboard() {
       case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} />;
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
-      case 'project_health': return <ProjectHealthWidget projects={data.projects} navigate={navigate} />;
+      case 'project_health': return <ProjectHealthWidget projects={data.projects} tasks={data.known.workspaceTasks ? data.capacityTasks : null} projectsAvailable={data.known.projects} navigate={navigate} />;
       case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks} navigate={navigate} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
@@ -641,7 +641,14 @@ function ScheduleWidget({ meetings, navigate }: { meetings: any[], navigate: any
   );
 }
 
-function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate: any }) {
+function ProjectHealthWidget({ projects, tasks, projectsAvailable, navigate }: {
+  projects: { id: string; name: string; status?: string }[];
+  tasks: Parameters<typeof dashboardProjectProgress>[1] | null;
+  projectsAvailable: boolean;
+  navigate: ReturnType<typeof useNavigate>;
+}) {
+  const shown = projects.slice(0, 5);
+  const progress = tasks ? dashboardProjectProgress(shown.map((project) => project.id), tasks) : null;
   return (
     <Card className="glass-panel rounded-2xl h-full flex flex-col">
       <div className="p-5 border-b border-border/50 flex items-center justify-between">
@@ -650,18 +657,22 @@ function ProjectHealthWidget({ projects, navigate }: { projects: any[], navigate
       </div>
       <ScrollArea className="flex-1 p-5">
         <div className="space-y-4">
-          {projects.length === 0 ? <div className="text-center py-8 text-sm text-muted-foreground">No projects.</div> : projects.slice(0, 5).map((project) => (
+          {!projectsAvailable ? <p className="text-center py-8 text-sm text-muted-foreground">Projects could not be loaded.</p>
+            : shown.length === 0 ? <p className="text-center py-8 text-sm text-muted-foreground">No projects.</p>
+            : shown.map((project) => {
+              const count = progress?.get(project.id);
+              return (
             <Link key={project.id} to={widgetRecord("/projects", { project: project.id })} className={`block min-w-0 rounded-xl border border-border/50 bg-background/50 p-4 transition-colors hover:border-primary/30 ${widgetLinkFocus}`}>
               <div className="flex items-center justify-between gap-2 mb-2">
                 <h3 className="font-semibold text-sm text-foreground truncate">{project.name}</h3>
                 <Badge variant="outline" className="shrink-0 text-[10px]">{project.status || 'Active'}</Badge>
               </div>
-              <div className="flex items-center gap-3">
-                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden"><div className="h-full bg-primary" style={{ width: `${project.progress || 0}%` }} /></div>
-                <span className="text-xs font-medium text-muted-foreground">{project.progress || 0}%</span>
-              </div>
+              {count?.total ? <div className="flex items-center gap-3">
+                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden" aria-hidden="true"><div className="h-full bg-primary" style={{ width: `${count.percent}%` }} /></div>
+                <span className="text-xs font-medium text-muted-foreground">{count.percent}% <span className="sr-only">({count.done} of {count.total} tasks done)</span></span>
+              </div> : <p className="text-xs text-muted-foreground">{count ? "No tasks yet" : "Progress unavailable"}</p>}
             </Link>
-          ))}
+          ); })}
         </div>
       </ScrollArea>
     </Card>

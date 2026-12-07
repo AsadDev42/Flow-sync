@@ -28,7 +28,6 @@ interface SopDocumentCardProps {
 export default function SopDocumentCard({ doc, showReview, canEdit, onOpen, onEdit, onShare, onDelete }: SopDocumentCardProps) {
   const reduceMotion = useReducedMotion();
   const excerpt = sopExcerpt(doc.content);
-  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
   return (
     <motion.div
@@ -39,32 +38,32 @@ export default function SopDocumentCard({ doc, showReview, canEdit, onOpen, onEd
       whileTap={reduceMotion ? undefined : { scale: 0.99 }}
       transition={{ type: "spring", stiffness: 320, damping: 28, duration: 0.24 }}
     >
-      <Card
-        role="button"
-        tabIndex={0}
-        onClick={() => onOpen(doc)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onOpen(doc);
-          }
-        }}
-        className="p-4 cursor-pointer hover:bg-secondary/50 transition-colors"
-      >
+      <Card className="relative p-4 transition-colors hover:bg-secondary/50">
         <div className="flex items-start gap-4">
           <div className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
             <FileText className="w-5 h-5" />
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="font-semibold text-foreground truncate">{doc.title}</h4>
+              <h4 className="min-w-0 max-w-full font-semibold text-foreground">
+                <button
+                  type="button"
+                  onClick={() => onOpen(doc)}
+                  aria-label={`Read ${doc.title}`}
+                  title={doc.title}
+                  className="block max-w-full truncate text-left after:absolute after:inset-0 after:cursor-pointer after:rounded-[var(--radius)] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  {doc.title}
+                </button>
+              </h4>
               <Badge variant="outline" className="text-[10px] uppercase font-semibold">
                 v{doc.version ?? 1}
               </Badge>
             </div>
             {doc.category && (
               <span
-                className={`inline-flex items-center mt-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium ${sopCategoryChipClass(doc.category)}`}
+                className={`inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] font-medium mt-1.5 ${sopCategoryChipClass(doc.category)}`}
+                title={doc.category}
               >
                 {doc.category}
               </span>
@@ -81,8 +80,8 @@ export default function SopDocumentCard({ doc, showReview, canEdit, onOpen, onEd
               Updated {formatSopDate(doc.updated_at ?? doc.created_at)}
             </p>
           </div>
-          <div onClick={stop} onKeyDown={stop} className="shrink-0">
-            <DropdownMenu>
+          <div className="relative z-10 shrink-0">
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label={`Actions for ${doc.title}`}>
                   <MoreHorizontal className="w-4 h-4" />
