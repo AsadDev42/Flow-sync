@@ -1,3 +1,4 @@
+import { flowSyncMarkUrl } from "@/lib/flowSyncBrand";
 import { useEffect, useRef } from "react";
 import { db } from "@/lib/db";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -35,7 +36,7 @@ export default function GlobalReminders() {
 
       if ("Notification" in window && Notification.permission === "granted") {
         try {
-          new Notification(title, { body, icon: "/favicon.svg", tag: `reminder-${reminder.id}` });
+          new Notification(title, { body, icon: flowSyncMarkUrl, tag: `reminder-${reminder.id}` });
         } catch (err) {
           console.error("[GlobalReminders] Notification failed:", err);
         }

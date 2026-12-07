@@ -54,7 +54,7 @@ export function getWorkspaceNavigation(role: UserRole): Group[] {
 }
 
 
-type SectionId = "home" | "projects" | "chat" | "planner" | "files" | "time" | "ai" | "more" | "settings";
+type SectionId = "home" | "organize" | "time" | "more" | "settings";
 export type WorkspaceSection = { id: SectionId; title: string; href: string; items: Item[] };
 
 /** A distinct menu for each rail item, using only routes already available to the role. */
@@ -66,19 +66,17 @@ export function getWorkspaceSections(role: UserRole): WorkspaceSection[] {
   const admin = owner || role === "Admin";
   const operations = group("operations");
   const sections: WorkspaceSection[] = [
-    { id: "home", title: "Home", href: "/dashboard", items: client ? [] : [
-      { title: "Inbox", href: "/notifications", icon: Inbox }, { ...items.home, title: "Dashboard" },
+    { id: "home", title: "Home", href: client ? "/projects" : "/dashboard", items: [
+      ...(client ? [] : [{ title: "Inbox", href: "/notifications", icon: Inbox }, { ...items.home, title: "Dashboard" }]),
+      ...group("work"),
+      ...(!client && role !== "Member" ? [items.myTasks] : []),
+      ...group("chat").map((item) => item.href === "/messages" ? { ...item, title: "Direct Messages" } : item),
+      ...(client ? [] : [items.assistant]),
     ] },
-    { id: "projects", title: "Projects", href: "/projects", items: [
-      ...group("work"), ...(!client && role !== "Member" ? [items.myTasks] : []),
+    { id: "organize", title: "Organize", href: "/calendar", items: [
+      ...group("plan"), ...group("resources").filter((item) => item.href !== "/ai"),
     ] },
-    { id: "chat", title: "Chat", href: client ? "/messages" : "/channels", items: group("chat").map((item) =>
-      item.href === "/messages" ? { ...item, title: "Direct Messages" } : item
-    ) },
-    { id: "planner", title: "Planner", href: "/calendar", items: group("plan") },
-    { id: "files", title: "Files", href: "/files", items: group("resources").filter((item) => item.href !== "/ai") },
     { id: "time", title: "Time", href: "/time-tracker", items: operations.filter((item) => item.href !== "/payroll") },
-    { id: "ai", title: "AI", href: "/ai", items: client ? [] : [items.assistant] },
     { id: "more", title: "More", href: "/integrations", items: [
       ...group("settings").filter((item) => item.href === "/integrations"),
       ...operations.filter((item) => item.href === "/payroll"),

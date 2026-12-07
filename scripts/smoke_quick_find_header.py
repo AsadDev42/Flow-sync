@@ -31,6 +31,7 @@ def check(page, base, width):
     account = page.get_by_role("button", name="Account menu", exact=True)
     expect(trigger).to_be_visible()
     expect(account).to_be_visible()
+    expect(page.locator("header button[title='Record Screen']")).to_have_count(0)
     expect(page.get_by_role("button", name="Notifications", exact=True)).to_be_visible()
 
     def assert_measurement(which):

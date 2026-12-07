@@ -19,12 +19,10 @@ def verify(browser, base):
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
+        home_labels = ["Inbox", "Dashboard", "Projects", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]
         expected = (
-            ("Home", "dashboard", ["Inbox", "Dashboard"]),
-            ("Projects", "projects", ["Projects", "Tasks", "Project board", "My tasks"]),
-            ("Chat", "channels", ["Channels", "Direct Messages"]),
-            ("Planner", "calendar", ["Calendar", "Reminders"]),
-            ("Files", "files", ["Files", "Video Recording"]),
+            ("Home", "dashboard", home_labels),
+            ("Organize", "calendar", ["Calendar", "Reminders", "Files", "Video Recording"]),
             ("Time", "time-tracker", ["Time Tracker", "Reports", "Leave"]),
             ("More", "integrations", ["Integrations", "Payroll"]),
             ("Settings", "settings", ["General", "Workspace", "Team Directory", "My Profile",
@@ -39,6 +37,10 @@ def verify(browser, base):
             expect(pages.locator("a > span:first-of-type")).to_have_text(labels)
             expect(pages.get_by_role("heading")).to_have_count(0)
             expect(pages.locator("[aria-current=page]")).to_have_count(1)
+
+        def verify_consolidated_rail(areas):
+            for label in ("Projects", "Chat", "Channels", "Direct Messages", "Planner", "Files", "AI"):
+                expect(areas.get_by_role("link", name=label, exact=True)).to_have_count(0)
 
         def verify_bottom_settings(areas, shell):
             settings = areas.get_by_role("link", name="Settings", exact=True)
@@ -71,22 +73,25 @@ def verify(browser, base):
         assert rail.locator(".workspace-shell-icon").first.bounding_box()["width"] == 38
         assert sidebar.locator(".workspace-shell-panel").bounding_box()["width"] == 342
         verify_bottom_settings(rail, sidebar)
+        verify_consolidated_rail(rail)
         for title, path, labels in expected:
             verify_menu(rail, nav, title, path, labels)
         expect(sidebar.get_by_role("button", name=re.compile("sidebar|section shortcuts", re.I))).to_have_count(0)
-        rail.get_by_role("link", name="AI", exact=True).click()
+        home = rail.get_by_role("link", name="Home", exact=True)
+        home.click()
+        ai = nav.get_by_role("link", name="AI Assistant", exact=True)
+        ai.click()
         expect(page).to_have_url(base + "ai")
-        expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
-        expect(nav).to_have_count(0)
-        expect(sidebar).to_have_css("width", "66px")
+        expect(home).to_have_attribute("aria-current", "location")
+        expect(ai).to_have_attribute("aria-current", "page")
         page.reload()
-        expect(nav).to_have_count(0)
+        expect(ai).to_have_attribute("aria-current", "page")
         rail.get_by_role("link", name="More", exact=True).click()
         expect(nav.get_by_role("link", name="Integrations", exact=True)).to_be_visible()
         page.go_back()
-        expect(rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
-        expect(nav).to_have_count(0)
-        rail.get_by_role("link", name="Home", exact=True).click()
+        expect(home).to_have_attribute("aria-current", "location")
+        expect(ai).to_have_attribute("aria-current", "page")
+        home.click()
         sidebar.get_by_role("button", name="Create in workspace").click()
         page.get_by_role("menuitem", name="New task", exact=True).click()
         expect(page).to_have_url(base + "tasks?new=1")
@@ -102,8 +107,28 @@ def verify(browser, base):
             expect(account).to_be_focused()
 
         verify_scale_opener()
-        page.goto(base + "projects")
-        expect(nav.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "page")
+        home = rail.get_by_role("link", name="Home", exact=True)
+        home.click()
+        for path, label in (("projects", "Projects"), ("tasks?scope=mine", "My tasks"),
+                            ("kanban", "Project board"), ("channels", "Channels"), ("messages", "Direct Messages")):
+            link = nav.get_by_role("link", name=label, exact=True)
+            link.click()
+            expect(page).to_have_url(base + path)
+            expect(home).to_have_attribute("aria-current", "location")
+            expect(link).to_have_attribute("aria-current", "page")
+        page.reload()
+        expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_have_attribute("aria-current", "page")
+        organize = rail.get_by_role("link", name="Organize", exact=True)
+        organize.click()
+        for path, label in (("reminders", "Reminders"), ("files", "Files"), ("video-recording", "Video Recording")):
+            link = nav.get_by_role("link", name=label, exact=False)
+            link.click()
+            expect(page).to_have_url(base + path)
+            expect(organize).to_have_attribute("aria-current", "location")
+            expect(link).to_have_attribute("aria-current", "page")
+        page.goto(base + "projects/proj_01")
+        expect(home).to_have_attribute("aria-current", "location")
+        expect(nav.get_by_role("link", name="Projects", exact=True)).to_have_attribute("aria-current", "location")
         for width in (320, 390):
             page.set_viewport_size({"width": width, "height": 850})
             trigger = page.get_by_role("button", name="Open workspace navigation", exact=True)
@@ -116,21 +141,27 @@ def verify(browser, base):
             for title, path, labels in expected:
                 verify_menu(drawer_rail, drawer_nav, title, path, labels)
             verify_bottom_settings(drawer_rail, drawer)
+            verify_consolidated_rail(drawer_rail)
             drawer_rail.get_by_role("link", name="Home", exact=True).click()
             drawer_nav.get_by_role("link", name="Inbox", exact=True).click()
             expect(drawer).to_be_hidden()
             expect(trigger).to_be_focused()
             assert page.url.endswith("/notifications")
             trigger.click()
-            drawer_rail.get_by_role("link", name="AI", exact=True).click()
+            drawer_nav.get_by_role("link", name="AI Assistant", exact=True).click()
             expect(page).to_have_url(base + "ai")
             expect(drawer).to_be_hidden()
             trigger.click()
-            expect(drawer_rail.get_by_role("link", name="AI", exact=True)).to_have_attribute("aria-current", "location")
-            expect(drawer_nav).to_have_count(0)
-            drawer_rail.get_by_role("link", name="Projects", exact=True).click()
+            expect(drawer_rail.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
+            expect(drawer_nav.get_by_role("link", name="AI Assistant", exact=True)).to_have_attribute("aria-current", "page")
             drawer_nav.get_by_role("link", name="Projects", exact=True).click()
             expect(drawer).to_be_hidden()
+            expect(page).to_have_url(base + "projects")
+            trigger.click()
+            expect(drawer_rail.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
+            drawer_nav.get_by_role("link", name="Direct Messages", exact=True).click()
+            expect(drawer).to_be_hidden()
+            expect(page).to_have_url(base + "messages")
             verify_scale_opener()
 
         trigger.click()
@@ -171,11 +202,16 @@ def verify(browser, base):
             expect(account).to_be_focused()
             if role != "Owner":
                 expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
-            rail.get_by_role("link", name="Projects", exact=True).click()
+            rail.get_by_role("link", name="Home", exact=True).click()
             expect(nav.get_by_role("link", name="Projects", exact=True)).to_be_visible()
+            expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_be_visible()
             if role == "Client":
+                expect(page).to_have_url(base + "projects")
+                expect(nav.get_by_role("link", name="Channels", exact=True)).to_have_count(0)
                 expect(nav.get_by_role("link", name="Inbox", exact=True)).to_have_count(0)
-                expect(rail.get_by_role("link", name="AI", exact=True)).to_have_count(0)
+                expect(nav.get_by_role("link", name="AI Assistant", exact=True)).to_have_count(0)
+                rail.get_by_role("link", name="Organize", exact=True).click()
+                expect(nav.locator("a > span:first-of-type")).to_have_text(["Calendar", "Files"])
             else:
                 expect(nav.get_by_role("link", name="My tasks", exact=True)).to_have_attribute("href", re.compile(r"/tasks\?scope=mine$"))
             if role == "Client":
@@ -192,7 +228,7 @@ def verify(browser, base):
                 expect(nav.get_by_role("link", name="Appearance", exact=True)).to_have_count(
                     1 if role in ("Admin", "Super Admin", "Owner") else 0
                 )
-        print("Desktop and 320/390px: workspace-first switcher, keyboard, 8 distinct menus, bottom Settings, account tools, and direct AI, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
+        print("Desktop and 320/390px: workspace-first switcher, keyboard, Projects, Chat and AI in Home, Calendar and Files in Organize, bottom Settings and account tools, direct-route highlighting, focus, and mobile create dialog PASS", flush=True)
 
 
 if __name__ == "__main__":

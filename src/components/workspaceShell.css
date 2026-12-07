@@ -8,7 +8,6 @@
 
 .workspace-shell-desktop[data-layout="compact"] { --workspace-panel-width: 216px; }
 .workspace-shell-desktop[data-layout="expanded"] { --workspace-panel-width: clamp(282px, calc(100vw - 860px), 380px); }
-.workspace-shell-desktop[data-direct="true"] { width: calc(var(--workspace-rail-width) + 8px); }
 
 .workspace-shell-body {
   --workspace-rail-width: 58px;

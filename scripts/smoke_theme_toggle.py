@@ -24,7 +24,9 @@ def exercise(browser, base, width):
         # Brand must be visible in the sidebar or the equivalent mobile drawer.
         if width < 1024:
             page.get_by_role("button", name="Open workspace navigation").click()
-        mark = page.locator('img[src$="/favicon.svg"]:visible').first
+        mark = page.locator('img[src*="/favicon.svg?v=ribbon-1"]:visible').first
+        favicon = page.locator('link[rel="icon"]')
+        assert favicon.get_attribute("href").endswith("/favicon.svg?v=ribbon-1")
         expect(mark).to_be_visible()
         assert mark.evaluate("(image) => image.complete && image.naturalWidth > 0")
         if width < 1024:

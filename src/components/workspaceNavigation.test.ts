@@ -45,13 +45,9 @@ describe("contextual workspace areas", () => {
   it("gives every icon a unique menu, with no links repeated in other areas", () => {
     const sections = getWorkspaceSections("Owner");
     expect(sections.map((section) => [section.id, section.items.map((item) => item.title)])).toEqual([
-      ["home", ["Inbox", "Dashboard"]],
-      ["projects", ["Projects", "Tasks", "Project board", "My tasks"]],
-      ["chat", ["Channels", "Direct Messages"]],
-      ["planner", ["Calendar", "Reminders"]],
-      ["files", ["Files", "Video Recording"]],
+      ["home", ["Inbox", "Dashboard", "Projects", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]],
+      ["organize", ["Calendar", "Reminders", "Files", "Video Recording"]],
       ["time", ["Time Tracker", "Reports", "Leave"]],
-      ["ai", ["AI Assistant"]],
       ["more", ["Integrations", "Payroll"]],
       ["settings", ["General", "Workspace", "Team Directory", "My Profile", "Appearance", "Roles & Permissions"]],
     ]);
@@ -69,14 +65,22 @@ describe("contextual workspace areas", () => {
   });
   it("recognizes nested project routes and direct links from browser history", () => {
     const sections = getWorkspaceSections("Owner");
-    expect(getActiveWorkspaceSection(sections, "/projects/test-project").id).toBe("projects");
-    expect(getActiveWorkspaceSection(sections, "/messages").id).toBe("chat");
-    expect(getActiveWorkspaceSection(sections, "/notifications").id).toBe("home");
+    for (const path of ["/projects", "/projects/test-project", "/kanban", "/tasks", "/channels", "/messages", "/notifications", "/ai"]) {
+      expect(getActiveWorkspaceSection(sections, path).id).toBe("home");
+    }
     expect(getActiveWorkspaceSection(sections, "/payroll").id).toBe("more");
     expect(getActiveWorkspaceSection(sections, "/settings").id).toBe("settings");
+    for (const path of ["/calendar", "/reminders", "/files", "/video-recording"]) {
+      expect(getActiveWorkspaceSection(sections, path).id).toBe("organize");
+    }
   });
   it("leaves clients in shared work without Inbox, internal channels, AI, or admin setup", () => {
-    expect(getWorkspaceSections("Client").map(section => section.id)).toEqual(["projects", "chat", "planner", "files"]);
+    const sections = getWorkspaceSections("Client");
+    expect(sections.map(section => section.id)).toEqual(["home", "organize"]);
+    expect(sections[0]).toMatchObject({ href: "/projects" });
+    expect(sections[0].items.map(item => item.title)).toEqual(["Projects", "Project board", "Direct Messages"]);
+    expect(sections[1].items.map(item => item.title)).toEqual(["Calendar", "Files"]);
     expect(new Set(routes("Client"))).toEqual(new Set(flattened("Client").map(item => item.href)));
+    expect(getActiveWorkspaceSection(sections, "/messages").id).toBe("home");
   });
 });

@@ -43,6 +43,14 @@ def check(page, base, width):
 
     page.goto(base + "projects?project=missing-project")
     expect(page.get_by_text("This project is unavailable in your current workspace or role.")).to_be_visible()
+    expect(page.get_by_role("button", name="Record Screen", exact=True)).to_have_count(0)
+    open_menu()
+    drawer = page.get_by_role("dialog", name="Workspace navigation")
+    navigation = drawer if width < 1024 else page.locator("#desktop-workspace-sidebar")
+    navigation.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Files", exact=True).click()
+    navigation.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Video Recording", exact=True).click()
+    expect(page).to_have_url(base + "video-recording")
+    expect(page.locator("header button[title='Record Screen']")).to_have_count(0)
     page.get_by_role("button", name="Record Screen", exact=True).click()
     close = page.get_by_role("button", name="Close recorder", exact=True)
     expect(close).to_be_visible()
@@ -59,10 +67,7 @@ def check(page, base, width):
     page.get_by_role("button", name="Stop role preview", exact=True).click()
     expect(page.get_by_label("Preview a demo role")).to_have_value("Owner")
     page.keyboard.press("Escape")
-    if width < 1024:
-        drawer = page.get_by_role("dialog", name="Workspace navigation")
-        drawer.get_by_role("link", name="Projects", exact=True).click()
-        expect(drawer).to_be_hidden()
+    page.goto(base + "projects")
     expect(page.get_by_role("button", name="New Project", exact=True)).to_be_enabled()
     assert not errors, errors
     print(f"{width}px: 300-member preview survives reload, keyboard opens My Tasks, missing link explained, recorder fits, Stop preview restores Owner", flush=True)
