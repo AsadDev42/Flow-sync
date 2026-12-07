@@ -397,7 +397,7 @@ export default function Layout() {
             ) : renderWorkspaceIdentity(desktop)}
           </Button>
         </div>
-        <div id={optionId} hidden={!open} className={desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : undefined}>
+        <div id={optionId} hidden={!open} className={`fs-motion-reveal ${desktop ? "absolute left-1 top-full z-[60] w-56 max-w-[calc(100vw-1rem)] pt-1" : ""}`}>
           <div className={`max-h-[min(44vh,20rem)] space-y-0.5 overflow-y-auto p-2 ${desktop ? "rounded-lg border border-border bg-popover shadow-lg" : "border-t border-border bg-muted/30"}`}>
             {workspaces.map((ws) => (
               <Button key={ws.id} type="button" variant="ghost" className="w-full justify-start px-2 text-left"
@@ -547,8 +547,8 @@ export default function Layout() {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="text-center space-y-4">
-          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="text-muted-foreground">Loading workspaces...</p>
+          <FlowSyncMark className="mx-auto size-8" />
+          <p role="status" className="text-muted-foreground">Loading workspaces…</p>
         </div>
       </div>
     );

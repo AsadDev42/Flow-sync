@@ -3,7 +3,7 @@ import { ProjectFinances } from "@/components/projects/ProjectFinances";
 import { canUseLocalProjectFinance } from "@/lib/backend/localProjectFinance";
 import ProjectTaskReferences from "@/components/projects/ProjectTaskReferences";
 import { backendMode } from "@/lib/backend";
-import { isOverdueTask } from "@/lib/taskStatus";
+import { isOverdueTask, taskDateLocal } from "@/lib/taskStatus";
 import { taskStage } from "@/lib/taskWorkflow";
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -83,6 +83,12 @@ export default function ProjectWorkspace() {
   const now = new Date();
   const overdue = (task: any) => taskStage(task.status) !== 'Done' && isOverdueTask(task, now);
   const overdueCount = tasks.filter(overdue).length;
+  const upcomingTasks = tasks
+    .filter((task) => taskStage(task.status) !== 'Done' && task.due_date && !overdue(task))
+    .map((task) => ({ task, date: taskDateLocal(task.due_date) }))
+    .filter(({ date }) => Number.isFinite(date.getTime()))
+    .sort((a, b) => a.date.getTime() - b.date.getTime() || String(a.task.title).localeCompare(String(b.task.title)))
+    .slice(0, 3);
   const visibleTasks = tasks.filter(task => {
     const stage = taskStage(task.status);
     if (focus === 'mine' && (!userProfile.id || task.assignee_id !== userProfile.id || stage === 'Done')) return false;
@@ -101,7 +107,7 @@ export default function ProjectWorkspace() {
       <StatCard className={compactStat} label="Total tasks" value={progress.total} icon={ListTodo} />
       <StatCard className={compactStat} label="Completed" value={progress.done} icon={FolderKanban} />
       <StatCard className={compactStat} label="Members" value={members.length} icon={Users} />
-      <StatCard className={compactStat} label="Due date" value={<span className="text-base leading-snug">{project.due_date ? new Date(project.due_date).toLocaleDateString() : 'Not scheduled'}</span>} icon={CalendarDays} />
+      <StatCard className={compactStat} label="Due date" value={<span className="text-base leading-snug">{project.due_date ? taskDateLocal(project.due_date).toLocaleDateString() : 'Not scheduled'}</span>} icon={CalendarDays} />
     </section>
     <Tabs value={tab} onValueChange={setTab}><TabsList className="h-auto max-w-full flex-wrap justify-start"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="tasks">Tasks · {tasks.length}</TabsTrigger><TabsTrigger value="members">Members · {members.length}</TabsTrigger>{discussionAvailable && <TabsTrigger value="discussion">Discussion</TabsTrigger>}{financesAvailable && <TabsTrigger value="finances">Finances</TabsTrigger>}</TabsList>
       <TabsContent value="overview" className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(14rem,1fr)]"><Card className="p-6 space-y-5"><h2 className="text-base font-semibold">Project overview</h2><p className="text-sm text-muted-foreground whitespace-pre-wrap leading-7 [overflow-wrap:anywhere]">{project.description || 'Add a description so everyone knows what success looks like.'}</p><div className="border-t border-border pt-5"><div className="flex justify-between text-xs mb-3"><span>Delivery progress</span><span className="font-semibold">{progress.percent}%</span></div><Progress value={progress.percent} /><p className="text-xs text-muted-foreground mt-2">{progress.done} of {progress.total} tasks complete</p></div>{overdueCount > 0 && (
@@ -110,7 +116,22 @@ export default function ProjectWorkspace() {
             <span>{overdueCount} overdue {overdueCount === 1 ? 'task' : 'tasks'}</span><ArrowUpRight aria-hidden />
           </Link>
         </Button>
-      )}<div className="flex flex-wrap gap-2">{[...new Set(tasks.map(t => t.status))].map(status => <Badge key={String(status)} variant="outline">{status}: {tasks.filter(t => t.status === status).length}</Badge>)}</div></Card><Card className="p-6"><h2 className="text-base font-semibold mb-4">Next steps</h2><div className="space-y-2"><Button variant="outline" className="w-full justify-between" onClick={() => setTab('tasks')}>Review project tasks <ArrowUpRight /></Button><Button variant="outline" className="w-full justify-between" onClick={() => setTab('members')}>View project members <Users /></Button>{discussionAvailable && <Button variant="outline" className="w-full justify-between gap-2" onClick={() => setTab('discussion')}>Open project discussion <MessageSquare aria-hidden /></Button>}{access.tasks && !project.is_archived && <Button className="w-full justify-start" asChild><Link to={newTaskLink}><Plus /> Create first or next task</Link></Button>}</div><p className="text-xs text-muted-foreground leading-relaxed mt-5">{userRole === 'Client' ? 'Client view: review the work and team assigned to this project.' : 'Use the task board to prioritize, assign, and move work through your workflow.'}</p></Card></TabsContent>
+      )}<div className="flex flex-wrap gap-2">{[...new Set(tasks.map(t => t.status))].map(status => <Badge key={String(status)} variant="outline">{status}: {tasks.filter(t => t.status === status).length}</Badge>)}</div>
+        <section aria-labelledby="project-upcoming" className="space-y-2 border-t border-border pt-5">
+          <h3 id="project-upcoming" className="text-sm font-semibold text-foreground">Upcoming deadlines</h3>
+          {upcomingTasks.length ? <ul className="divide-y divide-border rounded-lg border border-border">
+            {upcomingTasks.map(({ task, date }) => (
+              <li key={task.id}>
+                <Link to={taskLink({ task: task.id })} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                  <span className="min-w-0 flex-[1_1_9rem] font-medium [overflow-wrap:anywhere]">{task.title}</span>
+                  <span className="text-xs text-muted-foreground">{date.toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>
+                  <ArrowUpRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                </Link>
+              </li>
+            ))}
+          </ul> : <p className="text-xs leading-relaxed text-muted-foreground">No open tasks have an upcoming due date.</p>}
+        </section>
+      </Card><Card className="p-6"><h2 className="text-base font-semibold mb-4">Next steps</h2><div className="space-y-2"><Button variant="outline" className="w-full justify-between" onClick={() => setTab('tasks')}>Review project tasks <ArrowUpRight /></Button><Button variant="outline" className="w-full justify-between" onClick={() => setTab('members')}>View project members <Users /></Button>{discussionAvailable && <Button variant="outline" className="w-full justify-between gap-2" onClick={() => setTab('discussion')}>Open project discussion <MessageSquare aria-hidden /></Button>}{access.tasks && !project.is_archived && <Button className="w-full justify-start" asChild><Link to={newTaskLink}><Plus /> Create first or next task</Link></Button>}</div><p className="text-xs text-muted-foreground leading-relaxed mt-5">{userRole === 'Client' ? 'Client view: review the work and team assigned to this project.' : 'Use the task board to prioritize, assign, and move work through your workflow.'}</p></Card></TabsContent>
       <TabsContent value="tasks" className="mt-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">Project tasks</h2>

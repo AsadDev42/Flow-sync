@@ -55,19 +55,41 @@ const WIDGET_REGISTRY: Record<WidgetId, { title: string; defaultSize: WidgetSize
   leave_approvals: { title: "Leave Approvals", defaultSize: "md", allowedRoles: ['Super Admin', 'Owner', 'Admin', 'Manager', 'Team Lead'] },
 };
 
+type KpiData = { completedTasks: number | null; activeProjects: number | null; onlineTeam: number | null; hoursTracked: number | null };
+type DashboardFeed = "ownTasks" | "workspaceTasks" | "projects" | "approvals" | "activity" | "files" | "messages" | "team" | "schedule" | "timers" | "reminders";
+
+const unavailableFeeds: Record<DashboardFeed, boolean> = {
+  ownTasks: false, workspaceTasks: false, projects: false, approvals: false,
+  activity: false, files: false, messages: false, team: false, schedule: false, timers: false, reminders: false,
+};
+
+const widgetFeed: Partial<Record<WidgetId, DashboardFeed>> = {
+  my_work: "ownTasks", schedule: "schedule", recent_activity: "activity", recent_files: "files",
+  recent_messages: "messages", time_tracker: "timers", reminders: "reminders", leave_approvals: "approvals",
+};
+
+// A successful empty collection is distinct from a rejected or failed read.
+async function readDashboardRows(query: PromiseLike<{ data: any[] | null; error?: unknown }>): Promise<any[] | null> {
+  try {
+    const result = await query;
+    return result.error || !Array.isArray(result.data) ? null : result.data;
+  } catch {
+    return null;
+  }
+}
+
 async function loadMyRecentMessages(workspaceId: string) {
   try {
     // This widget leads to Messages, so preview only DMs the user belongs to.
     const channels = await db.channels.listDirect(workspaceId);
     const idList = (channels ?? []).map((channel: any) => channel.id).filter(Boolean);
     if (!idList.length) return [];
-    const { data, error } = await client.from('messages')
+    return readDashboardRows(client.from('messages')
       .select('id, channel_id, content, created_at, profiles:user_id(name, avatar_url)')
       .in('channel_id', idList)
-      .order('created_at', { ascending: false }).limit(5);
-    return error ? [] : data ?? [];
+      .order('created_at', { ascending: false }).limit(5));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -172,10 +194,11 @@ function WorkspaceDashboard() {
     capacityTasks: [] as any[],
     reminders: [] as any[],
     leavePending: [] as any[],
-    known: { ownTasks: false, workspaceTasks: false, projects: false, approvals: false },
-    kpis: { completedTasks: 0, activeProjects: 0, onlineTeam: 0, hoursTracked: 0 }
+    known: unavailableFeeds,
+    kpis: { completedTasks: null, activeProjects: null, onlineTeam: null, hoursTracked: null } as KpiData,
   });
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     if (!activeWorkspace || !userRole) return;
@@ -215,74 +238,79 @@ function WorkspaceDashboard() {
       const seesWorkspaceWork = isAdminRole || ['Manager', 'Team Lead'].includes(userRole);
       setLoading(true);
       try {
-        const [projectsRes, activityRes, filesRes, messagesRes, teamRes, tasksRes, remindersRes, workspaceTasksRes, leaveAll, meetingsData, timeEntries] = await Promise.all([
-          client.from('projects').select('*, project_members(user_id)').eq('workspace_id', workspaceId),
-          client.from('activity_logs').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(10),
-          client.from('files').select('*').eq('workspace_id', activeWorkspace.id).order('created_at', { ascending: false }).limit(5),
+        const [projects, activity, files, messages, team, tasks, reminders, workspaceTasks, leaveAll, meetingsData, timeEntries] = await Promise.all([
+          readDashboardRows(client.from('projects').select('*, project_members(user_id)').eq('workspace_id', workspaceId)),
+          readDashboardRows(client.from('activity_logs').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(10)),
+          readDashboardRows(client.from('files').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(5)),
           userRole === 'Client' ? [] : loadMyRecentMessages(workspaceId),
-          client.from('workspace_members').select('*, profiles(name, avatar_url, status)').eq('workspace_id', activeWorkspace.id),
-          client.from('tasks').select('*').eq('workspace_id', activeWorkspace.id).eq('assignee_id', userProfile.id),
-          client.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5),
-          seesWorkspaceWork ? client.from('tasks').select('id, assignee_id, status, is_archived, project_id').eq('workspace_id', workspaceId) : null,
-          isAdminRole
-            ? db.leaveRequests.list(workspaceId, { status: 'pending' }).catch(() => null)
-            : db.leaveRequests.list(workspaceId, { status: 'pending', approverId: userId }).catch(() => null),
-          db.calendar.list(workspaceId).catch(() => []),
-          db.timeEntries.list(workspaceId, userId).catch(() => []),
+          readDashboardRows(client.from('workspace_members').select('*, profiles(name, avatar_url, status)').eq('workspace_id', workspaceId)),
+          readDashboardRows(client.from('tasks').select('*').eq('workspace_id', workspaceId).eq('assignee_id', userId)),
+          readDashboardRows(client.from('reminders').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).eq('status', 'Upcoming').order('due_date', { ascending: true }).limit(5)),
+          seesWorkspaceWork ? readDashboardRows(client.from('tasks').select('id, assignee_id, status, is_archived, project_id').eq('workspace_id', workspaceId)) : null,
+          db.leaveRequests.list(workspaceId, isAdminRole ? { status: 'pending' } : { status: 'pending', approverId: userId }).catch(() => null),
+          db.calendar.list(workspaceId).catch(() => null),
+          db.timeEntries.list(workspaceId, userId).catch(() => null),
         ]);
         if (cancelled) return;
 
         const leavePending = (leaveAll ?? []).filter((request) =>
           request.user_id !== userId && (isAdminRole || request.approver_id === userId),
         );
-        const capacityTasks = (workspaceTasksRes?.data ?? []).filter((task: any) => !task.is_archived);
-        const allTasks = seesWorkspaceWork ? capacityTasks : (tasksRes.data ?? []);
+        const capacityTasks = (workspaceTasks ?? []).filter((task: any) => !task.is_archived);
         const myEntries = (timeEntries ?? []).filter((entry) => entry.user_id === userId);
         const week = weekRange(new Date());
         const myWeekSeconds = sumEntriesSeconds(filterEntriesByRange(myEntries, week.from, week.to));
         const hoursTracked = Math.round((myWeekSeconds / 3600) * 10) / 10;
 
         const nameByProfileId = new Map<string, string>(
-          (teamRes.data || []).map((m: any) => [m.profile_id || m.user_id, m.profiles?.name as string])
+          (team ?? []).map((m: any) => [m.profile_id || m.user_id, m.profiles?.name as string])
         );
         const openTimers = myEntries
           .filter((e: any) => !e.end_time)
           .map((e: any) => ({ ...e, user_name: nameByProfileId.get(e.user_id) || userProfile.name || 'My timer' }));
 
-        const visibleProjects = (projectsRes.data || []).filter((project: any) => isProjectVisible(userRole, userId, project));
+        const visibleProjects = (projects ?? []).filter((project: any) => isProjectVisible(userRole, userId, project));
         const projectIds = new Set(visibleProjects.map((project) => project.id));
-        const visibleTasks = (tasksRes.data || []).filter((task: any) => userRole !== "Client" || projectIds.has(task.project_id));
+        const visibleTasks = (tasks ?? []).filter((task: any) => userRole !== "Client" || projectIds.has(task.project_id));
         setData({
           projects: visibleProjects,
-          activity: activityRes.data || [],
-          files: filesRes.data || [],
-          messages: messagesRes,
-          team: teamRes.data || [],
+          activity: activity ?? [],
+          files: files ?? [],
+          messages: messages ?? [],
+          team: team ?? [],
           tasks: visibleTasks,
           meetings: meetingsData || [],
-          reminders: remindersRes.data || [],
+          reminders: reminders ?? [],
           leavePending,
           known: {
-            ownTasks: !tasksRes.error,
-            workspaceTasks: workspaceTasksRes != null && !workspaceTasksRes.error,
-            projects: !projectsRes.error,
+            ownTasks: tasks !== null && (userRole !== "Client" || projects !== null),
+            workspaceTasks: workspaceTasks !== null,
+            projects: projects !== null,
             approvals: leaveAll !== null,
+            activity: activity !== null, files: files !== null, messages: messages !== null,
+            team: team !== null, schedule: meetingsData !== null, timers: timeEntries !== null, reminders: reminders !== null,
           },
           timers: openTimers,
           timeEntries: myEntries,
           capacityTasks,
           kpis: {
-            completedTasks: allTasks.filter(isDoneTask).length,
-            activeProjects: visibleProjects.filter((project) => project.status === 'Active').length,
+            completedTasks: workspaceTasks === null ? null : capacityTasks.filter(isDoneTask).length,
+            activeProjects: projects === null ? null : visibleProjects.filter((project) => project.status === 'Active' && !project.is_archived).length,
             // Presence lives on profiles.status (the shift-status field), NOT on
             // workspace_members.status (membership lifecycle) — same fix as the
             // Messages presence dot in Phase 5. Online + Working count as online,
             // matching Messages.presenceFor.
-            onlineTeam: teamRes.data?.filter((m: any) => ['Online', 'Working'].includes(m.profiles?.status)).length || 0,
-            hoursTracked
+            onlineTeam: team?.filter((m: any) => ['Online', 'Working'].includes(m.profiles?.status)).length ?? null,
+            hoursTracked: timeEntries === null ? null : hoursTracked,
           }
         });
       } catch (error) {
+        if (cancelled) return;
+        setData((previous) => ({
+          ...previous,
+          projects: [], known: unavailableFeeds,
+          kpis: { completedTasks: null, activeProjects: null, onlineTeam: null, hoursTracked: null },
+        }));
         console.error('Error fetching dashboard data:', error);
       } finally {
         if (!cancelled) setLoading(false);
@@ -290,7 +318,7 @@ function WorkspaceDashboard() {
     };
     fetchData();
     return () => { cancelled = true; };
-  }, [activeWorkspace, userProfile?.id, userProfile?.name, userRole]);
+  }, [activeWorkspace, userProfile?.id, userProfile?.name, userRole, loadAttempt]);
 
   const [draggedWidget, setDraggedWidget] = useState<WidgetId | null>(null);
 
@@ -364,6 +392,13 @@ function WorkspaceDashboard() {
   };
 
   const renderWidgetContent = (id: WidgetId) => {
+    const feed = widgetFeed[id];
+    if (feed && !data.known[feed]) {
+      return <Card className="h-full rounded-2xl p-5">
+        <h2 className="text-sm font-semibold">{WIDGET_REGISTRY[id].title}</h2>
+        <p className="mt-2 text-sm text-muted-foreground">Could not load this information.</p>
+      </Card>;
+    }
     switch(id) {
       case 'kpis': return <KPIWidget data={data.kpis} />;
       case 'ai': return activeWorkspace?.id && userProfile?.id ? <WorkspaceTaskSummary workspaceId={activeWorkspace.id} userId={userProfile.id} /> : null;
@@ -371,7 +406,7 @@ function WorkspaceDashboard() {
       case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} tasks={data.known.workspaceTasks ? data.capacityTasks : null} projectsAvailable={data.known.projects} />;
-      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks} />;
+      case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks && data.known.team} />;
       case 'recent_activity': return <RecentActivityWidget activity={data.activity} navigate={navigate} />;
       case 'recent_files': return <RecentFilesWidget files={data.files} navigate={navigate} />;
       case 'recent_messages': return <RecentMessagesWidget messages={data.messages} navigate={navigate} />;
@@ -391,6 +426,14 @@ function WorkspaceDashboard() {
   const greeting = currentHour < 12 ? "Good morning" : currentHour < 17 ? "Good afternoon" : "Good evening";
 
   const visibleWidgets = layout.filter((widget) => widget.visible && WIDGET_REGISTRY[widget.id].allowedRoles.includes(userRole));
+  const someDataUnavailable = !loading && visibleWidgets.some(({ id }) => {
+    const feed = widgetFeed[id];
+    if (feed) return !data.known[feed];
+    if (id === "kpis") return Object.values(data.kpis).some((value) => value === null);
+    if (id === "action_center") return !data.known.projects;
+    if (id === "project_health") return !data.known.projects || !data.known.workspaceTasks;
+    return id === "team_capacity" && (!data.known.team || !data.known.workspaceTasks);
+  });
   const myOpen = data.tasks.filter((task) => !task.is_archived && !isDoneTask(task));
   const metrics = loading ? {} : {
     myWork: data.known.ownTasks ? myOpen.length : null,
@@ -452,9 +495,17 @@ function WorkspaceDashboard() {
 
       {!isEditMode && <RoleHome role={userRole} metrics={metrics} hasAssignedApprovals={data.known.approvals && !loading && data.leavePending.length > 0} />}
 
+      {someDataUnavailable && (
+        <aside aria-label="Dashboard data status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/50 p-4">
+          <p role="status" className="text-sm">Some dashboard data could not be loaded. The rest is still available.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry dashboard</Button>
+        </aside>
+      )}
+
       {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        <div role="status" className="flex items-center justify-center h-64">
+          <span className="sr-only">Loading dashboard data…</span>
+          <div aria-hidden className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         </div>
       ) : (
         <div className="grid grid-cols-12 gap-4 sm:gap-6">
@@ -510,8 +561,8 @@ function WorkspaceDashboard() {
   );
 }
 
-function KPIWidget({ data }: { data: any }) {
-  const kpis: Array<{ title: string; value: any; icon: any; color: string; bg: string; trend?: string }> = [
+function KPIWidget({ data }: { data: KpiData }) {
+  const kpis: Array<{ title: string; value: number | null; icon: LucideIcon; color: string; bg: string; trend?: string }> = [
     { title: "Active Projects", value: data.activeProjects, icon: FolderKanban, color: "text-primary", bg: "bg-primary/10" },
     { title: "Completed Tasks", value: data.completedTasks, icon: CheckCircle2, color: "text-secondary-foreground", bg: "bg-secondary" },
     { title: "Online Team", value: data.onlineTeam, icon: Users, color: "text-muted-foreground", bg: "bg-muted" },
@@ -532,7 +583,9 @@ function KPIWidget({ data }: { data: any }) {
             )}
           </div>
           <div>
-            <h3 className="text-3xl font-bold text-foreground mb-1">{kpi.value}</h3>
+            <h3 className="mb-1 font-bold text-foreground">
+              {kpi.value === null ? <span className="text-sm text-muted-foreground">Unavailable</span> : <span className="text-3xl">{kpi.value}</span>}
+            </h3>
             <p className="text-sm text-muted-foreground font-medium">{kpi.title}</p>
           </div>
         </Card>

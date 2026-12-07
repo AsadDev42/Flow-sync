@@ -1,3 +1,4 @@
+import { ConversationPins } from "@/components/chat/ConversationPins";
 import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
@@ -400,7 +401,7 @@ export default function Channels() {
     newMessage, setNewMessage, attachments, setAttachments, replyingTo, setReplyingTo,
     editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
   } = useConversationComposer(composerScope);
-  const [activeTab, setActiveTab] = useState<'chat' | 'following' | 'tasks' | 'files' | 'reports'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'following' | 'tasks' | 'files' | 'pins' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
       db.tasks.listWorkspaceTasks(activeWorkspace.id).then((t: any) => setWorkspaceTasks(t || [])).catch(console.error);
@@ -772,6 +773,8 @@ export default function Channels() {
       activeChannelId.current = channel.id;
       setActiveChat(channel);
       setMessages([]);
+      setMessageSearch("");
+      setMessageSearchOpen(false);
     }
     setActiveTab("chat");
     setShowChannel(true);
@@ -838,9 +841,9 @@ export default function Channels() {
           if (inThread) closeThread();
           setTaskSource({ workspaceId: activeWorkspace.id, conversationId: activeChat.id, messageId: msg.id, kind: "channel", scope: activeChat.is_private === false && activeChat.is_direct === false ? "shared" : "personal" });
         }}>Create task</DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
+        {(backendMode === "local" || msg.isMe) && <DropdownMenuItem onClick={() => handlePinMessage(msg.id, msg.is_pinned)}>
           {msg.is_pinned ? "Unpin Message" : "Pin Message"}
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
         {msg.isMe && msg.type === 'text' && (
           <DropdownMenuItem onClick={() => {
             if (inThread) { closeThread(); setActiveTab("chat"); }
@@ -1025,6 +1028,7 @@ export default function Channels() {
                 </button>}
                 <button onClick={() => setActiveTab('tasks')} className={`text-sm font-semibold h-full ${activeTab === 'tasks' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Tasks</button>
                 <button onClick={() => setActiveTab('files')} className={`text-sm font-semibold h-full ${activeTab === 'files' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Files</button>
+                <button type="button" aria-pressed={activeTab === "pins"} onClick={() => setActiveTab("pins")} className={`h-full shrink-0 whitespace-nowrap text-sm font-semibold ${activeTab === "pins" ? "border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"}`}>Pins</button>
                 <button onClick={() => setActiveTab('reports')} className={`text-sm font-semibold h-full ${activeTab === 'reports' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground transition-colors'}`}>Reports</button>
               </div>
             </div>
@@ -1311,6 +1315,10 @@ export default function Channels() {
                   );
                 })()}
               </div>
+            )}
+
+            {activeTab === "pins" && (
+              <ConversationPins ownMessagesOnly={backendMode !== "local"} messages={activeMessages} onOpen={(id) => { setActiveTab("chat"); setMessageSearch(""); setMessageSearchOpen(false); setParams({ channel: activeChat.id, msg: id }); }} />
             )}
 
             {activeTab === 'reports' && (

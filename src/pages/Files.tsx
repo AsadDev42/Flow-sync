@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { copyToClipboard } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -35,6 +35,8 @@ import { getFileIcon, isPreviewable } from "@/components/files/fileIcon";
 
 type SortKey = "name" | "date" | "size" | "type";
 type ViewMode = "grid" | "list";
+type FileKind = "all" | "file" | "folder";
+type FileSearchScope = "workspace" | "folder";
 
 function formatBytes(bytes: number) {
   if (bytes === 0) return "0 B";
@@ -69,6 +71,7 @@ function WorkspaceFiles() {
   const { activeWorkspace } = useWorkspace();
   const [items, setItems] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragDepthRef = useRef(0);
@@ -78,6 +81,20 @@ function WorkspaceFiles() {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchScope, setSearchScope] = useState<FileSearchScope>("workspace");
+  const [fileKind, setFileKind] = useState<FileKind>("all");
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const hasFilters = Boolean(normalizedQuery) || fileKind !== "all";
+  const workspaceSearch = hasFilters && searchScope === "workspace";
+  const clearFilters = () => {
+    setSearchQuery("");
+    setSearchScope("workspace");
+    setFileKind("all");
+  };
+  const openFolder = (id: string | null) => {
+    clearFilters();
+    setCurrentFolderId(id);
+  };
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
@@ -105,8 +122,8 @@ function WorkspaceFiles() {
 
   const linkedFolderId = previewItem?.parentId ?? null;
   useEffect(() => {
-    if (previewItem) setCurrentFolderId(linkedFolderId);
-  }, [previewItem, linkedFolderId]);
+    if (previewItem && !hasFilters) setCurrentFolderId(linkedFolderId);
+  }, [previewItem, linkedFolderId, hasFilters]);
 
   const fetchData = useCallback(async () => {
     if (!activeWorkspace?.id) {
@@ -114,6 +131,7 @@ function WorkspaceFiles() {
       setLoading(false);
       return;
     }
+    setLoadError(false);
     try {
       const { db } = await import("@/lib/db");
       const [foldersRes, filesRes] = await Promise.all([
@@ -168,7 +186,7 @@ function WorkspaceFiles() {
       setItems([...folders, ...files]);
     } catch (err: any) {
       console.error("Error fetching files:", err);
-      toast.error(err.message || "Failed to fetch files");
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -384,38 +402,43 @@ function WorkspaceFiles() {
     }
   };
 
-  const getBreadcrumbs = () => {
-    const crumbs: FileNode[] = [];
-    let curr: string | null = currentFolderId;
-    while (curr) {
-      const folder = items.find((i) => i.id === curr);
-      if (folder) { crumbs.unshift(folder); curr = folder.parentId; }
-      else break;
+  const folderIndex = useMemo(() => new Map(items.filter(item => item.type === "folder").map(item => [item.id, item])), [items]);
+  const folderTrail = (id: string | null) => {
+    const trail: FileNode[] = [];
+    const seen = new Set<string>();
+    for (let current = id; current && !seen.has(current);) {
+      seen.add(current);
+      const folder = folderIndex.get(current);
+      if (!folder) break;
+      trail.unshift(folder);
+      current = folder.parentId;
     }
-    return crumbs;
+    return trail;
   };
+  const childCountByFolder = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) if (item.parentId) counts.set(item.parentId, (counts.get(item.parentId) ?? 0) + 1);
+    return counts;
+  }, [items]);
+  const breadcrumbs = folderTrail(currentFolderId);
+  const locationLabel = (item: FileNode) =>
+    ["All Files", ...folderTrail(item.parentId).map(folder => folder.name)].join(" / ");
 
-  const breadcrumbs = getBreadcrumbs();
-
-  const currentItems = (() => {
-    const filtered = searchQuery
-      ? items.filter((i) => i.name.toLowerCase().includes(searchQuery.toLowerCase()))
-      : items.filter((i) => i.parentId === currentFolderId);
-
-    filtered.sort((a, b) => {
-      if (!searchQuery) {
-        if (a.type === "folder" && b.type !== "folder") return -1;
-        if (a.type !== "folder" && b.type === "folder") return 1;
-      }
+  const currentItems = useMemo(() => {
+    return items.filter(item =>
+      (workspaceSearch || item.parentId === currentFolderId) &&
+      (fileKind === "all" || item.type === fileKind) &&
+      (!normalizedQuery || item.name.toLowerCase().includes(normalizedQuery))
+    ).sort((a, b) => {
+      if (!hasFilters && a.type !== b.type) return a.type === "folder" ? -1 : 1;
       let cmp = 0;
       if (sortKey === "name") cmp = a.name.localeCompare(b.name);
       else if (sortKey === "date") cmp = a.rawDate.getTime() - b.rawDate.getTime();
       else if (sortKey === "size") cmp = (a.sizeBytes ?? 0) - (b.sizeBytes ?? 0);
       else if (sortKey === "type") cmp = (a.fileType || "").localeCompare(b.fileType || "");
-      return sortDir === "asc" ? cmp : -cmp;
+      return (sortDir === "asc" ? cmp : -cmp) || a.name.localeCompare(b.name);
     });
-    return filtered;
-  })();
+  }, [items, workspaceSearch, currentFolderId, fileKind, normalizedQuery, hasFilters, sortKey, sortDir]);
 
   const folders = currentItems.filter((i) => i.type === "folder");
   const files = currentItems.filter((i) => i.type === "file");
@@ -429,14 +452,21 @@ function WorkspaceFiles() {
   return (
     <div
       className="space-y-6 relative"
-      onDragEnter={(e) => { e.preventDefault(); dragDepthRef.current += 1; setIsDragging(true); }}
-      onDragOver={(e) => e.preventDefault()}
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setIsDragging(true);
+      }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
       onDragLeave={(e) => {
+        if (!dragDepthRef.current) return;
         e.preventDefault();
         dragDepthRef.current -= 1;
         if (dragDepthRef.current <= 0) { dragDepthRef.current = 0; setIsDragging(false); }
       }}
       onDrop={(e) => {
+        if (!e.dataTransfer.files?.length && !dragDepthRef.current) return;
         e.preventDefault();
         dragDepthRef.current = 0;
         setIsDragging(false);
@@ -461,21 +491,21 @@ function WorkspaceFiles() {
       </AnimatePresence>
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-3xl font-bold tracking-tight text-foreground mb-1">Files &amp; Documents</h1>
-          <div className="flex items-center text-muted-foreground text-sm gap-1">
-            <button onClick={() => setCurrentFolderId(null)} className="hover:text-foreground transition-colors font-medium">
+          <nav aria-label="File folder path" className="flex min-w-0 flex-wrap items-center text-muted-foreground text-sm gap-1">
+            <button onClick={() => openFolder(null)} aria-current={currentFolderId === null ? "page" : undefined} className="min-h-8 rounded text-left font-medium transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-ring">
               All Files
             </button>
             {breadcrumbs.map((crumb) => (
-              <div key={crumb.id} className="flex items-center gap-1">
-                <ChevronRight className="w-3.5 h-3.5" />
-                <button onClick={() => setCurrentFolderId(crumb.id)} className="hover:text-foreground transition-colors">
+              <div key={crumb.id} className="flex min-w-0 items-center gap-1">
+                <ChevronRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                <button onClick={() => openFolder(crumb.id)} aria-current={currentFolderId === crumb.id ? "page" : undefined} className="min-h-8 min-w-0 break-all rounded text-left transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-ring">
                   {crumb.name}
                 </button>
               </div>
             ))}
-          </div>
+          </nav>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
           <div className="relative w-full sm:w-56">
@@ -557,7 +587,41 @@ function WorkspaceFiles() {
         </div>
       </div>
 
-      {loading ? (
+      {!loadError && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
+        <Select value={fileKind} onValueChange={value => setFileKind(value as FileKind)}>
+          <SelectTrigger aria-label="Filter files by item type" className="w-auto gap-2">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Files and folders</SelectItem>
+            <SelectItem value="file">Files only</SelectItem>
+            <SelectItem value="folder">Folders only</SelectItem>
+          </SelectContent>
+        </Select>
+        {hasFilters && <>
+          <Select value={searchScope} onValueChange={value => setSearchScope(value as FileSearchScope)}>
+            <SelectTrigger aria-label="File search scope" className="w-auto gap-2">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="workspace">Entire workspace</SelectItem>
+              <SelectItem value="folder">This folder</SelectItem>
+            </SelectContent>
+          </Select>
+          <p role="status" className="min-w-0 break-words text-sm text-muted-foreground">
+            {currentItems.length} {currentItems.length === 1 ? "result" : "results"}
+          </p>
+          <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>
+        </>}
+      </div>}
+
+      {loadError ? (
+        <Card className="space-y-3 p-5">
+          <h2 className="font-semibold">Couldn’t load files</h2>
+          <p className="text-sm text-muted-foreground">Your files haven’t changed. Try loading this folder again.</p>
+          <Button variant="outline" onClick={() => { setLoading(true); void fetchData(); }}>Retry</Button>
+        </Card>
+      ) : loading ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[...Array(8)].map((_, i) => (
             <div key={i} className="h-24 rounded-lg bg-muted/40 animate-pulse" />
@@ -567,7 +631,7 @@ function WorkspaceFiles() {
         <>
           {folders.length > 0 && (
             <div>
-              {!searchQuery && <h2 className="text-sm font-medium text-muted-foreground mb-3">Folders</h2>}
+              {!hasFilters && <h2 className="text-sm font-medium text-muted-foreground mb-3">Folders</h2>}
               <div className={viewMode === "grid"
                 ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3"
                 : "space-y-1"
@@ -576,10 +640,11 @@ function WorkspaceFiles() {
                   <FolderCard
                     key={folder.id}
                     folder={folder}
-                    items={items}
+                    childCount={childCountByFolder.get(folder.id) ?? 0}
                     viewMode={viewMode}
                     allFolders={allFolders}
-                    onOpen={() => setCurrentFolderId(folder.id)}
+                    onOpen={() => openFolder(folder.id)}
+                    location={workspaceSearch ? locationLabel(folder) : undefined}
                     onRename={() => { setItemToRename(folder); setNewName(folder.name); setIsRenameOpen(true); }}
                     onDelete={() => setItemToDelete(folder)}
                     onMove={(target) => handleMove(folder.id, target, "folder")}
@@ -591,13 +656,14 @@ function WorkspaceFiles() {
 
           {files.length > 0 && (
             <div>
-              {!searchQuery && <h2 className="text-sm font-medium text-muted-foreground mb-3">Files</h2>}
+              {!hasFilters && <h2 className="text-sm font-medium text-muted-foreground mb-3">Files</h2>}
               {viewMode === "grid" ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                   {files.map((file) => (
                     <FileCard
                       key={file.id}
                       file={file}
+                      location={workspaceSearch ? locationLabel(file) : undefined}
                       allFolders={allFolders}
                       onPreview={() => setPreviewItem(file)}
                       onDownload={() => handleDownload(file)}
@@ -647,6 +713,7 @@ function WorkspaceFiles() {
                                 <span className="truncate text-sm font-medium text-foreground" title={file.name}>{file.name}</span>
                               )}
                             </div>
+                            {workspaceSearch && <p className="ml-10 truncate text-xs text-muted-foreground" title={locationLabel(file)}>{locationLabel(file)}</p>}
                             <div className="ml-10 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground lg:hidden">
                               <span>{file.size}</span>
                               <span>{file.date}</span>
@@ -689,15 +756,15 @@ function WorkspaceFiles() {
           {currentItems.length === 0 && (
             <div className="flex flex-col items-center justify-center py-20 text-center border-2 border-dashed border-border rounded-xl">
               <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
-                {searchQuery ? <Search className="w-7 h-7 text-primary" /> : <FolderOpen className="w-7 h-7 text-primary" />}
+                {hasFilters ? <Search className="w-7 h-7 text-primary" /> : <FolderOpen className="w-7 h-7 text-primary" />}
               </div>
               <h3 className="text-lg font-semibold text-foreground mb-1">
-                {searchQuery ? `No results for "${searchQuery}"` : "This folder is empty"}
+                {hasFilters ? "No matching files or folders" : "This folder is empty"}
               </h3>
               <p className="text-sm text-muted-foreground mb-6 max-w-xs">
-                {searchQuery ? "Try a different search term." : "Add a file here or create a folder for related files."}
+                {hasFilters ? "Try a different name, item type, or search scope." : "Add a file here or create a folder for related files."}
               </p>
-              {!searchQuery && (
+              {!hasFilters && (
                 <div className="flex flex-wrap justify-center gap-2">
                   <Button variant="outline" onClick={() => setIsCreateFolderOpen(true)}>
                     <Folder className="w-4 h-4 mr-2" /> Create Folder
@@ -833,7 +900,8 @@ function FilePreview({ item, onDownload }: { item: FileNode; onDownload: () => v
 
 interface FolderCardProps {
   folder: FileNode;
-  items: FileNode[];
+  location?: string;
+  childCount: number;
   viewMode: ViewMode;
   allFolders: FileNode[];
   onOpen: () => void;
@@ -842,15 +910,17 @@ interface FolderCardProps {
   onMove: (targetId: string | null) => void;
 }
 
-function FolderCard({ folder, items, viewMode, allFolders, onOpen, onRename, onDelete, onMove }: FolderCardProps) {
-  const childCount = items.filter((i) => i.parentId === folder.id).length;
+function FolderCard({ folder, childCount, location, viewMode, allFolders, onOpen, onRename, onDelete, onMove }: FolderCardProps) {
 
   if (viewMode === "list") {
     return (
       <div className="flex items-center justify-between px-4 py-3 rounded-lg hover:bg-muted/30 transition-colors group border border-transparent hover:border-border">
         <button type="button" aria-label={`Open folder ${folder.name}`} className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
           <Folder className="w-5 h-5 text-primary fill-current opacity-80 shrink-0" />
-          <span className="font-medium text-foreground text-sm truncate">{folder.name}</span>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium text-foreground">{folder.name}</span>
+            {location && <span className="block truncate text-xs text-muted-foreground" title={location}>{location}</span>}
+          </span>
           <span className="flex items-center gap-1.5 ml-2 shrink-0">
             {folder.ownerAvatar ? (
               <img src={folder.ownerAvatar} alt={folder.owner} className="w-4 h-4 rounded-full object-cover" title={`Created by ${folder.owner}`} />
@@ -878,6 +948,7 @@ function FolderCard({ folder, items, viewMode, allFolders, onOpen, onRename, onD
         </span>
         <span className="flex-1 min-w-0">
           <span className="block font-medium text-foreground text-sm truncate">{folder.name}</span>
+          {location && <span className="block truncate text-xs text-muted-foreground" title={location}>{location}</span>}
           <span className="flex items-center gap-1.5 mt-0.5">
             {folder.ownerAvatar ? (
               <img src={folder.ownerAvatar} alt={folder.owner} className="w-3.5 h-3.5 rounded-full object-cover shrink-0" title={`Created by ${folder.owner}`} />
@@ -895,7 +966,7 @@ function FolderCard({ folder, items, viewMode, allFolders, onOpen, onRename, onD
   );
 }
 
-function FolderActions({ folder, allFolders, onRename, onDelete, onMove }: Omit<FolderCardProps, "items" | "viewMode" | "onOpen">) {
+function FolderActions({ folder, allFolders, onRename, onDelete, onMove }: Omit<FolderCardProps, "childCount" | "viewMode" | "onOpen">) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>

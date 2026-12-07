@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { backendMode } from "@/lib/backend";
+import { localDateKey } from "@/lib/time";
 import { browserLocalTimesheets } from "@/lib/backend/localTimesheets";
 import { lastMonday, PRACTICE_EMPLOYEE, PRACTICE_WORKSPACE, practiceTimesheets } from "@/lib/backend/timesheetPractice";
 import { currentTimesheetRevision, timesheetStatus, type TimesheetDecision, type TimesheetEntry, type TimesheetRecord } from "@/lib/timesheets";
@@ -20,10 +21,17 @@ function duration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
-function Entries({ entries, total }: { entries: TimesheetEntry[]; total: number }) {
+const trackerDay = (day: string, week: string) => `/time-tracker?${new URLSearchParams({ date: day, week })}`;
+function Entries({ entries, total, correctionWeek }: { entries: TimesheetEntry[]; total: number; correctionWeek?: string }) {
   return <div className="space-y-2"><p className="font-medium">{entries.length} {entries.length === 1 ? "entry" : "entries"} · {duration(total)}</p>
     <ul className="divide-y divide-border rounded-lg border border-border">{entries.map(entry =>
-      <li key={entry.id} className="flex flex-wrap justify-between gap-2 px-3 py-2 text-sm"><span className="min-w-0 break-words">{entry.description || "Time entry"} <span className="text-muted-foreground">· {entry.day}</span></span><span>{duration(entry.seconds)}</span></li>
+      <li key={entry.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1 break-words">{entry.description || "Time entry"} <span className="text-muted-foreground">· {entry.day}</span></span>
+        <span className="shrink-0 tabular-nums">{duration(entry.seconds)}</span>
+        {correctionWeek && <Link className="shrink-0 text-primary underline underline-offset-4"
+          to={trackerDay(localDateKey(new Date(entry.startedAt)), correctionWeek)}
+          aria-label={`Edit time on ${entry.day}: ${entry.description || "Time entry"}`}>Edit in Time Tracker</Link>}
+      </li>
     )}</ul></div>;
 }
 
@@ -36,6 +44,12 @@ export default function WeeklyTimesheets() {
   const viewReview = practice ? previewReviewer : isReviewer && params.get("view") === "review";
   const workspaceId = practice ? PRACTICE_WORKSPACE : workspace.activeWorkspace?.id;
   const employeeId = practice ? PRACTICE_EMPLOYEE : workspace.userProfile?.id;
+  const week = practice ? lastMonday(new Date(), true) : (params.get("week") ?? lastMonday());
+  const setWeek = (value: string) => setParams(previous => {
+    const next = new URLSearchParams(previous);
+    next.set("week", value);
+    return next;
+  }, { replace: true });
 
   if (backendMode !== "local") return <main className="space-y-3"><h1 className="text-2xl font-bold">Weekly timesheets</h1>
     <p>Weekly approvals are not connected to hosted storage.</p><Button asChild variant="outline"><Link to="/time-tracker">Open Time Tracker</Link></Button>
@@ -64,20 +78,20 @@ export default function WeeklyTimesheets() {
     </div>}
     {!workspaceId || !employeeId ? <p role="status">Choose a workspace to continue.</p> :
       <TimesheetFlow key={JSON.stringify([workspaceId, employeeId, viewReview, practice])}
-        workspaceId={workspaceId} employeeId={employeeId} review={viewReview} practice={practice}
+        workspaceId={workspaceId} employeeId={employeeId} review={viewReview} practice={practice} week={week} onWeek={setWeek}
         members={practice ? [] : workspace.teamMembers} />}
   </div>;
 }
 
-function TimesheetFlow({ workspaceId, employeeId, review, practice, members }: {
+function TimesheetFlow({ workspaceId, employeeId, review, practice, members, week, onWeek }: {
   workspaceId: string; employeeId: string; review: boolean; practice: boolean; members: { id: string; name: string }[];
+  week: string; onWeek: (value: string) => void;
 }) {
-  const [week, setWeek] = useState(() => lastMonday(new Date(), practice));
   const [note, setNote] = useState("");
   const api = useMemo(() => practice ? practiceTimesheets(review, week, note) : browserLocalTimesheets, [practice, review, week, note]);
   if (review) return <ReviewQueue api={api} workspaceId={workspaceId} members={members} practice={practice} />;
   return <EmployeeWeek key={week} api={api} workspaceId={workspaceId} employeeId={employeeId} week={week}
-    onWeek={setWeek} practice={practice} note={note} onNote={setNote} />;
+    onWeek={onWeek} practice={practice} note={note} onNote={setNote} />;
 }
 
 function EmployeeWeek({ api, workspaceId, employeeId, week, onWeek, practice, note, onNote }: {
@@ -149,9 +163,9 @@ function EmployeeWeek({ api, workspaceId, employeeId, week, onWeek, practice, no
     </div>}
     {view?.previewError && <p role="alert">{view.previewError}</p>}
     {view?.preview && (view.preview.entries.length
-      ? <><Entries entries={view.preview.entries} total={view.preview.totalSeconds} />
+      ? <><Entries entries={view.preview.entries} total={view.preview.totalSeconds} correctionWeek={practice ? undefined : week} />
         <Button onClick={submit} disabled={busy}>{busy ? "Submitting…" : status === "returned" ? "Submit revised week" : "Submit week"}</Button></>
-      : <div className="space-y-2"><p>No finished entries in this week.</p><Button asChild variant="outline"><Link to="/time-tracker">Add time in Time Tracker</Link></Button></div>)}
+      : <div className="space-y-2"><p>No finished entries in this week.</p><Button asChild variant="outline"><Link to={practice ? "/time-tracker" : trackerDay(week, week)}>Add time in Time Tracker</Link></Button></div>)}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {feedback && <p role="status">{feedback}</p>}
   </Card>;

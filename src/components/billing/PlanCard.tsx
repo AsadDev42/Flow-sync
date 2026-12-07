@@ -19,7 +19,7 @@ interface PlanCardProps {
 /**
  * One plan in the catalogue. Highlighted plans get the M3 primary-container
  * treatment via tokens (bg-primary/10 + primary border) — no glow, no gradient.
- * The current plan shows a "Current plan" chip and no action button.
+ * The current plan retains its badge when a different cycle is available.
  */
 export default function PlanCard({
   plan,
@@ -79,13 +79,14 @@ export default function PlanCard({
         ))}
       </ul>
 
-      {current ? (
-        <div>
+      {current && (
+        <div className={onSelect ? "mb-2" : undefined}>
           <Badge variant="outline" className="border-primary/20 bg-primary/10 text-primary">
             Current plan
           </Badge>
         </div>
-      ) : onSelect ? (
+      )}
+      {onSelect && (
         <Button
           className="w-full"
           variant={plan.highlighted ? "default" : "outline"}
@@ -94,7 +95,7 @@ export default function PlanCard({
         >
           {actionLabel ?? `Change to ${plan.name}`}
         </Button>
-      ) : null}
+      )}
     </Card>
   );
 }

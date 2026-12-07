@@ -365,6 +365,13 @@ async function billingOrganizationId(workspaceId: string): Promise<string | null
   }
 }
 
+async function setNotificationRead(id: string, workspaceId: string, userId: string, isRead: boolean) {
+  if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
+  const { data: result, error } = await client.from('notifications').update({ is_read: isRead }).eq('id', id).eq('workspace_id', workspaceId).eq('user_id', userId).select();
+  if (error) throw error;
+  return result?.[0];
+}
+
 export const db = {
   client,
 
@@ -798,12 +805,9 @@ export const db = {
       if (error) throw error;
       return result[0];
     },
-    markRead: async (id: string, workspaceId: string, userId: string) => {
-      if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
-      const { data: result, error } = await client.from('notifications').update({ is_read: true }).eq('id', id).eq('workspace_id', workspaceId).eq('user_id', userId).select();
-      if (error) throw error;
-      return result?.[0];
-    },
+    setRead: setNotificationRead,
+    markRead: (id: string, workspaceId: string, userId: string) =>
+      setNotificationRead(id, workspaceId, userId, true),
     markAllRead: async (workspaceId: string, userId: string) => {
       if (!workspaceId || !userId || (await getCurrentUser())?.id !== userId) throw new Error('Sign in to access your notifications');
       const { error } = await client.from('notifications').update({ is_read: true }).eq('workspace_id', workspaceId).eq('user_id', userId);
@@ -2380,13 +2384,13 @@ export const db = {
       /**
        * Active plans sorted by sort_order. Seeds the canonical catalogue
        * (DEFAULT_PLANS via buildDefaultPlans) when billing_plans is empty —
-       * idempotent, and safe to call from the public landing page.
+       * idempotent; hosted read-only views opt out of seeding.
        */
-      list: async (): Promise<BillingPlan[]> => {
+      list: async ({ seedIfEmpty = true }: { seedIfEmpty?: boolean } = {}): Promise<BillingPlan[]> => {
         const { data, error } = await client.from('billing_plans').select('*').order('sort_order', { ascending: true });
         if (error) throw error;
         let plans = (data ?? []) as BillingPlan[];
-        if (plans.length === 0) {
+        if (plans.length === 0 && seedIfEmpty) {
           const seeded = buildDefaultPlans(new Date().toISOString());
           const { error: seedError } = await client.from('billing_plans').insert(seeded).select();
           if (seedError) throw seedError;

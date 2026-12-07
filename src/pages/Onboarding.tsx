@@ -4,10 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, RotateCcw } from "lucide-react";
-import { db } from "@/lib/backend";
+import { backendMode, db } from "@/lib/backend";
+import { verifyWorkspaceRole } from "@/lib/backend/workspaceMembership";
 import { db as repoDb } from "@/lib/db";
 import { toast } from "sonner";
 
@@ -20,6 +21,14 @@ interface StepFailure {
 
 
 export default function Onboarding() {
+  // The backend adapter still uses the demo identity in Firebase mode.
+  // Do not provision a remote workspace with that identity.
+  return backendMode === "local" ? <DemoWorkspaceSetup /> : <Navigate to="/auth" replace />;
+}
+
+function DemoWorkspaceSetup() {
+  const [entry, setEntry] = useState<"checking" | "new" | "unavailable">("checking");
+  const [entryAttempt, setEntryAttempt] = useState(0);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [failures, setFailures] = useState<StepFailure[]>([]);
@@ -44,45 +53,40 @@ export default function Onboarding() {
   });
 
   useEffect(() => {
+    let cancelled = false;
+    setEntry("checking");
     const checkSessionAndWorkspace = async () => {
-      const { data: { session } } = await db.auth.getSession();
-      if (!session) {
-        navigate("/dashboard");
-        return;
-      }
-      
-      // Check if user already has a workspace via organization_members (primary) or workspace_members (fallback)
       try {
-        const { data: orgMember } = await db          .from('organization_members')
-          .select('organization_id')
-          .eq('profile_id', session.user.id)
-          .limit(1);
-          
-        if (orgMember && orgMember.length > 0) {
-          // Check if they also have a workspace
-          const { data: ws } = await db            .from('workspaces')
-            .select('id')
-            .limit(1);
-          if (ws && ws.length > 0) {
-            navigate("/dashboard");
+        const { data: { session }, error: sessionError } = await db.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (cancelled) return;
+        if (!session?.user?.id) {
+          navigate("/auth", { replace: true });
+          return;
+        }
+        const userId = session.user.id;
+        const { data: memberships, error: membershipError } = await db.from("workspace_members")
+          .select("workspace_id,user_id,role,status").eq("user_id", userId);
+        if (membershipError || !Array.isArray(memberships)) throw membershipError || new Error("Workspace memberships unavailable");
+        const workspaceIds = [...new Set<string>(memberships
+          .map((row: { workspace_id?: string }) => row.workspace_id)
+          .filter((id: unknown): id is string => typeof id === "string" && !!verifyWorkspaceRole(memberships, id, userId, true)))];
+        if (workspaceIds.length) {
+          const { data: workspaces, error: workspaceError } = await db.from("workspaces").select("id").in("id", workspaceIds);
+          if (workspaceError || !Array.isArray(workspaces)) throw workspaceError || new Error("Workspace records unavailable");
+          if (workspaces.some((row: { id: string }) => workspaceIds.includes(row.id))) {
+            if (!cancelled) navigate("/dashboard", { replace: true });
             return;
           }
         }
-      } catch (e) {
-        // Fallback: try workspace_members
-        try {
-          const { data } = await db            .from('workspace_members')
-            .select('workspace_id')
-            .eq('user_id', session.user.id)
-            .limit(1);
-          if (data && data.length > 0) {
-            navigate("/dashboard");
-          }
-        } catch (_) { /* new user, show onboarding */ }
+        if (!cancelled) setEntry("new");
+      } catch {
+        if (!cancelled) setEntry("unavailable");
       }
     };
-    checkSessionAndWorkspace();
-  }, [navigate]);
+    void checkSessionAndWorkspace();
+    return () => { cancelled = true; };
+  }, [navigate, entryAttempt]);
 
   const nextStep = () => {
     if (step < 5) {
@@ -286,6 +290,22 @@ export default function Onboarding() {
     navigate("/dashboard");
   };
 
+  if (entry !== "new") {
+    return <main className="grid min-h-dvh place-items-center bg-background p-4">
+      <section aria-label="Workspace setup" className="w-full max-w-md rounded-xl border border-border bg-card p-6">
+        {entry === "checking" ? <p role="status">Checking for your sample workspace…</p> : (
+          <>
+            <p role="alert">Couldn’t check your workspace. No workspace was created.</p>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <Button type="button" onClick={() => setEntryAttempt((attempt) => attempt + 1)}>Retry workspace check</Button>
+              <Button asChild variant="outline"><Link to="/auth">Back to demo entry</Link></Button>
+            </div>
+          </>
+        )}
+      </section>
+    </main>;
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4 relative overflow-hidden">
       <div className="absolute inset-0 bg-gradient-to-tr from-primary/10 via-background to-secondary/10 -z-10" />
@@ -313,7 +333,7 @@ export default function Onboarding() {
               <motion.div key="step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-6">
                 <div>
                   <h2 className="text-3xl font-bold text-foreground mb-2">Create Workspace</h2>
-                  <p className="text-muted-foreground">Let's setup your company hub.</p>
+                  <p className="text-muted-foreground">Set up a sample workspace in this browser. Use fictional names and sample details only.</p>
                 </div>
                 <div className="space-y-4">
                   <div className="space-y-2">

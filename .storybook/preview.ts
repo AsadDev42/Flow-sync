@@ -2,6 +2,7 @@ import type { Preview } from "@storybook/react";
 import { withThemeByClassName } from "@storybook/addon-themes";
 import "../src/index.css";
 import "../src/styles/tokens.css";
+import "../src/styles/interaction-motion.css";
 
 const preview: Preview = {
   parameters: {

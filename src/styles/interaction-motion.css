@@ -1,0 +1,66 @@
+/*
+ * Shared interaction motion. Geometry, focus and selected states never wait
+ * for an animation. Everything here is optional: default styles are static.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /* 1. Navigation feedback: optical hover only, never delay selection/focus. */
+  @media (hover: hover) and (pointer: fine) {
+    .workspace-shell-shortcut:not([aria-current], :focus-visible) .workspace-shell-icon,
+    .workspace-shell-row:not([aria-current], :focus-visible) {
+      transition: background-color var(--fs-motion-duration-micro) var(--fs-motion-easing-standard);
+    }
+  }
+
+  /* 2. Inline disclosure: guide the eye below the workspace switcher. */
+  .fs-motion-reveal:not([hidden]) {
+    animation: fs-reveal-in var(--fs-motion-duration-micro) var(--fs-motion-easing-standard) both;
+  }
+
+  /* 3. Anchored layer: sitewide menus and popovers keep their anchor. */
+  .fs-motion-popup[data-state="open"] {
+    animation: fs-layer-in var(--fs-motion-duration-micro) var(--fs-motion-easing-standard) both;
+  }
+
+  /* 4. Modal layer: distinguish foreground from its surrounding surface. */
+  .fs-motion-dialog[data-state="open"],
+  .fs-motion-backdrop[data-state="open"] {
+    animation: fs-layer-in var(--fs-motion-duration-short) var(--fs-motion-easing-standard) both;
+  }
+
+  /* 5. Drawer: indicate the opening edge without sweeping the viewport. */
+  .fs-motion-drawer[data-state="open"] {
+    animation: fs-drawer-in var(--fs-motion-duration-short) var(--fs-motion-easing-standard) both;
+  }
+
+  .fs-motion-drawer[data-sheet-side="left"] { --fs-drawer-x: calc(-1 * var(--fs-space-12)); }
+  .fs-motion-drawer[data-sheet-side="right"] { --fs-drawer-x: var(--fs-space-12); }
+  .fs-motion-drawer[data-sheet-side="top"] { --fs-drawer-y: calc(-1 * var(--fs-space-12)); }
+  .fs-motion-drawer[data-sheet-side="bottom"] { --fs-drawer-y: var(--fs-space-12); }
+
+  .fs-motion-popup[data-state="closed"],
+  .fs-motion-dialog[data-state="closed"],
+  .fs-motion-backdrop[data-state="closed"],
+  .fs-motion-drawer[data-state="closed"] {
+    animation: fs-layer-out var(--fs-motion-duration-micro) var(--fs-motion-easing-standard) both;
+  }
+}
+
+@keyframes fs-reveal-in {
+  from { opacity: 0.8; translate: 0 calc(-1 * var(--fs-space-4)); }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes fs-layer-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fs-layer-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes fs-drawer-in {
+  from { opacity: 0.85; translate: var(--fs-drawer-x, 0px) var(--fs-drawer-y, 0px); }
+  to { opacity: 1; translate: 0 0; }
+}

@@ -60,6 +60,7 @@ function ReminderWorkspace() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [copySourceId, setCopySourceId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -128,7 +129,7 @@ function ReminderWorkspace() {
 
     setSaving(true);
     try {
-      const existing = editingId ? reminders.find((r) => r.id === editingId) : undefined;
+      const source = reminders.find((r) => r.id === (editingId ?? copySourceId));
       const payload: Record<string, any> = {
         workspace_id: activeWorkspace.id,
         user_id: userProfile.id,
@@ -140,12 +141,12 @@ function ReminderWorkspace() {
         priority,
         color: colorKey,
         repeat_type: repeatType,
-        status: existing?.status ?? "Upcoming",
+        status: editingId ? (source?.status ?? "Upcoming") : "Upcoming",
         // Preserve links/notes the form doesn't edit.
-        notes: existing?.notes ?? null,
-        project_id: existing?.project_id ?? null,
-        task_id: existing?.task_id ?? null,
-        client_id: existing?.client_id ?? null,
+        notes: source?.notes ?? null,
+        project_id: source?.project_id ?? null,
+        task_id: source?.task_id ?? null,
+        client_id: source?.client_id ?? null,
       };
       const schedulePayloads = buildSchedulePayloads(schedules, dueDate, dueTime);
 
@@ -167,7 +168,7 @@ function ReminderWorkspace() {
         if (!created?.id) throw new Error("The saved reminder could not be loaded.");
         setReminders((prev) => [...prev, created]);
         setParams({ reminder: created.id });
-        toast.success("Reminder created");
+        toast.success(copySourceId ? "Reminder duplicated" : "Reminder created");
       }
       setIsDialogOpen(false);
       resetForm();
@@ -244,46 +245,14 @@ function ReminderWorkspace() {
     }
   };
 
-  const handleDuplicate = async (reminder: Reminder) => {
-    try {
-      const payload: Record<string, any> = {
-        workspace_id: reminder.workspace_id,
-        user_id: reminder.user_id,
-        title: `${reminder.title} (Copy)`,
-        description: reminder.description ?? null,
-        category: reminder.category ?? "Personal",
-        due_date: reminder.due_date,
-        due_time: reminder.due_time ?? null,
-        priority: reminder.priority ?? "Medium",
-        color: reminder.color ?? "primary",
-        notes: reminder.notes ?? null,
-        project_id: reminder.project_id ?? null,
-        task_id: reminder.task_id ?? null,
-        client_id: reminder.client_id ?? null,
-        status: reminder.status,
-        repeat_type: reminder.repeat_type ?? "None",
-        snoozed_until: reminder.snoozed_until ?? null,
-      };
-      const schedulePayloads = (reminder.schedules ?? []).map((s) => ({
-        schedule_type: s.schedule_type,
-        notify_at: s.notify_at,
-      }));
-      const created = (await db.reminders.create(payload, schedulePayloads)) as Reminder | undefined;
-      if (!created?.id) throw new Error("The copied reminder could not be loaded.");
-      setReminders((prev) => [...prev, created]);
-      setParams({ reminder: created.id });
-      toast.success("Reminder duplicated");
-    } catch (err) {
-      toast.error("Error duplicating reminder: " + errMessage(err));
-    }
-  };
-
-  const openEdit = (reminder: Reminder) => {
-    setEditingId(reminder.id);
-    setTitle(reminder.title);
+  const openEditor = (reminder: Reminder, copy = false) => {
+    setEditingId(copy ? null : reminder.id);
+    setCopySourceId(copy ? reminder.id : null);
+    const sourceDue = new Date(`${reminder.due_date}T${(reminder.due_time || "09:00:00").slice(0, 8)}`);
+    setTitle(copy ? `${reminder.title} (Copy)` : reminder.title);
     setDescription(reminder.description || "");
     setCategory(reminder.category || "Personal");
-    setDueDate(reminder.due_date || "");
+    setDueDate(copy && !(sourceDue.getTime() > Date.now()) ? "" : (reminder.due_date || ""));
     setDueTime(reminder.due_time ? reminder.due_time.slice(0, 5) : "");
     setPriority(reminder.priority || "Medium");
     setColorKey(resolveReminderColorKey(reminder.color));
@@ -298,6 +267,7 @@ function ReminderWorkspace() {
 
   const resetForm = () => {
     setEditingId(null);
+    setCopySourceId(null);
     setTitle("");
     setDescription("");
     setCategory("Personal");
@@ -346,11 +316,11 @@ function ReminderWorkspace() {
       key={item.id}
       reminder={item}
       onComplete={() => handleComplete(item.id)}
-      onEdit={() => openEdit(item)}
+      onEdit={() => openEditor(item)}
       onDelete={() => handleDelete(item.id)}
       onSnooze={(preset) => handleSnooze(item.id, preset)}
       onResume={() => handleResume(item)}
-      onDuplicate={() => handleDuplicate(item)}
+      onDuplicate={() => openEditor(item, true)}
     />
   );
 
@@ -502,8 +472,8 @@ function ReminderWorkspace() {
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{editingId ? "Edit Reminder" : "Create Reminder"}</DialogTitle>
-            <DialogDescription>Set a date, then choose whether to get an alert before it’s due.</DialogDescription>
+            <DialogTitle>{editingId ? "Edit Reminder" : copySourceId ? "Copy Reminder" : "Create Reminder"}</DialogTitle>
+            <DialogDescription>{copySourceId ? "Review the new due date and alerts before saving. The original won’t change." : "Set a date, then choose whether to get an alert before it’s due."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">

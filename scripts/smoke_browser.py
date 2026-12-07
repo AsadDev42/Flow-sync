@@ -14,7 +14,9 @@ from smoke_reactions import exercise as chat_reactions
 from smoke_dashboard_illustrations import owner_cards
 from smoke_theme_toggle import exercise as theme_toggle
 from smoke_theme_consistency import ROUTES as THEME_ROUTES, exercise as theme_consistency
+from smoke_interaction_motion import exercise as interaction_motion
 from smoke_workspace_spacing import exercise as workspace_spacing
+from smoke_enterprise_organize import exercise as enterprise_organize
 from smoke_workspace_rail import verify as workspace_rail
 from smoke_workspace_panel_collapse import exercise as workspace_panel_collapse
 from smoke_audit_work_filters import verify as audit_work_filters
@@ -85,6 +87,8 @@ def main():
             with engine.launch(executable_path=args.executable, timeout=40000) as browser:
                 print(f"Testing actual {browser.browser_type.name} {browser.version}", flush=True)
                 workspace_spacing(browser, base)
+                enterprise_organize(browser, base)
+                interaction_motion(browser, base)
                 workspace_rail(browser, base)
                 workspace_panel_collapse(browser, base)
                 theme_routes = {route: THEME_ROUTES[route] for route in ("dashboard", "channels", "tasks", "reports")}

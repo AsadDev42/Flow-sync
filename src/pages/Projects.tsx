@@ -1,3 +1,5 @@
+import { appUrl } from "@/lib/appRouting";
+import { copyToClipboard } from "@/lib/utils";
 import { canManageProjects, isProjectVisible } from "@/lib/projectVisibility";
 import { allowsDefaultProjectCreation, projectAccess } from "@/lib/projectAccess";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +13,7 @@ import {
   FolderOpen,
   KanbanSquare,
   ListTodo,
+  Link2,
   Pencil,
   Loader2,
   Plus,
@@ -1040,10 +1043,19 @@ export default function Projects() {
                   <Badge variant="outline">{detailProject.priority || "Normal"} priority</Badge>
                 </div>
                 <DialogTitle className="text-left text-2xl font-semibold [overflow-wrap:anywhere]">{detailProject.name}</DialogTitle>
-                <Button variant="outline" size="sm" asChild><Link to={`/projects/${encodeURIComponent(detailProject.id)}`}>Open project workspace</Link></Button>
                 <DialogDescription className="text-left">
                   {linkedClient ? "Client project · " + linkedClient : detailProject.client_id ? "Client project" : "Internal project"}
                 </DialogDescription>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to={`/projects/${encodeURIComponent(detailProject.id)}`}>Open project workspace</Link>
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => {
+                    const link = appUrl(`/projects/${encodeURIComponent(detailProject.id)}`);
+                    void copyToClipboard(link).then(() => toast.success("Project link copied. Workspace permissions still apply."),
+                      () => toast.error("Couldn’t copy the project link."));
+                  }}><Link2 aria-hidden /> Copy project link</Button>
+                </div>
               </DialogHeader>
 
               <Tabs key={openProjectId} defaultValue="overview" className="pt-2">
@@ -1133,6 +1145,11 @@ export default function Projects() {
 
                 <TabsContent value="tasks" className="space-y-4 pt-4">
                   <div className="flex flex-wrap gap-2">
+                    {allowed.tasks && !detailProject.is_archived && (
+                      <Button asChild size="sm">
+                        <Link to={taskHref + "&new=1&from=project"}><Plus aria-hidden /> New task</Link>
+                      </Button>
+                    )}
                     <Button asChild variant="outline" size="sm">
                       <Link to={taskHref}>
                         <ListTodo className="mr-2 h-4 w-4" /> Open in Tasks

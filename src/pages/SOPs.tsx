@@ -47,6 +47,7 @@ function SopWorkspace() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
+  const [createdByMe, setCreatedByMe] = useState(false);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("All Documents");
   const [sort, setSort] = useState<SortKey>("recent");
@@ -95,6 +96,7 @@ function SopWorkspace() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = documents.filter((d) => {
+      if (createdByMe && (!myId || d.created_by !== myId)) return false;
       if (reviewOnly && ["not-scheduled", "reviewed"].includes(sopReviewStatus(d))) return false;
       if (activeCategory !== "All Documents" && d.category !== activeCategory) return false;
       if (q && !d.title.toLowerCase().includes(q) && !(d.content ?? "").toLowerCase().includes(q)) return false;
@@ -104,7 +106,7 @@ function SopWorkspace() {
     if (sort === "oldest")
       return [...filtered].sort((a, b) => (a.updated_at ?? a.created_at ?? "").localeCompare(b.updated_at ?? b.created_at ?? ""));
     return filtered; // "recent" — the repo already returns newest-updated first.
-  }, [documents, search, activeCategory, sort, reviewOnly]);
+  }, [documents, search, activeCategory, sort, reviewOnly, createdByMe, myId]);
 
   const handleShare = async (doc: SopDocument) => {
     if (doc.workspace_id !== workspaceId) return;
@@ -200,7 +202,7 @@ function SopWorkspace() {
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+      <div className="flex flex-col flex-wrap sm:flex-row items-stretch sm:items-center gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
@@ -221,6 +223,8 @@ function SopWorkspace() {
             <SelectItem value="oldest">Oldest first</SelectItem>
           </SelectContent>
         </Select>
+        {myId && documents.length > 0 && <Button variant={createdByMe ? "secondary" : "outline"}
+          size="sm" aria-pressed={createdByMe} onClick={() => setCreatedByMe(value => !value)}>Created by me</Button>}
         {backendMode === "local" && documents.length > 0 && <Button variant={reviewOnly ? "secondary" : "outline"}
           size="sm" aria-pressed={reviewOnly} onClick={() => setReviewOnly(value => !value)}>Needs review</Button>}
       </div>
@@ -290,7 +294,7 @@ function SopWorkspace() {
           ) : visible.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground border border-dashed border-border rounded-xl">
               <p>No documents match these filters.</p>
-              <Button className="mt-3" size="sm" variant="outline" onClick={() => { setSearch(""); setActiveCategory("All Documents"); setReviewOnly(false); }}>Clear filters</Button>
+              <Button className="mt-3" size="sm" variant="outline" onClick={() => { setSearch(""); setActiveCategory("All Documents"); setReviewOnly(false); setCreatedByMe(false); }}>Clear filters</Button>
             </div>
           ) : (
             visible.map((doc) => (
