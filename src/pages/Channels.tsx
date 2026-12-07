@@ -406,12 +406,40 @@ export default function Channels() {
   }, [activeTab, activeWorkspace]);
   const [taskSource, setTaskSource] = useState<MessageTaskSource | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<any>(null);
-  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused' | 'preview'>('idle');
+  const [recordingState, setRecordingState] = useState<'idle' | 'starting' | 'recording' | 'paused' | 'preview'>('idle');
   const [recordingTime, setRecordingTime] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const recordingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingRequest = useRef(0);
+  const previewUrlRef = useRef<string | null>(null);
+  const recordingIdentity = JSON.stringify([activeWorkspace?.id, activeChat?.id, currentUser?.id, userProfile?.id, showChannel, activeTab]);
+
+  const disposeRecording = useCallback(() => {
+    recordingRequest.current += 1;
+    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
+    recordingIntervalRef.current = null;
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== "inactive") recorder.stop();
+      recorder.stream.getTracks().forEach(track => track.stop());
+    }
+    previewAudioRef.current?.pause();
+    previewAudioRef.current = null;
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    setRecordingState("idle");
+    setRecordingTime(0);
+    setAudioBlob(null);
+    setIsPlayingPreview(false);
+    return disposeRecording;
+  }, [recordingIdentity, disposeRecording]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -547,83 +575,117 @@ export default function Channels() {
   };
 
   const startRecording = async () => {
+    if (!composerScope || mediaRecorderRef.current) return;
+    const request = ++recordingRequest.current;
+    const { workspaceId, conversationId } = composerScope;
+    setRecordingState("starting");
+    let stream: MediaStream | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        throw new Error("Audio capture unsupported");
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (request !== recordingRequest.current || !isCurrentScope()
+        || currentWorkspaceId.current !== workspaceId || activeChannelId.current !== conversationId) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
 
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg"].find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = () => {
+        if (mediaRecorderRef.current !== recorder) return;
+        mediaRecorderRef.current = null;
+        recorder.stream.getTracks().forEach(track => track.stop());
+        const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || "audio/webm" });
+        if (!blob.size) {
+          toast.error("No audio was captured. Try again.");
+          setRecordingState("idle");
+          return;
+        }
+        setAudioBlob(blob);
+        setRecordingState("preview");
       };
-
-      mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        setAudioBlob(audioBlob);
-      };
-
-      mediaRecorder.start();
-      setRecordingState('recording');
+      recorder.start();
+      setRecordingState("recording");
       setRecordingTime(0);
-      recordingIntervalRef.current = setInterval(() => {
-        setRecordingTime(prev => prev + 1);
-      }, 1000);
-    } catch (err) {
-      console.error("Error accessing microphone:", err);
-      toast.error("Could not access microphone");
+      recordingIntervalRef.current = setInterval(() => setRecordingTime(prev => prev + 1), 1000);
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      if (request !== recordingRequest.current) return;
+      mediaRecorderRef.current = null;
+      setRecordingState("idle");
+      toast.error("Could not access microphone. Check your browser permissions and try again.");
     }
   };
 
   const pauseRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.pause();
-      if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
-      setRecordingState('paused');
-    }
+    if (mediaRecorderRef.current?.state !== "recording") return;
+    mediaRecorderRef.current.pause();
+    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
+    setRecordingState("paused");
   };
 
   const resumeRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
-      mediaRecorderRef.current.resume();
-      recordingIntervalRef.current = setInterval(() => {
-        setRecordingTime(prev => prev + 1);
-      }, 1000);
-      setRecordingState('recording');
-    }
+    if (mediaRecorderRef.current?.state !== "paused") return;
+    mediaRecorderRef.current.resume();
+    recordingIntervalRef.current = setInterval(() => setRecordingTime(prev => prev + 1), 1000);
+    setRecordingState("recording");
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-      mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
-    }
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
     if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
-    setRecordingState('preview');
+    recordingIntervalRef.current = null;
+    recorder.stop();
   };
 
   const cancelRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-      mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
-    }
-    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
+    disposeRecording();
     setAudioBlob(null);
-    setRecordingState('idle');
+    setRecordingState("idle");
     setRecordingTime(0);
+    setIsPlayingPreview(false);
+  };
+
+  const playRecordingPreview = async () => {
+    if (!audioBlob) return;
+    if (previewAudioRef.current && !previewAudioRef.current.paused) {
+      previewAudioRef.current.pause();
+      setIsPlayingPreview(false);
+      return;
+    }
+    if (!previewAudioRef.current) {
+      const url = URL.createObjectURL(audioBlob);
+      previewUrlRef.current = url;
+      previewAudioRef.current = new Audio(url);
+      previewAudioRef.current.onended = () => setIsPlayingPreview(false);
+    }
+    const preview = previewAudioRef.current;
+    try {
+      await preview.play();
+      if (previewAudioRef.current === preview) setIsPlayingPreview(true);
+    } catch {
+      if (previewAudioRef.current === preview) toast.error("Could not play voice note.");
+    }
   };
 
   const sendRecording = async () => {
     if (!audioBlob || !composerScope) return;
     const { workspaceId, conversationId } = composerScope;
+    const extension = audioBlob.type.includes("mp4") ? "m4a" : audioBlob.type.includes("ogg") ? "ogg" : "webm";
+    const request = recordingRequest.current;
     if (await handleSendMessage({
       type: 'audio',
       content: `Voice note (${formatTime(recordingTime)})`,
-      upload: () => uploadFile(messageAttachmentPath(workspaceId, conversationId, uniqueFileName('voice.webm')),
-        audioBlob, { upsert: false, contentType: 'audio/webm' }),
-    })) {
-      setRecordingState('idle');
-      setRecordingTime(0);
-      setAudioBlob(null);
+      upload: () => uploadFile(messageAttachmentPath(workspaceId, conversationId, uniqueFileName(`voice.${extension}`)),
+        audioBlob, { upsert: false, contentType: audioBlob.type.split(";")[0] }),
+    }) && request === recordingRequest.current) {
+      cancelRecording();
       toast.success("Voice note sent");
     }
   };
@@ -1104,35 +1166,27 @@ export default function Channels() {
                         <div className="flex items-center gap-3">
                           <div className={`w-2 h-2 rounded-full ${recordingState === 'recording' ? 'bg-red-500 animate-pulse' : 'bg-amber-500'}`} />
                           <span className="text-sm font-medium text-primary">
-                            {recordingState === 'recording' ? 'Recording...' : recordingState === 'paused' ? 'Paused' : 'Preview'} ({formatTime(recordingTime)})
+                            {recordingState === 'starting' ? 'Waiting for microphone…' : `${recordingState === 'recording' ? 'Recording...' : recordingState === 'paused' ? 'Paused' : 'Preview'} (${formatTime(recordingTime)})`}
                           </span>
                         </div>
                         <div className="flex items-center gap-1">
                           {recordingState === 'recording' ? (
                             <>
-                              <Button variant="ghost" size="icon" onClick={pauseRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Pause className="w-4 h-4" /></Button>
-                              <Button variant="ghost" size="icon" onClick={stopRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Square className="w-4 h-4" /></Button>
+                              <Button variant="ghost" size="icon" aria-label="Pause recording" onClick={pauseRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Pause className="w-4 h-4" /></Button>
+                              <Button variant="ghost" size="icon" aria-label="Stop recording" onClick={stopRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Square className="w-4 h-4" /></Button>
                             </>
                           ) : recordingState === 'paused' ? (
                             <>
-                              <Button variant="ghost" size="icon" onClick={resumeRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Play className="w-4 h-4" /></Button>
-                              <Button variant="ghost" size="icon" onClick={stopRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Square className="w-4 h-4" /></Button>
+                              <Button variant="ghost" size="icon" aria-label="Resume recording" onClick={resumeRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Play className="w-4 h-4" /></Button>
+                              <Button variant="ghost" size="icon" aria-label="Stop recording" onClick={stopRecording} className="h-8 w-8 text-primary hover:bg-primary/10"><Square className="w-4 h-4" /></Button>
                             </>
-                          ) : (
+                          ) : recordingState === 'preview' ? (
                             <>
-                              <Button variant="ghost" size="icon" onClick={() => { cancelRecording(); startRecording(); }} className="h-8 w-8 text-primary hover:bg-primary/10"><Mic className="w-4 h-4" /></Button>
-                              <Button variant="ghost" size="icon" onClick={() => {
-                                if (!audioBlob) return;
-                                if (isPlayingPreview && previewAudioRef.current) { previewAudioRef.current.pause(); setIsPlayingPreview(false); return; }
-                                const url = URL.createObjectURL(audioBlob);
-                                const audio = new Audio(url);
-                                previewAudioRef.current = audio;
-                                audio.onended = () => { setIsPlayingPreview(false); URL.revokeObjectURL(url); };
-                                audio.play().then(() => setIsPlayingPreview(true)).catch(() => toast.error('Could not play voice note'));
-                              }} className="h-8 w-8 text-primary hover:bg-primary/10">{isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}</Button>
+                              <Button variant="ghost" size="icon" aria-label="Record again" onClick={() => { cancelRecording(); void startRecording(); }} className="h-8 w-8 text-primary hover:bg-primary/10"><Mic className="w-4 h-4" /></Button>
+                              <Button variant="ghost" size="icon" aria-label={isPlayingPreview ? "Pause recording preview" : "Play recording preview"} onClick={playRecordingPreview} className="h-8 w-8 text-primary hover:bg-primary/10">{isPlayingPreview ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}</Button>
                             </>
-                          )}
-                          <Button variant="ghost" size="icon" onClick={cancelRecording} className="h-8 w-8 text-destructive hover:bg-destructive/10"><X className="w-4 h-4" /></Button>
+                          ) : null}
+                          <Button variant="ghost" size="icon" aria-label="Cancel recording" onClick={cancelRecording} className="h-8 w-8 text-destructive hover:bg-destructive/10"><X className="w-4 h-4" /></Button>
                         </div>
                       </div>
                     )}
@@ -1173,7 +1227,7 @@ export default function Channels() {
                               </PopoverContent>
                             </Popover>
                             
-                            <Button variant="ghost" size="icon" onClick={() => { setRecordingState('recording'); setRecordingTime(0); }} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
+                            <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
                               <Mic className="h-4 w-4" />
                             </Button>
                           </>
