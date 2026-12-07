@@ -24,7 +24,7 @@ def verify(browser, base, width, dark=False):
         if dark:
             expect(page.get_by_role("main")).to_have_css("background-color", "rgb(25, 25, 25)")
             palette = sidebar.locator("[aria-current=page]").evaluate("el => getComputedStyle(el).boxShadow")
-            assert "rgb(183, 243, 74)" in palette, palette
+            assert "rgb(166, 154, 255)" in palette, palette
         rail = sidebar.get_by_role("navigation", name="Workspace areas")
         pages = sidebar.get_by_role("navigation", name="Workspace pages")
         home = rail.get_by_role("link", name="Home", exact=True)

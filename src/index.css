@@ -63,7 +63,7 @@
   }
 
   .dark {
-    /* Dark-only graphite and lime palette. The light theme and logo stay independent. */
+    /* Dark-only graphite and FlowSync ribbon violet palette. The light theme and logo stay independent. */
     --background: 0.000 0.000% 9.804%;
     --foreground: 0.000 0.000% 94.902%;
 
@@ -73,7 +73,7 @@
     --popover: 0.000 0.000% 15.294%;
     --popover-foreground: 0.000 0.000% 94.902%;
 
-    --primary: 81.302 87.565% 62.157%;
+    --primary: 247.129 100.000% 80.196%;
     --primary-foreground: 0.000 0.000% 9.804%;
 
     --secondary: 0.000 0.000% 19.608%;
@@ -90,16 +90,16 @@
 
     --border: 0.000 0.000% 23.922%;
     --input: 0.000 0.000% 44.314%;
-    --ring: 81.302 87.565% 62.157%;
+    --ring: 247.129 100.000% 80.196%;
 
     --sidebar-background: 0.000 0.000% 12.549%;
     --sidebar-foreground: 0.000 0.000% 94.902%;
-    --sidebar-primary: 81.302 87.565% 62.157%;
+    --sidebar-primary: 247.129 100.000% 80.196%;
     --sidebar-primary-foreground: 0.000 0.000% 9.804%;
     --sidebar-accent: 0.000 0.000% 19.608%;
     --sidebar-accent-foreground: 0.000 0.000% 93.333%;
     --sidebar-border: 0.000 0.000% 23.922%;
-    --sidebar-ring: 81.302 87.565% 62.157%;
+    --sidebar-ring: 247.129 100.000% 80.196%;
   }
 }
 
