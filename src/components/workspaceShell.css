@@ -51,16 +51,32 @@
   flex: 0 0 var(--workspace-rail-width);
   flex-direction: column;
   gap: 4px;
-  padding: 4px 3px;
+  padding: 5px 3px 7px;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: #626262 transparent;
   color: #d9d9d9;
   border: 1px solid #555;
-  border-radius: 13px;
-  background: linear-gradient(149deg, rgb(255 255 255 / 10%), transparent 48%), rgb(14 14 14 / 94%);
+  border-radius: 15px;
+  background: linear-gradient(162deg, rgb(255 255 255 / 12%), transparent 67%), rgb(14 14 14 / 96%);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+}
+
+.workspace-shell-rail-brand {
+  display: grid;
+  flex: none;
+  min-height: 44px;
+  place-items: center;
+}
+
+.workspace-shell-rail-main {
+  display: flex;
+  flex: 1 0 auto;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
 }
 
 .workspace-shell-shortcut {
@@ -70,7 +86,7 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-height: 61px;
+  min-height: 46px;
   border-radius: 8px;
   font-size: 10px;
   font-weight: 600;
@@ -91,9 +107,9 @@
 .workspace-shell-shortcut[aria-current] { color: #fff; }
 .workspace-shell-shortcut:hover .workspace-shell-icon { background: rgb(255 255 255 / 12%); }
 .workspace-shell-shortcut[aria-current] .workspace-shell-icon {
-  color: #191919;
-  border-color: #fff;
-  background: linear-gradient(155deg, #fff, #dfdfdf);
+  color: #fff;
+  border-color: rgb(255 255 255 / 19%);
+  background: linear-gradient(155deg, rgb(255 255 255 / 23%), rgb(255 255 255 / 13%));
 }
 
 .workspace-shell-shortcut:focus-visible,
@@ -146,6 +162,10 @@
 }
 
 .workspace-shell-panel .workspace-shell-create:hover { background: var(--panel-glass); }
+
+@media (min-width: 1024px) {
+  .workspace-shell-shortcut-label { display: none; }
+}
 
 @media (max-width: 1023px) {
   .workspace-shell-shortcut { min-height: 53px; }

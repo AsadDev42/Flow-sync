@@ -72,6 +72,21 @@ def verify(browser, base):
         assert rail.bounding_box()["width"] == 58
         assert rail.locator(".workspace-shell-icon").first.bounding_box()["width"] == 38
         assert sidebar.locator(".workspace-shell-panel").bounding_box()["width"] == 252
+        brand = rail.locator('.workspace-shell-rail-brand img[src*="favicon.svg?v=ribbon-1"]')
+        expect(brand).to_be_visible()
+        assert brand.bounding_box()["width"] == 28
+        home_rail_link = rail.get_by_role("link", name="Home", exact=True)
+        expect(home_rail_link.locator(".workspace-shell-shortcut-label")).to_be_hidden()
+        assert home_rail_link.bounding_box()["y"] > brand.bounding_box()["y"] + 100
+        organize_rail_link = rail.get_by_role("link", name="Organize", exact=True)
+        organize_rail_link.hover()
+        expect(page.get_by_role("tooltip")).to_have_text("Organize")
+        page.mouse.move(1000, 5)
+        expect(page.get_by_role("tooltip")).to_be_hidden()
+        organize_rail_link.focus()
+        expect(page.get_by_role("tooltip")).to_have_text("Organize")
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("tooltip")).to_be_hidden()
         verify_bottom_settings(rail, sidebar)
         verify_consolidated_rail(rail)
         for title, path, labels in expected:
@@ -138,6 +153,7 @@ def verify(browser, base):
             drawer_nav = drawer.get_by_role("navigation", name="Workspace pages")
             drawer_rail = drawer.get_by_role("navigation", name="Workspace areas")
             assert drawer.evaluate("el => el.scrollWidth <= el.clientWidth")
+            expect(drawer_rail.get_by_role("link", name="Home", exact=True).locator(".workspace-shell-shortcut-label")).to_be_visible()
             for title, path, labels in expected:
                 verify_menu(drawer_rail, drawer_nav, title, path, labels)
             verify_bottom_settings(drawer_rail, drawer)

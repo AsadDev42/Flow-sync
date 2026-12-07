@@ -13,6 +13,7 @@ import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
@@ -318,9 +319,9 @@ export default function Layout() {
 
   const workspaceSwitcherLabel = `Switch workspace: ${activeWorkspace?.name || "FlowSync"}`;
   const renderWorkspaceIdentity = (desktop: boolean) => <>
-    {activeWorkspace?.logoUrl
-      ? <img src={activeWorkspace.logoUrl} alt="" className="size-6 shrink-0 rounded-md bg-white object-cover" />
-      : <FlowSyncMark className="size-6" />}
+    {activeWorkspace?.logoUrl && (
+      <img src={activeWorkspace.logoUrl} alt="" className="size-6 shrink-0 rounded-md bg-white object-cover" />
+    )}
     <span className="min-w-0 flex-1 text-left">
       <span className="block truncate text-sm font-semibold">{activeWorkspace?.name || "FlowSync"}</span>
       <span className={desktop && !isPreviewingRole ? "sr-only" : "block truncate text-xs text-muted-foreground"}>{isPagesDemo ? `Sample role: ${userRole}` : userRole}</span>
@@ -383,21 +384,42 @@ export default function Layout() {
     );
   };
 
-  const renderSectionRail = (desktop: boolean) => (
-    <nav id={desktop ? "desktop-section-shortcuts" : undefined} aria-label="Workspace areas" className="workspace-shell-rail">
-      {sections.map(({ id, title, href }) => {
-        const Icon = sectionIcons[id];
-        const selected = id === activeSection.id;
-        return (
-          <Link key={id} to={href} aria-current={selected ? "location" : undefined}
-            className={`workspace-shell-shortcut ${id === "settings" ? "mt-auto" : ""}`}>
-            <span className="workspace-shell-icon"><Icon aria-hidden /></span>
-            <span>{title}</span>
-          </Link>
-        );
-      })}
-    </nav>
-  );
+  const renderRailShortcut = ({ id, title, href }: (typeof sections)[number], desktop: boolean) => {
+    const Icon = sectionIcons[id];
+    const link = (
+      <Link key={id} to={href} aria-label={title}
+        aria-current={id === activeSection.id ? "location" : undefined}
+        className="workspace-shell-shortcut">
+        <span className="workspace-shell-icon"><Icon aria-hidden /></span>
+        <span className="workspace-shell-shortcut-label" aria-hidden="true">{title}</span>
+      </Link>
+    );
+    if (!desktop) return link;
+    return (
+      <Tooltip key={id} delayDuration={200} disableHoverableContent>
+        <TooltipTrigger asChild>{link}</TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="right" align="center" sideOffset={12}
+            className="z-[65] border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs text-white">
+            {title}
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    );
+  };
+
+  const renderSectionRail = (desktop: boolean) => {
+    const settings = sections.find(({ id }) => id === "settings");
+    return (
+      <nav id={desktop ? "desktop-section-shortcuts" : undefined} aria-label="Workspace areas" className="workspace-shell-rail">
+        <div className="workspace-shell-rail-brand" aria-hidden="true"><FlowSyncMark className="size-7" /></div>
+        <div className="workspace-shell-rail-main">
+          {sections.filter(({ id }) => id !== "settings").map((section) => renderRailShortcut(section, desktop))}
+        </div>
+        {settings && renderRailShortcut(settings, desktop)}
+      </nav>
+    );
+  };
 
   const renderCreateMenu = () => userRole !== "Client" && (
     <DropdownMenu>
