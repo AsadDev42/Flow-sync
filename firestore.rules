@@ -44,7 +44,9 @@ service cloud.firestore {
     function isOrgMember(orgId) {
       return isSignedIn()
         && orgId is string
-        && exists(/databases/$(database)/documents/organization_members/$(memberDocId(orgId)));
+        && exists(/databases/$(database)/documents/organization_members/$(memberDocId(orgId)))
+        && get(/databases/$(database)/documents/organization_members/$(memberDocId(orgId))).data.get('user_id', '') == request.auth.uid
+        && get(/databases/$(database)/documents/organization_members/$(memberDocId(orgId))).data.get('organization_id', '') == orgId;
     }
 
     function orgRole(orgId) {
@@ -112,7 +114,11 @@ service cloud.firestore {
       }
 
       allow read: if isSignedIn() && (request.auth.uid == userId || sharesOrg());
-      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      // Organization membership and role attributes are server-managed.
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny(['organization_ids', 'organization_id', 'role']);
+      allow update: if isSignedIn() && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['organization_ids', 'organization_id', 'role']);
       allow delete: if false; // accounts are disabled, not deleted, in this phase
     }
 
@@ -129,19 +135,9 @@ service cloud.firestore {
       allow read: if isSignedIn()
         && ('organization_id' in resource.data && isOrgMember(resource.data.organization_id)
             || resource.data.get('user_id', '') == request.auth.uid);
-      // Join paths: an org admin adds members, or the org creator bootstraps
-      // their own membership doc when the organization is first created.
-      allow create: if isSignedIn() && (
-        ('organization_id' in request.resource.data && isOrgAdmin(request.resource.data.organization_id))
-        || (request.resource.data.get('user_id', '') == request.auth.uid
-            && get(/databases/$(database)/documents/organizations/$(request.resource.data.organization_id)).data.get('created_by', '') == request.auth.uid)
-      );
-      allow update: if isSignedIn()
-        && 'organization_id' in resource.data && isOrgAdmin(resource.data.organization_id);
-      allow delete: if isSignedIn() && (
-        ('organization_id' in resource.data && isOrgAdmin(resource.data.organization_id))
-        || resource.data.get('user_id', '') == request.auth.uid // leave the org
-      );
+      // Membership identifiers and roles must be provisioned using a
+      // trusted service. A client cannot assign or reassign authority.
+      allow create, update, delete: if false;
     }
 
     // ---- Workspaces --------------------------------------------------------
@@ -152,7 +148,8 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && 'organization_id' in request.resource.data && isOrgMember(request.resource.data.organization_id);
       allow update: if isSignedIn()
-        && 'organization_id' in resource.data && isOrgMember(resource.data.organization_id);
+        && 'organization_id' in resource.data && isOrgAdmin(resource.data.organization_id)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['organization_id', 'created_by']);
       allow delete: if isSignedIn()
         && 'organization_id' in resource.data && isOrgAdmin(resource.data.organization_id);
     }
@@ -160,14 +157,7 @@ service cloud.firestore {
     // Roster/display collection — access derives from the workspace's org.
     match /workspace_members/{memberId} {
       allow read: if 'workspace_id' in resource.data && isWorkspaceMember(resource.data.workspace_id);
-      allow create: if 'workspace_id' in request.resource.data && (
-        isWorkspaceAdmin(request.resource.data.workspace_id)
-        || request.resource.data.get('user_id', '') == request.auth.uid
-      );
-      allow update, delete: if 'workspace_id' in resource.data && (
-        isWorkspaceAdmin(resource.data.workspace_id)
-        || resource.data.get('user_id', '') == request.auth.uid
-      );
+      allow create, update, delete: if false; // managed by a trusted service
     }
 
     // Doc id == workspace id.
@@ -177,26 +167,16 @@ service cloud.firestore {
     }
 
     match /workspace_invites/{inviteId} {
-      allow read: if isSignedIn() && (
-        ('workspace_id' in resource.data && isWorkspaceMember(resource.data.workspace_id))
-        || resource.data.get('email', '') == request.auth.token.get('email', '')
-      );
-      allow create: if 'workspace_id' in request.resource.data
-        && isWorkspaceMember(request.resource.data.workspace_id);
-      // The invitee may update (accept/decline); admins manage invites.
-      // Phase 4a: the invite-accept path also works by token possession —
-      // with the demo identity there are no real email token claims, so a
-      // caller who presents the invite's own token (unchanged in the update)
-      // and only moves status to Accepted/Declined may update the invite.
-      // The token is a random secret generated at invite creation, so this
-      // stays capability-scoped to that single invite.
-      allow update: if isSignedIn() && (
-        resource.data.get('email', '') == request.auth.token.get('email', '')
-        || ('workspace_id' in resource.data && isWorkspaceAdmin(resource.data.workspace_id))
-        || (request.resource.data.get('token', '') == resource.data.get('token', '')
-            && request.resource.data.get('status', '') in ['Accepted', 'Declined'])
-      );
-      allow delete: if 'workspace_id' in resource.data && isWorkspaceAdmin(resource.data.workspace_id);
+      function isVerifiedInvitee() {
+        return isSignedIn()
+          && request.auth.token.get('email_verified', false) == true
+          && resource.data.get('email', '') != ''
+          && resource.data.get('email', '') == request.auth.token.get('email', '');
+      }
+
+      allow read: if isVerifiedInvitee() || isWorkspaceAdmin(resource.data.get('workspace_id', ''));
+      // A trusted signup service owns acceptance and membership provisioning.
+      allow create, update, delete: if false;
     }
 
     // ---- Workspace-scoped content ------------------------------------------
@@ -448,16 +428,12 @@ service cloud.firestore {
     }
 
     match /leave_requests/{docId} {
-      // Requester reads/creates their own; the named approver and org admins
-      // can read and decide (approve/reject) via update. Workspace members
-      // may additionally read APPROVED requests only — the team Calendar
-      // out-of-office overlay needs them (the UI hides `reason` from
-      // non-approvers; rules cannot redact individual fields).
+      // Full requests can contain private reasons. Shared calendars must
+      // use a separate server-authored redacted availability document.
       allow read: if isSignedIn() && (
         resource.data.get('user_id', '') == request.auth.uid
         || resource.data.get('approver_id', '') == request.auth.uid
         || existingAdminScoped()
-        || (existingInScope() && resource.data.get('status', '') == 'approved')
       );
       allow create: if isSignedIn()
         && request.resource.data.get('user_id', '') == request.auth.uid
@@ -553,21 +529,16 @@ service cloud.firestore {
       allow write: if isPlatformOperator();
     }
 
-    // Subscriptions and invoices are per-workspace money records:
-    // Owner/Admin scoped, like payroll.
+    // Hosted money records are read-only for clients, including admins.
+    // A future authorized payment service owns any ledger writes.
     match /subscriptions/{docId} {
       allow read: if existingAdminScoped();
-      allow create: if incomingAdminScoped();
-      allow update: if existingAdminScoped() && incomingAdminScoped();
-      allow delete: if existingAdminScoped();
+      allow write: if false;
     }
 
     match /billing_invoices/{docId} {
       allow read: if existingAdminScoped();
-      allow create: if incomingAdminScoped();
-      // Invoices are immutable records — no updates, ever.
-      allow update: if false;
-      allow delete: if existingAdminScoped();
+      allow write: if false;
     }
 
     // ---- Deny by default -----------------------------------------------------

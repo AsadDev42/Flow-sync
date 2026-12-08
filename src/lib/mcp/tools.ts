@@ -175,7 +175,7 @@ export const FLOWSYNC_MCP_TOOLS: McpToolDefinition[] = [
       name: z.string().optional(),
       brandColor: z.string().optional(),
       accentColor: z.string().optional(),
-      appearance: z.record(z.any()).optional(),
+      appearance: z.record(z.string(), z.unknown()).optional(),
     },
     sampleArgs: { workspace_id: "ws_flowsync_main", name: "FlowSync Workspace" },
     handler: async (args, ctx) => {
