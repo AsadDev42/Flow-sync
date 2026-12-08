@@ -17,17 +17,16 @@
  * contexts) talks to `db` only — from(table) query builders, auth,
  * storage, channels — and never imports a vendor SDK directly.
  */
-import { firestore, firebaseAuth, firebaseStorage, isFirebaseConfigured } from '../firebase';
+import { hostedDb, isFirebaseConfigured, saveHostedWorkspaceGeneral, readHostedPayrollAccountId, createHostedPayrollDraft, finaliseHostedPayroll } from '@/lib/backend/hostedAdapter';
 import { isPagesDemo } from '../appRouting';
-import { FirestoreQueryBuilder, firestoreStorageSurface, firestoreChannel, firestoreRemoveChannel, saveFirestoreWorkspaceGeneral, createFirestorePayrollDraft, finaliseFirestorePayroll } from './firestore';
-import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral, createLocalPayrollDraft, finaliseLocalPayroll } from './local';
+import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral, createLocalPayrollDraft, finaliseLocalPayroll, saveLocalBillingPlanChange } from './local';
 
 export type BackendMode = 'firebase' | 'local';
 
 const requestedMode = (import.meta.env.VITE_BACKEND_MODE as string | undefined) ?? 'auto';
 
 export const backendMode: BackendMode =
-  !isPagesDemo && (requestedMode === 'firebase' || requestedMode === 'auto') && isFirebaseConfigured && firestore
+  !isPagesDemo && (requestedMode === 'firebase' || requestedMode === 'auto') && isFirebaseConfigured && hostedDb
     ? 'firebase'
     : 'local';
 
@@ -42,15 +41,8 @@ if (backendMode === 'local') {
 }
 
 export const db: any =
-  backendMode === 'firebase' && firestore
-    ? {
-        auth: localAuth, // Demo identity stays for this phase by product decision;
-        // firebaseAuth (src/lib/firebase.ts) replaces this object in the auth phase.
-        from: (table: string) => new FirestoreQueryBuilder(firestore, table),
-        channel: (name: string) => firestoreChannel(firestore, name),
-        removeChannel: async (channel: any) => firestoreRemoveChannel(channel),
-        storage: firestoreStorageSurface(firebaseStorage!),
-      }
+  backendMode === 'firebase' && hostedDb
+    ? hostedDb
     : {
         auth: localAuth,
         from: (table: string) => new LocalQueryBuilder(table),
@@ -65,19 +57,13 @@ export { isFirebaseConfigured };
 /** Resolve only after the workspace settings are persisted. */
 export async function saveWorkspaceGeneral(workspaceId: string, actorId: string, values: import("./workspaceGeneral").WorkspaceGeneralValues) {
   if (backendMode === "local") return saveLocalWorkspaceGeneral(workspaceId, actorId, values);
-  if (!firestore || firebaseAuth?.currentUser?.uid !== actorId) {
-    throw new Error("Workspace settings can only be saved with a verified session.");
-  }
-  return saveFirestoreWorkspaceGeneral(firestore, workspaceId, values);
+  return saveHostedWorkspaceGeneral(workspaceId, actorId, values);
 }
 
 
 /** Real Firebase identity, never the prototype adapter's demo account. */
 export async function getHostedPayrollAccountId(): Promise<string | null> {
-  if (backendMode !== "firebase" || !firebaseAuth) return null;
-  await firebaseAuth.authStateReady();
-  const account = firebaseAuth.currentUser;
-  return account?.emailVerified ? account.uid : null;
+  return backendMode === "firebase" ? readHostedPayrollAccountId() : null;
 }
 
 /** Hosted support is deliberately not enabled without verified persistence. */
@@ -89,12 +75,16 @@ export function saveTaskPlanning(target: Parameters<typeof saveLocalTaskPlanning
 
 export function createPayrollDraft(run: import("./payrollWrites").PayrollRow, items: import("./payrollWrites").PayrollRow[]) {
   if (backendMode === "local") return createLocalPayrollDraft(run, items);
-  if (!firestore) throw new Error("Payroll storage is not configured.");
-  return createFirestorePayrollDraft(firestore, run, items);
+  return createHostedPayrollDraft(run, items);
 }
 
 export function finalisePayroll(runId: string, itemIds: string[], build: import("./payrollWrites").FinalisePayroll) {
   if (backendMode === "local") return finaliseLocalPayroll(runId, itemIds, build);
-  if (!firestore) throw new Error("Payroll storage is not configured.");
-  return finaliseFirestorePayroll(firestore, runId, itemIds, build);
+  return finaliseHostedPayroll(runId, itemIds, build);
+}
+
+
+export function saveDemoBillingPlanChange(...args: Parameters<typeof saveLocalBillingPlanChange>) {
+  if (backendMode !== "local") throw new Error("Billing is read-only in hosted workspaces.");
+  return saveLocalBillingPlanChange(...args);
 }

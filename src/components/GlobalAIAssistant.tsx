@@ -1,3 +1,4 @@
+import AssistantTaskDestination from "@/components/ai/AssistantTaskDestination";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,12 @@ function actionLabel(action: AssistantAction): string {
  * one if none exists) and persists every message through db.ai.
  */
 export default function GlobalAIAssistant() {
+  const { activeWorkspace, userProfile, userRole, isLoadingWorkspaces } = useWorkspace();
+  if (isLoadingWorkspaces || userRole === "Client") return null;
+  return <AssistantOverlay key={JSON.stringify([activeWorkspace?.id, userProfile?.id, userRole])} />;
+}
+
+function AssistantOverlay() {
   const { activeWorkspace } = useWorkspace();
   const { toast } = useToast();
   const reduceMotion = useReducedMotion();
@@ -61,7 +68,11 @@ export default function GlobalAIAssistant() {
   const [messages, setMessages] = useState<OverlayMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const actionLocks = useRef(new Set<string>());
+  const completedActions = useRef(new Set<string>());
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -87,9 +98,13 @@ export default function GlobalAIAssistant() {
     let cancelled = false;
     (async () => {
       setLoadingHistory(true);
+      setHistoryError(false);
+      setConversationId(null);
+      setMessages([]);
       try {
         const { data: { user } } = await backendDb.auth.getUser();
-        if (!user || cancelled) return;
+        if (cancelled) return;
+        if (!user) throw new Error("Demo session unavailable");
         setUserId(user.id);
         const conversations = await db.ai.listConversations(user.id, activeWorkspace.id);
         let conversation = conversations[0];
@@ -101,9 +116,9 @@ export default function GlobalAIAssistant() {
           });
         }
         if (cancelled) return;
-        setConversationId(conversation.id);
         const stored = await db.ai.listMessages(conversation.id);
         if (cancelled) return;
+        setConversationId(conversation.id);
         setMessages(
           stored.map((m) => ({
             id: m.id,
@@ -112,8 +127,7 @@ export default function GlobalAIAssistant() {
           })),
         );
       } catch {
-        // History unavailable — the overlay still opens; sending will
-        // surface its own error if the backend stays unreachable.
+        if (!cancelled) setHistoryError(true);
       } finally {
         if (!cancelled) setLoadingHistory(false);
       }
@@ -121,7 +135,7 @@ export default function GlobalAIAssistant() {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, activeWorkspace?.id]);
+  }, [isOpen, activeWorkspace?.id, historyAttempt]);
 
   useEffect(() => {
     if (isOpen && scrollRef.current) {
@@ -131,7 +145,7 @@ export default function GlobalAIAssistant() {
 
   const send = async (raw: string) => {
     const text = raw.trim();
-    if (!text || sending || !activeWorkspace?.id || !userId || !conversationId) return;
+    if (!text || sending || loadingHistory || historyError || !activeWorkspace?.id || !userId || !conversationId) return;
 
     const history: AiChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
     setMessages((prev) => [...prev, { id: `local-user-${Date.now()}`, role: "user", content: text }]);
@@ -174,16 +188,13 @@ export default function GlobalAIAssistant() {
     }
   };
 
-  const executeAction = async (msg: OverlayMessage) => {
-    if (!msg.action || !activeWorkspace?.id || !userId) return;
+  const executeAction = async (msg: OverlayMessage, projectId?: string) => {
+    if (!msg.action || !activeWorkspace?.id || !userId || actionLocks.current.has(msg.id) || completedActions.current.has(msg.id)) return false;
+    actionLocks.current.add(msg.id);
     const { action, payload } = msg.action;
     try {
       if (action === "create_task") {
-        let projectId = payload.project_id;
-        if (!projectId) {
-          const projects = await db.projects.list(activeWorkspace.id);
-          projectId = projects?.[0]?.id;
-        }
+        if (!projectId) return false;
         await db.tasks.create({
           title: payload.title,
           description: payload.description,
@@ -220,9 +231,13 @@ export default function GlobalAIAssistant() {
         toast({ title: "Unsupported action", description: "That action can't be run from here.", variant: "destructive" });
         return;
       }
+      completedActions.current.add(msg.id);
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionState: "confirmed" } : m)));
     } catch (e: any) {
       toast({ title: "Action failed", description: e?.message ?? "Could not complete that action.", variant: "destructive" });
+      return false;
+    } finally {
+      actionLocks.current.delete(msg.id);
     }
   };
 
@@ -230,7 +245,7 @@ export default function GlobalAIAssistant() {
     setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, actionState: "dismissed" } : m)));
   };
 
-  const ready = !!conversationId && !!userId && !loadingHistory;
+  const ready = !!conversationId && !!userId && !loadingHistory && !historyError;
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
@@ -255,7 +270,7 @@ export default function GlobalAIAssistant() {
                 <div className="flex-1 min-w-0">
                   <DialogPrimitive.Title className="font-semibold text-foreground leading-tight">Flow-sync AI</DialogPrimitive.Title>
                   <DialogPrimitive.Description className="text-xs text-muted-foreground">
-                    {mode === "local-demo" ? "Demo · workspace data" : "Model connected"}
+                    {mode === "local-demo" ? "Demo · workspace data" : "Hosted assistant"}
                   </DialogPrimitive.Description>
                 </div>
                 <DialogPrimitive.Close asChild>
@@ -285,6 +300,10 @@ export default function GlobalAIAssistant() {
                     </div>
                   )}
 
+                  {historyError && <div role="alert" className="space-y-2 p-3 text-sm">
+                    <p>Couldn’t load this conversation.</p>
+                    <Button variant="outline" size="sm" onClick={() => setHistoryAttempt(value => value + 1)}>Retry loading chat</Button>
+                  </div>}
                   {messages.map((msg) => (
                     <div key={msg.id}>
                       <AiMessageBubble role={msg.role} content={msg.content} source={msg.source} />
@@ -292,9 +311,11 @@ export default function GlobalAIAssistant() {
                         <div className="ml-11 mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/50 px-3 py-2">
                           <span className="text-xs font-medium text-foreground">{actionLabel(msg.action)}</span>
                           <span className="flex-1" />
-                          <Button size="sm" className="h-7 text-xs" onClick={() => executeAction(msg)}>
-                            <Check className="w-3.5 h-3.5 mr-1" /> Confirm
-                          </Button>
+                          {msg.action.action === "create_task"
+                            ? <AssistantTaskDestination userId={userId} onConfirm={id => executeAction(msg, id)} />
+                            : <Button size="sm" className="h-7 text-xs" onClick={() => void executeAction(msg)}>
+                                <Check className="w-3.5 h-3.5 mr-1" /> Confirm
+                              </Button>}
                           <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => dismissAction(msg)}>
                             Dismiss
                           </Button>
@@ -338,6 +359,7 @@ export default function GlobalAIAssistant() {
 
               <div className="p-4 border-t border-border flex items-center gap-2">
                 <Input
+                  aria-label="Message FlowSync AI overlay"
                   placeholder="Ask AI or type a command..."
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -353,6 +375,7 @@ export default function GlobalAIAssistant() {
                 />
                 <Button
                   size="icon"
+                  aria-label="Send to assistant"
                   onClick={() => send(input)}
                   disabled={!input.trim() || sending || !ready}
                   className="shrink-0 rounded-xl"

@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import fs from 'fs';
 
 const SUPABASE_URL = 'https://rfprkxtkvlvxxybqibui.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_8yX44FGchNLcZ2oBMz2X_A_zE2JnUNI';
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 

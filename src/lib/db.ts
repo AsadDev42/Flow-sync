@@ -1,7 +1,7 @@
 import { checkPayrollRows } from "./backend/payrollWrites";
 import { sortTaskSteps } from "./taskSteps";
 import { leaveRequestHandoffPath } from "./leaveRequestHandoff";
-import { backendMode, db as client, createPayrollDraft, finalisePayroll } from './backend';
+import { backendMode, db as client, createPayrollDraft, finalisePayroll, saveDemoBillingPlanChange } from './backend';
 import { listLocalProjectsWithMembers } from "./backend/localProjectMembers";
 import { isPagesDemo } from './appRouting';
 import { canPlanSopReview, isSopReviewDate, type SopReviewInput } from './sopReview';
@@ -15,7 +15,7 @@ import { catalogueById, effectiveStatus, generateSecret, hashSecret, runVerifica
 import { entryElapsedSeconds, localDateKey } from './time';
 import { DEFAULT_LEAVE_TYPES, computeBalances, computeLeaveDays, findBlockingOverlap, validateLeaveDates } from './leave';
 import { buildRunCsv, componentValue, computePayrollItem, monthPeriod, overtimeHoursForPeriod, summariseItems, trackedHoursInPeriod, unpaidLeaveDaysInPeriod, workingDaysInPeriod } from './payroll';
-import { buildDefaultPlans, computeInvoiceAmount, periodEndFor, planPriceForCycle, type BillingCycle, type BillingInvoice, type BillingPlan, type Subscription } from './billing';
+import { buildDefaultPlans, periodEndFor, type BillingCycle, type BillingInvoice, type BillingPlan, type Subscription } from './billing';
 
 // ── Shared helpers (Phase 4a) ───────────────────────────────────────────────
 
@@ -2471,64 +2471,16 @@ export const db = {
       planId: string,
       cycle: BillingCycle,
     ): Promise<{ subscription: Subscription; invoice: BillingInvoice }> => {
+      if (backendMode !== "local") throw new Error("Billing is read-only in hosted workspaces.");
       const plans = await db.billing.plans.list();
       const target = plans.find((p) => p.id === planId);
       if (!target) throw new Error(`Billing plan not found or inactive: ${planId}`);
       const current = await db.billing.subscription.ensure(workspaceId);
       if (current.plan_id === planId && current.billing_cycle === cycle) {
-        throw new Error('Workspace is already on this plan and cycle');
+        throw new Error("Workspace is already on this plan and cycle");
       }
-      const fromPlan = plans.find((p) => p.id === current.plan_id) ?? null;
-
-      const now = new Date().toISOString();
-      const seats = Math.max(1, await billingMemberCount(workspaceId));
-      const periodStart = now;
-      const periodEnd = periodEndFor(now, cycle);
-      const patch: Record<string, any> = {
-        plan_id: planId,
-        billing_cycle: cycle,
-        seats,
-        status: 'active',
-        current_period_start: periodStart,
-        current_period_end: periodEnd,
-        updated_at: now,
-      };
-      const { data: updatedRows, error: updateError } = await client.from('subscriptions')
-        .update(patch).eq('id', current.id).select();
-      if (updateError) throw updateError;
-      const subscription = (updatedRows?.[0] ?? { ...current, ...patch }) as Subscription;
-
-      const existingInvoices = await db.billing.invoices.list(workspaceId);
-      const number = `INV-${String(existingInvoices.length + 1).padStart(4, '0')}`;
-      const unitPrice = planPriceForCycle(target, cycle);
-      const amount = computeInvoiceAmount(target, cycle, seats);
-      const invoiceRow: Record<string, any> = {
-        workspace_id: workspaceId,
-        number,
-        subscription_id: subscription.id,
-        plan_id: target.id,
-        plan_name: target.name,
-        description: `${fromPlan?.name ?? current.plan_id} → ${target.name} (${cycle})`,
-        seats,
-        billing_cycle: cycle,
-        unit_price: unitPrice,
-        amount,
-        currency: 'USD',
-        status: 'demo_not_charged',
-        provider: 'demo',
-        issued_at: now,
-        period_start: periodStart,
-        period_end: periodEnd,
-      };
-      const { data: invoiceResult, error: invoiceError } = await client.from('billing_invoices')
-        .insert([invoiceRow]).select().single();
-      if (invoiceError) throw invoiceError;
-      const invoice = (invoiceResult ?? invoiceRow) as BillingInvoice;
-
-      await db.activity.log(workspaceId, 'billing.plan_changed', 'subscription', subscription.id, {
-        from_plan: current.plan_id, to_plan: planId, cycle, amount,
-      });
-      return { subscription, invoice };
+      const fromName = plans.find((p) => p.id === current.plan_id)?.name ?? current.plan_id;
+      return saveDemoBillingPlanChange(current, target, cycle, fromName);
     },
 
     invoices: {

@@ -43,7 +43,7 @@ export interface FileCardProps {
 export function FileActions({ file, allFolders, onPreview, onDownload, onRename, onCopyLink, onDelete, onMove }: FileCardProps) {
   const canPreview = isPreviewable(file.fileType);
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" aria-label={`Actions for ${file.name}`} className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0">
           <MoreHorizontal className="w-3.5 h-3.5" />

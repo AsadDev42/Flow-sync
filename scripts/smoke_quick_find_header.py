@@ -27,7 +27,7 @@ def measure(trigger):
 
 def check(page, base, width):
     page.goto(base + "dashboard")
-    trigger = page.get_by_role("button", name="Quick find", exact=True)
+    trigger = page.get_by_role("button", name="Search workspace", exact=True)
     account = page.get_by_role("button", name="Account menu", exact=True)
     expect(trigger).to_be_visible()
     expect(account).to_be_visible()

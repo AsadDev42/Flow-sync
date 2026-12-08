@@ -78,6 +78,11 @@ export default function Messages() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isCreateDmOpen, setIsCreateDmOpen] = useState(false);
   const [newDmName, setNewDmName] = useState("");
+  const [creatingDm, setCreatingDm] = useState(false);
+  const [createDmError, setCreateDmError] = useState("");
+  const pendingDm = useRef(false);
+  const availableDmMembers = teamMembers.filter(member =>
+    member.id !== currentUser?.id && member.status !== "Pending" && member.status !== "Suspended");
   const [searchQuery, setSearchQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const navigate = useNavigate();
@@ -242,14 +247,16 @@ export default function Messages() {
   };
 
   const handleCreateDm = async () => {
-    if (!newDmName.trim() || !activeWorkspace || !currentUser) return;
-    
+    if (!newDmName.trim() || !activeWorkspace || !currentUser || pendingDm.current) return;
+    const workspaceId = activeWorkspace.id;
     const selectedUserId = newDmName;
-    const selectedUser = teamMembers.find(m => m.id === selectedUserId);
+    const selectedUser = availableDmMembers.find(m => m.id === selectedUserId);
     if (!selectedUser) return;
-    
+    pendingDm.current = true;
+    setCreatingDm(true);
+    setCreateDmError("");
     try {
-      const existingDm = dms.find(dm => dm.channel_members?.some((m: any) => m.user_id === selectedUserId));
+      const existingDm = dms.find(dm => dm.workspace_id === workspaceId && !dm.is_archived && dm.channel_members?.some((m: any) => m.user_id === selectedUserId));
       if (existingDm) {
         if (openConversation(existingDm)) setSearchParams({ chat: existingDm.id });
         setNewDmName("");
@@ -266,6 +273,7 @@ export default function Messages() {
       
       await db.channels.addMember(newDm.id, currentUser.id);
       await db.channels.addMember(newDm.id, selectedUserId);
+      if (currentWorkspaceId.current !== workspaceId) return;
       
       const formattedDm = {
         ...newDm,
@@ -278,9 +286,11 @@ export default function Messages() {
       if (openConversation(formattedDm)) setSearchParams({ chat: formattedDm.id });
       setNewDmName("");
       setIsCreateDmOpen(false);
-      toast.success("Direct message started");
-    } catch (error: any) {
-      toast.error("Failed to start DM: " + error.message);
+    } catch {
+      if (currentWorkspaceId.current === workspaceId) setCreateDmError("Couldn’t start this conversation. Please try again.");
+    } finally {
+      pendingDm.current = false;
+      setCreatingDm(false);
     }
   };
 
@@ -574,7 +584,7 @@ export default function Messages() {
         return <span key={i} className="text-primary font-semibold bg-primary/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="fs-link hover:underline">{part}</a>;
       }
       return part;
     });
@@ -629,12 +639,19 @@ export default function Messages() {
     }
     if (!activeWorkspace?.id) return;
     const linked = dms.find((dm) => dm.id === linkedChatId && dm.workspace_id === activeWorkspace.id && !dm.is_archived);
+    if (!linked && !loading && !listError) {
+      currentChatId.current = null;
+      setActiveChat(null);
+      setMessages([]);
+      setShowConversation(false);
+      return;
+    }
     if (linked && openConversation(linked) && linkedMessageId) {
       setActiveTab("chat");
       setThreadSearch("");
       setThreadSearchOpen(false);
     }
-  }, [dms, linkedChatId, linkedMessageId, activeWorkspace?.id, openConversation]);
+  }, [dms, linkedChatId, linkedMessageId, activeWorkspace?.id, openConversation, loading, listError]);
 
   const isUnreadDm = (dm: any) => dm.id !== activeChat?.id && (unreadCounts[dm.id] || 0) > 0;
   const visibleDms = dms.filter((dm) => (!unreadOnly || isUnreadDm(dm)) && dm.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase()));
@@ -670,6 +687,9 @@ export default function Messages() {
     ? messages.filter((message) => message.content.toLowerCase().includes(query))
     : messages;
 
+  const missingConversation = Boolean(linkedChatId && !loading && !listError &&
+    !dms.some(dm => dm.id === linkedChatId && dm.workspace_id === activeWorkspace?.id && !dm.is_archived));
+
   return (
     <div className="chat-layout chat-layout-dm flex h-full min-h-[460px] min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background shadow-sm" data-chat-view={showConversation && activeChat ? "conversation" : "list"}>
       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
@@ -680,6 +700,10 @@ export default function Messages() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input placeholder="Find a conversation…" aria-label="Find a conversation" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-input dark:border-border/50 h-9 text-sm text-foreground rounded-xl" />
           </div>
+          {missingConversation && <div className="space-y-1 rounded-lg border border-border bg-card p-2 text-sm">
+            <p role="status">This conversation isn’t available in this workspace.</p>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setSearchParams({}, { replace: true })}>Back to conversation list</Button>
+          </div>}
           <ChatFocus unreadOnly={unreadOnly} onFilter={setUnreadOnly} unread={dms.filter(isUnreadDm).length} later={later} openMessage={openSaved} />
         </div>
 
@@ -688,7 +712,11 @@ export default function Messages() {
             <div>
               <div className="flex items-center justify-between mb-2 px-2">
                 <h3 className="text-[11px] font-[600] text-muted-foreground uppercase tracking-[0.08em]">Direct Messages</h3>
-                <Dialog open={isCreateDmOpen} onOpenChange={setIsCreateDmOpen}>
+                <Dialog open={isCreateDmOpen} onOpenChange={(open) => {
+                  if (pendingDm.current && !open) return;
+                  if (open) { setCreateDmError(""); setNewDmName(""); }
+                  setIsCreateDmOpen(open);
+                }}>
                   <DialogTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="New direct message" className="h-8 w-8 rounded-full text-muted-foreground hover:bg-muted"><Plus className="w-3 h-3" /></Button>
                   </DialogTrigger>
@@ -698,19 +726,24 @@ export default function Messages() {
                     </DialogHeader>
                     <div className="space-y-4 py-4">
                       <div className="space-y-2">
-                        <label className="text-sm font-medium">Select Team Member</label>
-                        <select 
+                        <label htmlFor="new-dm-member" className="text-sm font-medium">Select Team Member</label>
+                        <select
+                          id="new-dm-member"
+                          disabled={creatingDm}
                           className="flex h-10 w-full rounded-md border border-border/50 bg-background/50 px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           value={newDmName}
                           onChange={e => setNewDmName(e.target.value)}
                         >
                           <option value="">Select someone...</option>
-                          {teamMembers.filter(m => m.id !== currentUser?.id).map(m => (
+                          {availableDmMembers.map(m => (
                             <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
                         </select>
                       </div>
-                      <Button className="w-full" onClick={handleCreateDm} disabled={!newDmName}>Start Conversation</Button>
+                      {createDmError && <p role="alert" className="text-sm text-destructive">{createDmError}</p>}
+                      <Button className="w-full" onClick={handleCreateDm} disabled={!newDmName || creatingDm}>
+                        {creatingDm ? "Starting conversation…" : "Start Conversation"}
+                      </Button>
                     </div>
                   </DialogContent>
                 </Dialog>

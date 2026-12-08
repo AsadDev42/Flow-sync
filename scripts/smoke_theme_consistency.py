@@ -42,7 +42,8 @@ def exercise(browser, base, width, theme, routes=ROUTES):
         page.set_default_timeout(12000)
         page.goto(base + "dashboard")
         set_theme(page, theme)
-        color = "rgb(85, 68, 183)" if theme == "Light" else "rgb(166, 154, 255)"
+        accent = "rgb(85, 68, 183)" if theme == "Light" else "rgb(166, 154, 255)"
+        action_color = "rgb(48, 48, 48)" if theme == "Light" else "rgb(229, 229, 229)"
         canvas = "rgb(247, 247, 247)" if theme == "Light" else "rgb(25, 25, 25)"
         surface = "rgb(255, 255, 255)" if theme == "Light" else "rgb(34, 34, 34)"
         for route, heading in routes.items():
@@ -67,7 +68,7 @@ def exercise(browser, base, width, theme, routes=ROUTES):
         field = dialog.get_by_label("Project Name")
         field.fill("Sample contrast check")
         action = dialog.get_by_role("button", name="Create Project", exact=True)
-        expect(action).to_have_css("background-color", color)
+        expect(action).to_have_css("background-color", action_color)
         check(metrics, "Project action", action)
         check(metrics, "Control outline", field, minimum=3, property="borderTopColor", adjacent=True)
         page.keyboard.press("Escape")
@@ -83,11 +84,11 @@ def exercise(browser, base, width, theme, routes=ROUTES):
         composer = page.get_by_role("textbox", name="Channel message")
         composer.fill("https://example.com/")
         send = page.get_by_role("button", name="Send channel message")
-        expect(send).to_have_css("background-color", color)
+        expect(send).to_have_css("background-color", action_color)
         check(metrics, "Channel send action", send)
         send.click()
         link = page.get_by_role("link", name="https://example.com/", exact=True)
-        expect(link).to_have_css("color", color)
+        expect(link).to_have_css("color", accent)
         check(metrics, "Channel link", link)
 
         for name, metric in metrics.items():

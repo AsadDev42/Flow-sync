@@ -52,6 +52,9 @@ export function isModelAvailable(): boolean {
  * and that error is surfaced as-is rather than hidden.
  */
 async function callAiChatFunction(messages: AiChatMessage[]): Promise<string> {
+  if (import.meta.env.VITE_PAGES_DEMO === 'true') {
+    throw new AiNotConnectedError('The public demo does not connect to a hosted AI model.');
+  }
   const { firebaseApp } = await import('./firebase');
   if (!firebaseApp) {
     throw new AiNotConnectedError('Firebase is not configured, so the AI model cannot be reached.');

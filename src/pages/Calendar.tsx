@@ -259,6 +259,8 @@ function CalendarWorkspace() {
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const eventOpener = useRef<HTMLElement | null>(null);
+  const viewTrigger = useRef<HTMLButtonElement | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [newEvent, setNewEvent] = useState<Partial<CalendarEvent>>(emptyEventForm());
 
@@ -281,6 +283,7 @@ function CalendarWorkspace() {
     const linked = events.find(event => event.source === source && event.id === id);
     if (!linked) return;
     openedCalendarLink.current = key;
+    eventOpener.current = null;
     setCurrentDate(linked.date);
     setSelectedEvent(linked);
     setIsDetailsOpen(true);
@@ -431,7 +434,8 @@ function CalendarWorkspace() {
 
   /** Open the details dialog. For an occurrence, details show that occurrence's
    *  date/time, but actions resolve to the base event (the series). */
-  const openDetails = (event: CalendarEvent, occurrenceDate?: Date) => {
+  const openDetails = (event: CalendarEvent, occurrenceDate?: Date, opener?: HTMLElement | null) => {
+    eventOpener.current = opener ?? null;
     if (occurrenceDate && event.source === 'event') {
       setSelectedEvent({ ...event, date: occurrenceDate, time: format(occurrenceDate, 'HH:mm') });
     } else {
@@ -805,7 +809,7 @@ function CalendarWorkspace() {
             <div className="mt-2 space-y-1">
               {shownLeave.map((request) => renderLeaveChip(request, cloneDay))}
               {shownOccurrences.map((occ) => (
-                <button type="button" key={occ.key} className={`block w-full text-left text-xs p-1 rounded truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${typeChipClass(occ.event.type)}`} onClick={(ev) => { ev.stopPropagation(); openDetails(occ.event, occ.date); }}>
+                <button type="button" key={occ.key} className={`block w-full text-left text-xs p-1 rounded truncate focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${typeChipClass(occ.event.type)}`} onClick={(ev) => { ev.stopPropagation(); openDetails(occ.event, occ.date, ev.currentTarget); }}>
                   {occ.event.source === 'reminder' ? <BellRing className="w-3 h-3 inline mr-1" /> : null}
                   {format(occ.date, 'HH:mm')} {occ.event.title}
                   {occ.event.is_recurring ? <Repeat className="w-3 h-3 inline ml-1" /> : null}
@@ -914,7 +918,7 @@ function CalendarWorkspace() {
               <Card
                 key={occ.key}
                 className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
-                onClick={() => openDetails(event, occ.date)}
+                onClick={(e) => openDetails(event, occ.date, e.currentTarget.querySelector("h3 button"))}
               >
                 <div className="flex items-start gap-4">
                   <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${typeChipClass(event.type)}`}>
@@ -922,7 +926,7 @@ function CalendarWorkspace() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-foreground flex items-center gap-2">
-                      <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event, occ.date); }}>
+                      <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event, occ.date, e.currentTarget); }}>
                         {event.title}
                       </button>
                       {event.source === 'reminder' && <Badge variant="secondary" className="text-[10px]">Reminder</Badge>}
@@ -1015,7 +1019,7 @@ function CalendarWorkspace() {
                         key={occ.key}
                         className={`absolute left-1 right-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring p-1 rounded-md text-xs cursor-pointer shadow-sm overflow-hidden ${typeBlockClass(occ.event.type)}`}
                         style={{ top: `${top}px`, height: `${height}px` }}
-                        onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
+                        onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date, e.currentTarget); }}
                       >
                         <span className="block font-medium truncate">{occ.event.title}</span>
                         <span className="block text-[10px] opacity-90">{format(occ.date, 'HH:mm')}</span>
@@ -1070,7 +1074,7 @@ function CalendarWorkspace() {
                     key={occ.key}
                     className={`absolute left-2 right-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring p-2 rounded-lg cursor-pointer shadow-md ${typeBlockClass(occ.event.type)}`}
                     style={{ top: `${top}px`, height: `${height}px` }}
-                    onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date); }}
+                    onClick={(e) => { e.stopPropagation(); openDetails(occ.event, occ.date, e.currentTarget); }}
                   >
                     <span className="block font-medium">{occ.event.title}</span>
                     <span className="block text-xs opacity-90 mt-1">{format(occ.date, 'HH:mm')}{occ.event.duration ? ` (${occ.event.duration})` : ''} - {occ.event.type}</span>
@@ -1094,7 +1098,7 @@ function CalendarWorkspace() {
     >
     <Card
       className="p-4 glass-panel hover:border-primary/50 transition-colors flex flex-col gap-3 cursor-pointer"
-      onClick={() => openDetails(event)}
+      onClick={(e) => openDetails(event, undefined, e.currentTarget.querySelector("h3 button"))}
     >
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-2">
@@ -1103,7 +1107,7 @@ function CalendarWorkspace() {
           </div>
           <div>
             <h4 className="font-semibold text-sm text-foreground flex items-center gap-1.5">
-              <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event); }}>
+              <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={(e) => { e.stopPropagation(); openDetails(event, undefined, e.currentTarget); }}>
                 {event.title}
               </button>
               {event.is_recurring && <Repeat className="w-3 h-3 text-muted-foreground" />}
@@ -1171,7 +1175,7 @@ function CalendarWorkspace() {
         </div>
         <div className="flex items-center gap-2">
           <Select value={view} onValueChange={nextView => setCalendarPosition(nextView)}>
-            <SelectTrigger aria-label="Calendar view" className="w-32 bg-background/50 border-border/50">
+            <SelectTrigger ref={viewTrigger} aria-label="Calendar view" className="w-32 bg-background/50 border-border/50">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1198,9 +1202,9 @@ function CalendarWorkspace() {
               <div className="space-y-4 pt-4">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Type</Label>
+                    <Label id="calendar-event-type-label" htmlFor="calendar-event-type">Type</Label>
                     <Select value={newEvent.type} onValueChange={(v: any) => setNewEvent({ ...newEvent, type: v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-type" aria-labelledby="calendar-event-type-label">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1213,9 +1217,9 @@ function CalendarWorkspace() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Status</Label>
+                    <Label id="calendar-event-status-label" htmlFor="calendar-event-status">Status</Label>
                     <Select value={newEvent.status || "Upcoming"} onValueChange={(v: any) => setNewEvent({ ...newEvent, status: v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-status" aria-labelledby="calendar-event-status-label">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1229,27 +1233,27 @@ function CalendarWorkspace() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Title *</Label>
-                  <Input value={newEvent.title} onChange={e => setNewEvent({ ...newEvent, title: e.target.value })} placeholder="e.g. Weekly Sync" />
+                  <Label htmlFor="calendar-event-title">Title <span aria-hidden="true">*</span></Label>
+                  <Input id="calendar-event-title" required value={newEvent.title} onChange={e => setNewEvent({ ...newEvent, title: e.target.value })} placeholder="e.g. Weekly Sync" />
                 </div>
 
                 <div className="space-y-2">
-                  <Label>Description</Label>
-                  <Input value={newEvent.description} onChange={e => setNewEvent({ ...newEvent, description: e.target.value })} placeholder="Agenda or notes..." />
+                  <Label htmlFor="calendar-event-description">Description</Label>
+                  <Input id="calendar-event-description" value={newEvent.description} onChange={e => setNewEvent({ ...newEvent, description: e.target.value })} placeholder="Agenda or notes..." />
                 </div>
 
                 {newEvent.type === 'Meeting' && (
                   <div className="space-y-2">
-                    <Label>Meeting Link</Label>
-                    <Input value={newEvent.link} onChange={e => setNewEvent({ ...newEvent, link: e.target.value })} placeholder="https://meet.google.com/..." />
+                    <Label htmlFor="calendar-event-link">Meeting Link</Label>
+                    <Input id="calendar-event-link" value={newEvent.link} onChange={e => setNewEvent({ ...newEvent, link: e.target.value })} placeholder="https://meet.google.com/..." />
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Project (Optional)</Label>
+                    <Label id="calendar-event-project-label" htmlFor="calendar-event-project">Project (Optional)</Label>
                     <Select value={newEvent.project_id || "none"} onValueChange={v => setNewEvent({ ...newEvent, project_id: v === "none" ? undefined : v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-project" aria-labelledby="calendar-event-project-label">
                         <SelectValue placeholder="Select project..." />
                       </SelectTrigger>
                       <SelectContent>
@@ -1261,9 +1265,9 @@ function CalendarWorkspace() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Channel (Optional)</Label>
+                    <Label id="calendar-event-channel-label" htmlFor="calendar-event-channel">Channel (Optional)</Label>
                     <Select value={newEvent.channel_id || "none"} onValueChange={v => setNewEvent({ ...newEvent, channel_id: v === "none" ? undefined : v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-channel" aria-labelledby="calendar-event-channel-label">
                         <SelectValue placeholder="Select channel..." />
                       </SelectTrigger>
                       <SelectContent>
@@ -1294,9 +1298,9 @@ function CalendarWorkspace() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Duration</Label>
+                    <Label id="calendar-event-duration-label" htmlFor="calendar-event-duration">Duration</Label>
                     <Select value={newEvent.duration} onValueChange={v => setNewEvent({ ...newEvent, duration: v, durationMinutes: durationToMinutes(v) })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-duration" aria-labelledby="calendar-event-duration-label">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1311,7 +1315,7 @@ function CalendarWorkspace() {
                   </div>
                   {newEvent.type === 'Meeting' && (
                     <div className="space-y-2">
-                      <Label>Participants</Label>
+                      <Label id="calendar-event-participants-label" htmlFor="calendar-event-participants">Participants</Label>
                       <Select
                         value={newEvent.participants?.[0] || ""}
                         onValueChange={v => {
@@ -1321,7 +1325,7 @@ function CalendarWorkspace() {
                           }
                         }}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id="calendar-event-participants" aria-labelledby="calendar-event-participants-label">
                           <SelectValue placeholder="Add participant..." />
                         </SelectTrigger>
                         <SelectContent>
@@ -1356,9 +1360,9 @@ function CalendarWorkspace() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label>Reminder</Label>
+                    <Label id="calendar-event-reminder-label" htmlFor="calendar-event-reminder">Reminder</Label>
                     <Select value={newEvent.reminder || "15m"} onValueChange={(v: any) => setNewEvent({ ...newEvent, reminder: v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-reminder" aria-labelledby="calendar-event-reminder-label">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1371,9 +1375,9 @@ function CalendarWorkspace() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Repeat</Label>
+                    <Label id="calendar-event-repeat-label" htmlFor="calendar-event-repeat">Repeat</Label>
                     <Select value={newEvent.repeat || "none"} onValueChange={(v: any) => setNewEvent({ ...newEvent, repeat: v })}>
-                      <SelectTrigger>
+                      <SelectTrigger id="calendar-event-repeat" aria-labelledby="calendar-event-repeat-label">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1519,7 +1523,16 @@ function CalendarWorkspace() {
 
       {/* Event Details Modal */}
       <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px]">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px]"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = eventOpener.current;
+            eventOpener.current = null;
+            // Edit/Delete open another modal; leave focus in the new modal.
+            if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
+            if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
+            else viewTrigger.current?.focus({ preventScroll: true });
+          }}>
           {selectedEvent && (
             <>
               <DialogHeader>

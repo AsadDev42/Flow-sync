@@ -21,7 +21,7 @@ def exercise(page, base, width):
     scale.get_by_role("button", name="Open sample workspace", exact=True).click()
     expect(page.get_by_role("heading", name="Atlas Launch", exact=True).first).to_be_visible()
 
-    trigger = page.get_by_role("button", name="Quick find", exact=True)
+    trigger = page.get_by_role("button", name="Search workspace", exact=True)
     trigger.focus()
     trigger.press("Enter")
     search = page.get_by_role("dialog", name="Quick find")

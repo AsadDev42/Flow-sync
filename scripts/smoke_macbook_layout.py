@@ -20,7 +20,7 @@ def shell_measurements(page):
       const switcher = sidebar.querySelector('button[aria-label^="Switch workspace:"]');
       const create = sidebar.querySelector('button[aria-label="Create in workspace"]');
       const header = document.querySelector('main > header.workspace-content-toolbar');
-      const search = header.querySelector('button[aria-label="Quick find"]');
+      const search = header.querySelector('button[aria-label="Search workspace"]');
       const account = header.querySelector('button[aria-label="Account menu"]');
       const actions = [...account.parentElement.children];
       const main = document.getElementById('workspace-main-content');
@@ -99,7 +99,7 @@ def exercise(page, base, width, height):
     rows = sidebar.get_by_role("navigation", name="Workspace pages")
     overview = rows.get_by_role("link", name="Overview", exact=True)
     project = rows.get_by_role("link", name="Project hub", exact=True)
-    search = page.get_by_role("button", name="Quick find", exact=True)
+    search = page.get_by_role("button", name="Search workspace", exact=True)
     expect(overview).to_have_attribute("aria-current", "page")
     expect(project).to_be_visible()
     expect(search.get_by_text("Search workspace", exact=True)).to_be_visible()

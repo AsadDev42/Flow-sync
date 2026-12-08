@@ -74,7 +74,7 @@ def exercise(browser, base):
                     expect(menu).to_be_hidden()
                     expect(account).to_be_focused()
 
-                    find_button = page.get_by_role("button", name="Quick find", exact=True)
+                    find_button = page.get_by_role("button", name="Search workspace", exact=True)
                     find_button.focus()
                     find_button.press("Enter")
                     dialog = page.get_by_role("dialog", name="Quick find", exact=True)

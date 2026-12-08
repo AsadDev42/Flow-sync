@@ -101,6 +101,8 @@ function WorkspaceFiles() {
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [itemToRename, setItemToRename] = useState<FileNode | null>(null);
   const [newName, setNewName] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const renamePending = useRef(false);
 
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -322,7 +324,9 @@ function WorkspaceFiles() {
   };
 
   const handleRename = async () => {
-    if (!itemToRename || !newName.trim()) return;
+    if (!itemToRename || !newName.trim() || renamePending.current) return;
+    renamePending.current = true;
+    setRenaming(true);
     try {
       const { db } = await import("@/lib/db");
       if (itemToRename.type === "folder") {
@@ -337,16 +341,25 @@ function WorkspaceFiles() {
       toast.success("Renamed successfully");
     } catch (error: any) {
       toast.error("Rename failed: " + error.message);
+    } finally {
+      renamePending.current = false;
+      setRenaming(false);
     }
   };
 
   const handleMove = async (itemId: string, targetFolderId: string | null, type: "folder" | "file") => {
     if (targetFolderId !== null) {
-      let curr: string | null = targetFolderId;
-      while (curr !== null) {
-        if (curr === itemId) { toast.error("Cannot move a folder into itself"); return; }
-        const parent = items.find((i) => i.id === curr);
-        curr = parent ? parent.parentId : null;
+      const seen = new Set<string>();
+      let current: string | null = targetFolderId;
+      while (current !== null) {
+        if (current === itemId) { toast.error("Cannot move a folder into itself"); return; }
+        const parent = items.find(item => item.id === current && item.type === "folder");
+        if (!parent || seen.has(current)) {
+          toast.error("This folder’s location isn’t available. Choose another destination.");
+          return;
+        }
+        seen.add(current);
+        current = parent.parentId;
       }
     }
     try {
@@ -779,12 +792,14 @@ function WorkspaceFiles() {
         </>
       )}
 
-      <Dialog open={isRenameOpen} onOpenChange={setIsRenameOpen}>
+      <Dialog open={isRenameOpen} onOpenChange={open => { if (!renamePending.current) setIsRenameOpen(open); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Rename</DialogTitle></DialogHeader>
           <div className="py-4">
-            <Label>New Name</Label>
+            <Label htmlFor="file-rename-name">New name</Label>
             <Input
+              id="file-rename-name"
+              disabled={renaming}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Enter new name"
@@ -795,7 +810,7 @@ function WorkspaceFiles() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsRenameOpen(false)}>Cancel</Button>
-            <Button onClick={handleRename}>Save</Button>
+            <Button disabled={renaming || !newName.trim()} onClick={handleRename}>{renaming ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -847,6 +862,12 @@ function WorkspaceFiles() {
 
       {!loading && linkedFileId && !previewItem && (
         <p role="status" className="text-sm text-muted-foreground">This file isn’t available in the current workspace.</p>
+      )}
+      {!loading && !loadError && linkedFileId && !previewItem && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <p role="status">This file isn’t available in the current workspace.</p>
+          <Button size="sm" variant="outline" onClick={() => setPreviewItem(null)}>Clear file link</Button>
+        </div>
       )}
       <Dialog open={!!previewItem} onOpenChange={(open) => !open && setPreviewItem(null)}>
         <DialogContent className="max-w-4xl w-full">
@@ -968,7 +989,7 @@ function FolderCard({ folder, childCount, location, viewMode, allFolders, onOpen
 
 function FolderActions({ folder, allFolders, onRename, onDelete, onMove }: Omit<FolderCardProps, "childCount" | "viewMode" | "onOpen">) {
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
         <Button variant="ghost" size="icon" aria-label={`Actions for ${folder.name}`} className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0">
           <MoreHorizontal className="w-4 h-4" />

@@ -1,7 +1,7 @@
 import { db } from './db';
 import { backendMode } from './backend';
 import { generateAIResponse, type AiChatMessage } from './ai';
-import { dayRange, weekRange, filterEntriesByRange, sumEntriesSeconds, formatHM, localDateKey } from './time';
+import { dayRange, weekRange, filterEntriesByRange, sumEntriesSeconds, formatHM, localDateKey, monthRange } from './time';
 import type {
   Task, Project, LeaveRequest, LeaveBalanceSummary, TimeEntry, CalendarEvent, Reminder,
 } from './database.types';
@@ -122,7 +122,7 @@ function isOpen(task: Task): boolean {
 /** 'YYYY-MM-DD' for a date-only or ISO value, in local terms. */
 function dateKeyOf(value?: string | null): string | null {
   if (!value) return null;
-  if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : localDateKey(d);
 }
@@ -209,15 +209,16 @@ export function answerQuestion(
   userId: string,
   now: Date = new Date(),
 ): AssistantReply {
-  const q = question.trim().toLowerCase();
+  const command = question.trim();
+  const q = command.toLowerCase();
   const todayKey = localDateKey(now);
   const reply = (text: string, action?: AssistantAction): AssistantReply => ({ text, action, source: 'local-data' });
   const unavailable = (source: SnapshotSource) => snap.unavailable.includes(source);
 
   // ── Action commands (proposed, never executed without confirmation) ──
-  const taskCmd = q.match(/^(?:please\s+)?(?:create|add|make|new)\s+(?:a\s+)?task\b[:\s]*(.+)$/);
+  const taskCmd = command.match(/^(?:please\s+)?(?:create|add|make|new)\s+(?:a\s+)?task\b[:\s]*(.+)$/i);
   if (taskCmd) {
-    const title = taskCmd[1].trim().replace(/\.$/, '');
+    const title = taskCmd[1].trim();
     if (title) {
       const pretty = title.charAt(0).toUpperCase() + title.slice(1);
       return reply(
@@ -226,7 +227,7 @@ export function answerQuestion(
       );
     }
   }
-  const remindCmd = q.match(/^(?:please\s+)?remind me\s+(?:to\s+)?(.+)$/);
+  const remindCmd = command.match(/^(?:please\s+)?remind me\s+(?:to\s+)?(.+)$/i);
   if (remindCmd) {
     const { title, dueKey } = parseReminderDue(remindCmd[1], now);
     if (title) {
@@ -236,6 +237,10 @@ export function answerQuestion(
         { action: 'create_reminder', payload: { title: pretty, due_date: dueKey } },
       );
     }
+  }
+
+  if (/\b(payroll|payslips?|salary|salaries|compensation)\b/.test(q)) {
+    return reply("I can't answer that one from workspace data. The assistant does not access payroll records. Use Payroll if you have access.");
   }
 
   // ── Greeting / help ──
@@ -252,7 +257,9 @@ export function answerQuestion(
     .sort((a, b) => (dateKeyOf(a.due_date) ?? '').localeCompare(dateKeyOf(b.due_date) ?? ''));
   const dueToday = openTasks.filter((t) => dateKeyOf(t.due_date) === todayKey);
   // weekRange().to is next Monday (exclusive) — the last day IN the week is Sunday.
-  const weekEndKey = localDateKey(new Date(weekRange(now).to.getTime() - 24 * 60 * 60 * 1000));
+  const weekEnd = weekRange(now).to;
+  weekEnd.setDate(weekEnd.getDate() - 1);
+  const weekEndKey = localDateKey(weekEnd);
   const dueThisWeek = openTasks.filter((t) => {
     const k = dateKeyOf(t.due_date);
     return k !== null && k >= todayKey && k <= weekEndKey;
@@ -343,7 +350,7 @@ export function answerQuestion(
     const isWeek = /week/.test(q);
     const isMonth = /month/.test(q);
     const range = isWeek ? weekRange(now) : isMonth
-      ? { from: new Date(now.getFullYear(), now.getMonth(), 1), to: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59) }
+      ? monthRange(now)
       : dayRange(now);
     const seconds = sumEntriesSeconds(filterEntriesByRange(snap.myEntries, range.from, range.to), now);
     const label = isWeek ? 'this week' : isMonth ? 'this month' : 'today';
@@ -356,15 +363,15 @@ export function answerQuestion(
   // ── Meetings ──
   if (/meeting|calendar|agenda|schedule/.test(q)) {
     if (unavailable('meetings')) return reply(unavailableMessage('meetings'));
-    const upcoming = snap.meetings
-      .filter((m) => new Date(m.start_time).getTime() >= now.getTime() - 60 * 60 * 1000)
-      .sort((a, b) => a.start_time.localeCompare(b.start_time));
-    const todays = upcoming.filter((m) => dateKeyOf(m.start_time) === todayKey);
+    const chronological = [...snap.meetings].sort((a, b) =>
+      new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+    const todays = chronological.filter((m) => dateKeyOf(m.start_time) === todayKey);
     if (/today/.test(q)) {
       return reply(todays.length === 0
         ? 'No meetings on the calendar today.'
         : `Meetings today (${todays.length}):\n${bulletList(todays, (m) => `${m.title} — ${fmtTime(m.start_time)}`)}`);
     }
+    const upcoming = chronological.filter((m) => new Date(m.start_time).getTime() >= now.getTime());
     return reply(upcoming.length === 0
       ? 'No upcoming meetings on the calendar.'
       : `Upcoming meetings (${upcoming.length}):\n${bulletList(upcoming, (m) => `${m.title} — ${fmtDate(dateKeyOf(m.start_time))} ${fmtTime(m.start_time)}`)}`);

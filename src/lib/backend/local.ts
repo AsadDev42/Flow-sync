@@ -1,4 +1,5 @@
 import { checkPayrollRows, type FinalisePayroll, type PayrollRow } from "./payrollWrites";
+import { computeInvoiceAmount, periodEndFor, planPriceForCycle, type BillingCycle, type BillingInvoice, type BillingPlan, type Subscription } from "../billing";
 /**
  * LOCAL backend implementation — the clearly-flagged demo fallback.
  *
@@ -176,6 +177,53 @@ export function finaliseLocalPayroll(runId: string, _itemIds: string[], result: 
   Object.assign(run, patch);
   localStorage.setItem(DB_KEY, JSON.stringify(tables));
   return run;
+}
+
+/** Commit the demo subscription, invoice and matching audit together. */
+export function saveLocalBillingPlanChange(
+  current: Subscription, target: BillingPlan, cycle: BillingCycle, fromName: string,
+): { subscription: Subscription; invoice: BillingInvoice } {
+  const tables = loadDb();
+  const subscriptions = tables.subscriptions ?? [];
+  const index = subscriptions.findIndex(row => row.id === current.id && row.workspace_id === current.workspace_id);
+  const previous = subscriptions[index] as Subscription | undefined;
+  if (!previous || previous.plan_id !== current.plan_id || previous.billing_cycle !== current.billing_cycle ||
+      previous.updated_at !== current.updated_at) {
+    throw new Error("The subscription changed. Reload Billing before trying again.");
+  }
+  const workspaceId = current.workspace_id;
+  const now = new Date().toISOString();
+  const seats = Math.max(1, (tables.workspace_members ?? []).filter(row => row.workspace_id === workspaceId).length);
+  const periodEnd = periodEndFor(now, cycle);
+  const subscription: Subscription = {
+    ...previous, plan_id: target.id, billing_cycle: cycle, seats, status: "active",
+    current_period_start: now, current_period_end: periodEnd, updated_at: now,
+  };
+  const invoices = (tables.billing_invoices ??= []);
+  const number = invoices.filter(row => row.workspace_id === workspaceId).length + 1;
+  const amount = computeInvoiceAmount(target, cycle, seats);
+  const invoice: BillingInvoice = {
+    id: genId(), workspace_id: workspaceId, number: `INV-${String(number).padStart(4, "0")}`,
+    subscription_id: subscription.id, plan_id: target.id, plan_name: target.name,
+    description: `${fromName} → ${target.name} (${cycle})`,
+    seats, billing_cycle: cycle, unit_price: planPriceForCycle(target, cycle), amount,
+    currency: target.currency, status: "demo_not_charged", provider: "demo", issued_at: now,
+    period_start: now, period_end: periodEnd, created_at: now,
+  };
+  const audit = {
+    id: genId(), workspace_id: workspaceId, user_id: DEMO_USER.id, action: "billing.plan_changed",
+    entity_type: "subscription", entity_id: subscription.id, created_at: now,
+    details: { from_plan: current.plan_id, to_plan: target.id, cycle, amount },
+  };
+  subscriptions[index] = subscription;
+  invoices.push(invoice);
+  (tables.activity_logs ??= []).push(audit);
+  // No swallowed quota failure, and nothing is emitted before persistence.
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  emitLocalEvent({ table: "subscriptions", eventType: "UPDATE", old: previous, new: subscription });
+  emitLocalEvent({ table: "billing_invoices", eventType: "INSERT", old: null, new: invoice });
+  emitLocalEvent({ table: "activity_logs", eventType: "INSERT", old: null, new: audit });
+  return { subscription, invoice };
 }
 
 type ChildTaskTarget = { workspaceId: string; projectId: string; taskId: string };

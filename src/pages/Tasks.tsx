@@ -119,6 +119,17 @@ export default function Tasks() {
   const currentCreationScope = useRef(creationScope);
   currentCreationScope.current = creationScope;
   const linkedTaskId = params.get("task");
+  const taskSearchInput = useRef<HTMLInputElement>(null);
+  const taskTitleButtons = useRef(new Map<string, HTMLButtonElement>());
+  const suppressReturnFocus = useRef(false);
+  const restoreTaskFocus = useCallback((id: string) => {
+    if (suppressReturnFocus.current) {
+      suppressReturnFocus.current = false;
+      return;
+    }
+    const opener = taskTitleButtons.current.get(id);
+    (opener?.isConnected ? opener : taskSearchInput.current)?.focus({ preventScroll: true });
+  }, []);
   const selectedTask = loadedWorkspaceId === activeWorkspaceId && linkedTaskId
     ? tasks.find((task) => task.id === linkedTaskId && (projectFilter === "All" || projectFilter === task.project_id))
     : null;
@@ -382,9 +393,14 @@ export default function Tasks() {
     }
   };
 
+  // Seeded legacy tasks inherit their workspace from the loaded project.
+  const taskInCurrentWorkspace = (task: any) => Boolean(activeWorkspaceId && loadedWorkspaceId === activeWorkspaceId &&
+    (task.workspace_id || projects.find((project) => project.id === task.project_id)?.workspace_id) === activeWorkspaceId);
+
   // ── Update helpers ──────────────────────────────────────────────────────
   const handleToggleDone = async (task: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!requestAccess.edit || task.is_archived || !taskInCurrentWorkspace(task)) return;
     const newStatus = task.status === "Done" ? "To Do" : "Done";
     const previous = tasks;
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: newStatus } : t)));
@@ -398,7 +414,7 @@ export default function Tasks() {
   };
 
   const handleDuplicate = async (task: any) => {
-    if (!activeWorkspace?.id) return;
+    if (!requestAccess.create || !activeWorkspace?.id || !taskInCurrentWorkspace(task)) return;
     try {
       const created: any = await db.tasks.create({
         workspace_id: task.workspace_id || activeWorkspace.id,
@@ -420,7 +436,7 @@ export default function Tasks() {
 
   // ── Delete (optimistic, with rollback) ──────────────────────────────────
   const handleDelete = async () => {
-    if (!taskToDelete) return;
+    if (!requestAccess.remove || !taskToDelete || !taskInCurrentWorkspace(taskToDelete)) return;
     const target = taskToDelete;
     const previous = tasks;
     setTasks((prev) => prev.filter((t) => t.id !== target.id));
@@ -643,7 +659,7 @@ export default function Tasks() {
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
           <div className="relative w-full min-[620px]:min-w-[155px] min-[620px]:flex-1 sm:max-w-xs">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input aria-label="Search tasks" placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
+            <Input ref={taskSearchInput} aria-label="Search tasks" placeholder="Search tasks..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
           </div>
           <select value={projectFilter} onChange={(e) => setFilter("project", e.target.value)} className={`${selectClass} min-w-0 flex-1 min-[620px]:flex-none min-[620px]:max-w-[210px]`} aria-label="Filter by project">
             <option value="All">All Projects</option>
@@ -778,7 +794,7 @@ export default function Tasks() {
                   className={gridView ? "relative isolate grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 min-w-0 p-4 items-start rounded-xl border border-border bg-card transition-colors hover:bg-muted/30" : "grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-3 py-2 items-start transition-colors hover:bg-muted/30 sm:gap-x-3 sm:p-4 xl:grid-cols-12 xl:items-center"}
                 >
                   <div className={gridView ? "col-start-1 row-start-1 min-w-0 flex items-start gap-2" : "col-start-1 row-start-1 min-w-0 flex items-center gap-2 xl:col-span-4 xl:col-start-auto xl:row-start-auto"}>
-                    <Button
+                    {requestAccess.edit && !task.is_archived && <Button
                       variant="ghost"
                       size="icon"
                       className={`h-8 w-8 rounded-lg border shrink-0 ${gridView ? "relative z-20" : ""} ${task.status === "Done" ? "bg-accent border-accent text-accent-foreground" : "border-border text-muted-foreground hover:border-accent hover:text-accent"}`}
@@ -786,10 +802,13 @@ export default function Tasks() {
                       aria-label={task.status === "Done" ? "Mark task as To Do" : "Mark task as Done"}
                     >
                       <CheckSquare className="w-3 h-3" />
-                    </Button>
+                    </Button>}
                     <div className="min-w-0">
                       {/* Stretch the existing named button over the grid card without nesting its other actions. */}
-                      <button type="button" onClick={() => openTask(task)}
+                      <button type="button" ref={(button) => {
+                        if (button) taskTitleButtons.current.set(task.id, button);
+                        else taskTitleButtons.current.delete(task.id);
+                      }} onClick={() => openTask(task)}
                         className={`block text-left font-semibold leading-snug [overflow-wrap:anywhere] focus-visible:outline-none ${gridView ? "cursor-pointer after:absolute after:inset-0 after:z-10 after:rounded-xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring" : "focus-visible:ring-2 focus-visible:ring-ring"} ${task.status === "Done" ? "text-muted-foreground line-through" : "text-foreground"}`}>
                         {task.title}
                       </button>
@@ -838,16 +857,20 @@ export default function Tasks() {
                         <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openTask(task); }}>
                           <ArrowRight className="w-4 h-4 mr-2" /> Open Task
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openTask(task); }}>
-                          <Pencil className="w-4 h-4 mr-2" /> Edit Task
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleToggleDone(task); }}>
-                          <CheckSquare className="w-4 h-4 mr-2" /> Mark {task.status === "Done" ? "To Do" : "Done"}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={(e) => { e.stopPropagation(); setTaskToDelete(task); }}>
-                          <Trash className="w-4 h-4 mr-2" /> Delete
-                        </DropdownMenuItem>
+                        {requestAccess.edit && !task.is_archived && <>
+                          <DropdownMenuItem onClick={(e) => { e.stopPropagation(); openTask(task); }}>
+                            <Pencil className="w-4 h-4 mr-2" /> Edit Task
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleToggleDone(task); }}>
+                            <CheckSquare className="w-4 h-4 mr-2" /> Mark {task.status === "Done" ? "To Do" : "Done"}
+                          </DropdownMenuItem>
+                        </>}
+                        {requestAccess.remove && <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={(e) => { e.stopPropagation(); setTaskToDelete(task); }}>
+                            <Trash className="w-4 h-4 mr-2" /> Delete
+                          </DropdownMenuItem>
+                        </>}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
@@ -866,20 +889,23 @@ export default function Tasks() {
       <TaskDetailSheet
         task={selectedTask}
         onClose={closeTask}
+        restoreFocus={restoreTaskFocus}
         onUpdate={(updatedTask: any) => {
           setTasks((prev) => prev.map((t) => (t.id === updatedTask.id ? { ...t, ...updatedTask } : t)));
         }}
         onDelete={(task: any) => {
+          if (!requestAccess.remove) return;
+          suppressReturnFocus.current = true;
           closeTask();
           setTaskToDelete(task);
         }}
-        onDuplicate={handleDuplicate}
+        onDuplicate={requestAccess.create ? handleDuplicate : undefined}
         workspaceMembers={sheetMembers}
         activeWorkspace={activeWorkspace}
         userProfile={userProfile}
       />
 
-      <AlertDialog open={!!taskToDelete} onOpenChange={(open) => !open && setTaskToDelete(null)}>
+      <AlertDialog open={requestAccess.remove && !!taskToDelete} onOpenChange={(open) => !open && setTaskToDelete(null)}>
         <AlertDialogContent className="text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Task</AlertDialogTitle>

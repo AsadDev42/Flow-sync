@@ -1,3 +1,5 @@
+import AssistantTaskDestination from "@/components/ai/AssistantTaskDestination";
+import { localDateKey } from "@/lib/time";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,7 +94,7 @@ function actionSummary(action: AssistantAction): { label: string; value: string 
         const d = new Date(value);
         if (!Number.isNaN(d.getTime())) {
           display = key.endsWith("_date")
-            ? d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+            ? d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", ...(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? { timeZone: "UTC" } : {}) })
             : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
         }
       }
@@ -101,7 +103,12 @@ function actionSummary(action: AssistantAction): { label: string; value: string 
 }
 
 export default function AIAssistant() {
-  const { activeWorkspace } = useWorkspace();
+  const { activeWorkspace, userRole, isLoadingWorkspaces } = useWorkspace();
+  if (isLoadingWorkspaces) return <p role="status">Loading assistant access…</p>;
+  if (userRole === "Client") return <section className="space-y-2 py-4">
+    <h1 className="text-xl font-semibold">AI Assistant</h1>
+    <p className="text-sm text-muted-foreground">The AI Assistant isn’t available to guest accounts.</p>
+  </section>;
   return <WorkspaceAssistant key={activeWorkspace?.id ?? "no-workspace"} />;
 }
 
@@ -394,26 +401,14 @@ function WorkspaceAssistant() {
   };
 
   // ── Action execution (only after explicit confirmation) ─────────────────
-  const executePendingAction = async () => {
+  const executePendingAction = async (projectId?: string) => {
     const action = pendingAction;
-    setPendingAction(null);
-    if (!action || !userId || !workspaceId) return;
+    if (!action || !userId || !workspaceId) return false;
+    if (action.action !== "create_task") setPendingAction(null);
     const payload = action.payload;
     try {
       if (action.action === "create_task") {
-        let projectId: string | undefined = payload.project_id;
-        if (!projectId) {
-          const projects = await db.projects.list(workspaceId);
-          if (!projects || projects.length === 0) {
-            toast({
-              title: "No project yet",
-              description: "Create a project first",
-              variant: "destructive",
-            });
-            return;
-          }
-          projectId = projects[0].id;
-        }
+        if (!projectId) return false;
         await db.tasks.create({
           title: payload.title,
           description: payload.description,
@@ -421,6 +416,7 @@ function WorkspaceAssistant() {
           project_id: projectId,
           status: "To Do",
         });
+        setPendingAction(null);
         toast({ description: "Task created successfully!" });
       } else if (action.action === "create_reminder") {
         await db.reminders.create({
@@ -428,7 +424,7 @@ function WorkspaceAssistant() {
           user_id: userId,
           title: payload.title,
           description: "",
-          due_date: payload.due_date || new Date().toISOString().split("T")[0],
+          due_date: payload.due_date || localDateKey(new Date()),
           category: "Personal",
         });
         toast({ description: "Reminder created successfully!" });
@@ -716,7 +712,9 @@ function WorkspaceAssistant() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => setPendingAction(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={executePendingAction}>Confirm</AlertDialogAction>
+            {pendingAction?.action === "create_task"
+              ? <AssistantTaskDestination userId={userId} onConfirm={executePendingAction} />
+              : <AlertDialogAction onClick={() => void executePendingAction()}>Confirm</AlertDialogAction>}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
