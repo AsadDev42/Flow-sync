@@ -1,5 +1,6 @@
 """Test real chat composer shortcuts on isolated Pages demo fixtures."""
 import argparse
+from base64 import b64decode
 from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -50,8 +51,36 @@ def exercise(browser, base, width):
             expect(pane.get_by_role("link", name=exact)).to_be_visible()
             expect(pane.get_by_role("button", name="Record voice note", exact=True)).to_be_visible()
             expect(pane.get_by_role("button", name="Record video", exact=True)).to_have_count(int(route == "messages"))
+
+            gif = pane.get_by_role("button", name="Attach GIF", exact=True)
+            send_button = pane.get_by_role("button", name=send, exact=True)
+            assert gif.bounding_box()["x"] + gif.bounding_box()["width"] <= send_button.bounding_box()["x"]
+            expect(pane.locator('input[type="file"][accept="image/gif,.gif"]')).to_have_count(1)
+            composer.fill("GIF draft stays")
+            with page.expect_file_chooser() as cancelled:
+                gif.focus()
+                gif.press("Enter")
+            cancelled.value.set_files([])
+            expect(composer).to_have_value("GIF draft stays")
+            with page.expect_file_chooser() as rejected:
+                gif.click()
+            rejected.value.set_files({"name": "wrong.gif", "mimeType": "image/gif", "buffer": b"not actually a gif format"})
+            expect(page.get_by_text("Choose a valid .gif image.", exact=True)).to_be_visible()
+            expect(pane.get_by_role("button", name="Remove attachment wrong.gif")).to_have_count(0)
+            expect(composer).to_have_value("GIF draft stays")
+            payload = {"name": f"{route}-example.gif", "mimeType": "image/gif",
+                       "buffer": b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")}
+            with page.expect_file_chooser() as retry:
+                gif.click()
+            retry.value.set_files(payload)
+            expect(pane.get_by_role("button", name=f"Remove attachment {payload['name']}")).to_be_visible()
+            send_button.click()
+            expect(pane.get_by_text("GIF draft stays", exact=True)).to_be_visible()
+            rendered = pane.locator('img[alt="attachment"]').last
+            expect(rendered).to_be_visible()
+            rendered.evaluate("image => image.decode()")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        print(f"{width}px: channel and DM scoped mentions, composer focus, attachment, send, audio/video affordances PASS")
+        print(f"{width}px: channel and DM scoped mentions, composer focus, attachment, GIF cancel/reject/retry/send, audio/video affordances PASS")
 
 
 if __name__ == "__main__":

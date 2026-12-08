@@ -48,11 +48,11 @@ describe("contextual workspace areas", () => {
   it("gives every icon a unique menu, with no links repeated in other areas", () => {
     const sections = getWorkspaceSections("Owner", true);
     expect(sections.map((section) => [section.id, section.items.map((item) => item.title)])).toEqual([
-      ["home", ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Chat", "AI Assistant"]],
+      ["home", ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "AI Assistant"]],
       ["organize", ["Calendar", "Reminders", "Files", "Video Recording"]],
       ["time", ["Time Tracker", "Reports", "Leave"]],
       ["finance", ["Finance Overview", "Payroll", "Company Expenses"]],
-      ["more", ["Integrations"]],
+      ["chat", ["Channels", "Direct messages"]],
       ["settings", ["General", "Workspace", "Team Directory", "My Profile", "Appearance", "Roles & Permissions", "Integrations", "Language & Region", "Security"]],
     ]);
     for (const section of sections) {
@@ -71,25 +71,31 @@ describe("contextual workspace areas", () => {
   it("keeps the bottom Settings shortcut scoped to the role", () => {
     const getSettings = (role: UserRole) => getWorkspaceSections(role).at(-1);
     expect(getSettings("Member")).toMatchObject({ id: "settings", href: "/settings?tab=profile" });
-    expect(getSettings("Member")?.items.map(item => item.href)).toEqual(["/settings?tab=team", "/settings?tab=profile", "/settings?tab=integrations", "/settings?tab=region", "/settings?tab=security"]);
+    expect(getSettings("Member")?.items.map(item => item.href)).toEqual(["/settings?tab=team", "/settings?tab=profile", "/integrations", "/settings?tab=region", "/settings?tab=security"]);
     expect(getSettings("Admin")?.items.some(item => item.href === "/settings?tab=permissions")).toBe(false);
     expect(getSettings("Owner")?.items.some(item => item.href === "/settings?tab=permissions")).toBe(true);
   });
-  it.each(roles)("provides one role-aware Chat launch point for %s", (role) => {
-    const entries = getWorkspaceSections(role).flatMap(section => section.items).filter(item => item.title === "Chat");
-    expect(entries).toHaveLength(1);
-    expect(entries[0].href).toBe(role === "Client" ? "/messages" : "/channels");
-    expect(entries[0].activeOn).toEqual(role === "Client" ? undefined : ["/messages"]);
+  it.each(roles)("opens role-scoped Chat from the main rail for %s", (role) => {
+    const sections = getWorkspaceSections(role);
+    const home = sections.find(section => section.id === "home")!;
+    const chat = sections.find(section => section.id === "chat")!;
+    expect(home.items.some(item => ["/channels", "/messages"].includes(item.href))).toBe(false);
+    expect(chat.href).toBe(role === "Client" ? "/messages" : "/channels");
+    expect(chat.items.map(item => item.href)).toEqual(role === "Client" ? ["/messages"] : ["/channels", "/messages"]);
   });
   it("recognizes nested project routes and direct links from browser history", () => {
     const sections = getWorkspaceSections("Owner", true);
-    for (const path of ["/projects", "/projects/test-project", "/kanban", "/tasks", "/channels", "/messages", "/notifications", "/ai"]) {
+    for (const path of ["/projects", "/projects/test-project", "/kanban", "/tasks", "/notifications", "/ai"]) {
       expect(getActiveWorkspaceSection(sections, path).id).toBe("home");
     }
+    for (const path of ["/channels", "/messages"]) expect(getActiveWorkspaceSection(sections, path).id).toBe("chat");
     for (const path of ["/finance", "/finance/expenses", "/payroll"]) {
       expect(getActiveWorkspaceSection(sections, path).id).toBe("finance");
     }
-    expect(getActiveWorkspaceSection(sections, "/settings").id).toBe("settings");
+    for (const path of ["/settings", "/integrations", "/sops", "/sops/sample"]) {
+      expect(getActiveWorkspaceSection(sections, path).id).toBe("settings");
+    }
+    expect(sections.find(section => section.id === "settings")?.items.filter(item => item.href === "/integrations")).toHaveLength(1);
     for (const path of ["/calendar", "/reminders", "/files", "/video-recording"]) {
       expect(getActiveWorkspaceSection(sections, path).id).toBe("organize");
     }
@@ -120,11 +126,11 @@ describe("contextual workspace areas", () => {
   });
   it("leaves clients in shared work without Alerts, internal channels, AI, or admin setup", () => {
     const sections = getWorkspaceSections("Client", true);
-    expect(sections.map(section => section.id)).toEqual(["home", "organize"]);
+    expect(sections.map(section => section.id)).toEqual(["home", "organize", "chat"]);
     expect(sections[0]).toMatchObject({ href: "/projects" });
-    expect(sections[0].items.map(item => item.title)).toEqual(["Project hub", "Project board", "Chat"]);
+    expect(sections[0].items.map(item => item.title)).toEqual(["Project hub", "Project board"]);
     expect(sections[1].items.map(item => item.title)).toEqual(["Calendar", "Files"]);
     expect(new Set(routes("Client"))).toEqual(new Set(flattened("Client").map(item => item.href)));
-    expect(getActiveWorkspaceSection(sections, "/messages").id).toBe("home");
+    expect(getActiveWorkspaceSection(sections, "/messages").id).toBe("chat");
   });
 });

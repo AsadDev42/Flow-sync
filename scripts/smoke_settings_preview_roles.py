@@ -44,14 +44,21 @@ def exercise(browser, base, width):
                     link.click()
                 return container.get_by_role("navigation", name="Workspace pages")
 
-            navigation = workspace_navigation("More")
-            for title in ("Team Directory", "SOPs", "Billing", "Settings"):
+            navigation = workspace_navigation("Settings")
+            expect(page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="More", exact=True)).to_have_count(0)
+            for title in ("SOPs", "Billing", "Settings"):
                 expect(navigation.get_by_role("link", name=title, exact=True)).to_have_count(0)
             if role != "Client":
-                navigation.get_by_role("link", name="Integrations", exact=True).click()
+                integrations = navigation.get_by_role("link", name="Integrations", exact=True)
+                expect(integrations).to_have_count(1)
+                integrations.click()
+                expect(page).to_have_url(base + "integrations")
+                assert_settings_current(page, "Integrations")
                 page.get_by_role("link", name="SOPs & knowledge").click()
                 expect(page).to_have_url(base + "sops")
                 expect(page.get_by_role("heading", name="SOPs & Knowledge")).to_be_visible()
+            else:
+                expect(navigation.get_by_role("link", name="Integrations", exact=True)).to_have_count(0)
 
             navigation = workspace_navigation("Settings")
             team_link = navigation.get_by_role("link", name="Team Directory", exact=True)

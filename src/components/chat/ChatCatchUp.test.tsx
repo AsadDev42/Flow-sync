@@ -36,7 +36,7 @@ describe("Chat Catch-up", () => {
     fireEvent.click(screen.getByRole("button", { name: /#design/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(canOpenSavedMessage).toHaveBeenCalledWith("demo-workspace", "demo-user", "channel", { conversationId: "channel-1", messageId: "message-1" });
-    expect(screen.getByText(row.href)).toBeVisible();
+    expect(await screen.findByText(row.href, { exact: true })).toBeVisible();
   });
 
   it("distinguishes a failed load from the empty queue and offers a retry", async () => {

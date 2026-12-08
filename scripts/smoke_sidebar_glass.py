@@ -51,7 +51,7 @@ def verify(browser, base, width, dark=False):
             header = page.locator(".workspace-content-toolbar").bounding_box()
             assert abs(toolbar["y"] + toolbar["height"] - header["y"] - header["height"]) < 1
             assert abs(panel.bounding_box()["width"] - max(220, min(width * .21, 252))) < 1
-        assert pages.get_by_role("link", name="Chat", exact=True).locator("span").evaluate(
+        assert rail.get_by_role("link", name="Chat", exact=True).locator(".workspace-shell-icon").evaluate(
             "el => el.scrollWidth <= el.clientWidth"
         )
         page.keyboard.press("Tab")

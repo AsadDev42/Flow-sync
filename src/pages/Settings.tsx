@@ -1,6 +1,6 @@
 import { appUrl, isPagesDemo } from "@/lib/appRouting";
 import { useEffect, useState, useRef, useCallback, useMemo, type ReactNode } from "react";
-import { Link as RouterLink, useSearchParams, useNavigate } from "react-router-dom";
+import { Navigate, Link as RouterLink, useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, CreditCard, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
+import { MoreHorizontal, CreditCard, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle } from "lucide-react";
 import { useWorkspace, type TeamMember, type Workspace } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
@@ -33,6 +33,8 @@ function SettingsPanel({ active, id, children, className }: { active: string; id
 
 export default function Settings() {
   const workspace = useWorkspace();
+  const [params] = useSearchParams();
+  if (params.get("tab") === "integrations") return <Navigate to="/integrations" replace />;
   return <WorkspaceSettings key={JSON.stringify([workspace.activeWorkspace?.id, workspace.userProfile?.id, workspace.userRole])} />;
 }
 
@@ -1315,34 +1317,6 @@ function WorkspaceSettings() {
           </div>
         </SettingsPanel>
 
-        <SettingsPanel active={activeTab} id="integrations" className="space-y-5">
-          <Card className="min-w-0 space-y-5 p-4 sm:p-6">
-            <div className="flex flex-wrap items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <Zap className="size-5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <h2 className="text-base font-semibold text-foreground">Integrations Hub</h2>
-                <p className="text-sm text-muted-foreground">Find FlowSync tools and available providers in one place.</p>
-              </div>
-            </div>
-            <dl className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg bg-muted/30 p-3">
-                <dt className="text-sm font-semibold text-foreground">Built-in tools</dt>
-                <dd className="mt-1 text-sm text-muted-foreground">Open tools that already work inside your workspace.</dd>
-              </div>
-              <div className="rounded-lg bg-muted/30 p-3">
-                <dt className="text-sm font-semibold text-foreground">External providers</dt>
-                <dd className="mt-1 text-sm text-muted-foreground">Browse the catalogue. External provider setup isn’t available here.</dd>
-              </div>
-            </dl>
-            <div className="flex justify-end border-t border-border/60 pt-4">
-              <Button type="button" className="w-full sm:w-auto" onClick={() => navigate('/integrations')}>
-                Open Integrations Hub
-              </Button>
-            </div>
-          </Card>
-        </SettingsPanel>
         {permittedTab("appearance") && <SettingsPanel active={activeTab} id="appearance" className="space-y-4 sm:space-y-5">
           <header className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Appearance</h2>

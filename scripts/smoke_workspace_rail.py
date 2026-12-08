@@ -19,13 +19,12 @@ def verify(browser, base):
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
-        home_labels = ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Chat", "AI Assistant"]
+        home_labels = ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "AI Assistant"]
         expected = (
             ("Home", "dashboard", home_labels),
             ("Organize", "calendar", ["Calendar", "Reminders", "Files", "Video Recording"]),
             ("Time", "time-tracker", ["Time Tracker", "Reports", "Leave"]),
             ("Finance", "finance", ["Finance Overview", "Payroll", "Company Expenses"]),
-            ("More", "integrations", ["Integrations"]),
             ("Settings", "settings", ["General", "Workspace", "Team Directory", "My Profile",
                                       "Appearance", "Roles & Permissions", "Integrations", "Language & Region", "Security"]),
         )
@@ -49,8 +48,9 @@ def verify(browser, base):
             assert 0 <= bottom_gap <= 12, bottom_gap
 
         def verify_consolidated_rail(areas):
-            for label in ("Projects", "Chat", "Channels", "Direct Messages", "Planner", "Files", "AI"):
+            for label in ("Projects", "Channels", "Direct Messages", "Planner", "Files", "AI"):
                 expect(areas.get_by_role("link", name=label, exact=True)).to_have_count(0)
+            expect(areas.get_by_role("link", name="Chat", exact=True)).to_have_count(1)
 
         def verify_bottom_settings(areas, shell):
             settings = areas.get_by_role("link", name="Settings", exact=True)
@@ -139,8 +139,17 @@ def verify(browser, base):
         expect(ai).to_have_attribute("aria-current", "page")
         page.reload()
         expect(ai).to_have_attribute("aria-current", "page")
-        rail.get_by_role("link", name="More", exact=True).click()
-        expect(nav.get_by_role("link", name="Integrations", exact=True)).to_be_visible()
+        expect(rail.get_by_role("link", name="More", exact=True)).to_have_count(0)
+        settings = rail.get_by_role("link", name="Settings", exact=True)
+        settings.click()
+        integrations = nav.get_by_role("link", name="Integrations", exact=True)
+        expect(integrations).to_have_count(1)
+        integrations.click()
+        expect(page).to_have_url(base + "integrations")
+        expect(settings).to_have_attribute("aria-current", "location")
+        expect(integrations).to_have_attribute("aria-current", "page")
+        page.go_back()
+        expect(page).to_have_url(base + "settings")
         page.go_back()
         expect(home).to_have_attribute("aria-current", "location")
         expect(ai).to_have_attribute("aria-current", "page")
@@ -163,19 +172,26 @@ def verify(browser, base):
         home = rail.get_by_role("link", name="Home", exact=True)
         home.click()
         for path, label in (("projects", "Project hub"), ("tasks?scope=mine", "My tasks"),
-                            ("kanban", "Project board"), ("channels", "Chat")):
+                            ("kanban", "Project board")):
             link = nav.get_by_role("link", name=label, exact=True)
             link.click()
             expect(page).to_have_url(base + path)
             expect(home).to_have_attribute("aria-current", "location")
             expect(link).to_have_attribute("aria-current", "page")
+        expect(nav.get_by_role("link", name="Chat", exact=True)).to_have_count(0)
+        chat_rail = rail.get_by_role("link", name="Chat", exact=True)
+        chat_rail.press("Enter")
+        expect(page).to_have_url(base + "channels")
+        expect(chat_rail).to_have_attribute("aria-current", "location")
+        expect(nav).to_have_count(0)
+        assert rail.bounding_box()["width"] == 58
         view = page.get_by_role("navigation", name="Chat views", exact=True)
         expect(view.get_by_role("link", name="Channels")).to_have_attribute("aria-current", "page")
         view.get_by_role("link", name="Direct messages", exact=True).click()
         expect(page).to_have_url(base + "messages")
         expect(view.get_by_role("link", name="Direct messages")).to_have_attribute("aria-current", "page")
         page.reload()
-        expect(nav.get_by_role("link", name="Chat", exact=True)).to_have_attribute("aria-current", "location")
+        expect(chat_rail).to_have_attribute("aria-current", "location")
         organize = rail.get_by_role("link", name="Organize", exact=True)
         organize.click()
         for path, label in (("reminders", "Reminders"), ("files", "Files"), ("video-recording", "Video Recording")):
@@ -220,7 +236,7 @@ def verify(browser, base):
             expect(page).to_have_url(base + "projects")
             trigger.click()
             expect(drawer_rail.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
-            drawer_nav.get_by_role("link", name="Chat", exact=True).click()
+            drawer_rail.get_by_role("link", name="Chat", exact=True).click()
             expect(drawer).to_be_hidden()
             expect(page).to_have_url(base + "channels")
             page.get_by_role("navigation", name="Chat views").get_by_role("link", name="Direct messages", exact=True).click()
@@ -263,11 +279,12 @@ def verify(browser, base):
             picker.press("Escape")
             expect(picker).to_be_hidden()
             expect(account).to_be_focused()
-            if role != "Owner":
-                expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
             rail.get_by_role("link", name="Home", exact=True).click()
             expect(nav.get_by_role("link", name="Project hub", exact=True)).to_be_visible()
-            chat = nav.get_by_role("link", name="Chat", exact=True)
+            if role != "Owner":
+                expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
+            expect(nav.get_by_role("link", name="Chat", exact=True)).to_have_count(0)
+            chat = rail.get_by_role("link", name="Chat", exact=True)
             expect(chat).to_have_count(1)
             expect(chat).to_have_attribute("href", re.compile(r"/messages$" if role == "Client" else r"/channels$"))
             if role == "Client":
@@ -288,8 +305,7 @@ def verify(browser, base):
                 expect(rail.get_by_role("link", name="Finance", exact=True)).to_have_count(0)
                 expect(rail.get_by_role("link", name="Settings", exact=True)).to_have_count(0)
             else:
-                rail.get_by_role("link", name="More", exact=True).click()
-                expect(nav.locator("a > span:first-of-type")).to_have_text(["Integrations"])
+                expect(rail.get_by_role("link", name="More", exact=True)).to_have_count(0)
                 admin = role in ("Admin", "Super Admin", "Owner")
                 verify_menu(
                     rail, nav, "Finance", "finance" if admin else "payroll",

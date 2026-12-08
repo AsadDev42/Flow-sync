@@ -12,7 +12,7 @@ def exercise(browser, base):
     for width in (1100, 1440):
         with browser.new_context(viewport={"width": width, "height": 680}, reduced_motion="reduce") as context:
             page = context.new_page()
-            page.goto(base + "channels")
+            page.goto(base + "dashboard")
             desktop = page.locator("#desktop-workspace-sidebar")
             panel = desktop.locator("#desktop-workspace-panel")
             areas = desktop.get_by_role("navigation", name="Workspace areas")
@@ -24,6 +24,16 @@ def exercise(browser, base):
             panel_box, toggle_box, assistant_box = (element.bounding_box() for element in (panel, collapse, assistant))
             assert panel_box["x"] + panel_box["width"] - toggle_box["x"] - toggle_box["width"] <= 14
             assert 0 < assistant_box["y"] - toggle_box["y"] - toggle_box["height"] <= 24
+            chat = areas.get_by_role("link", name="Chat", exact=True)
+            home = areas.get_by_role("link", name="Home", exact=True)
+            chat.press("Enter")
+            expect(page).to_have_url(base + "channels")
+            expect(chat).to_have_attribute("aria-current", "location")
+            expect(panel).to_have_count(0)
+            expect(collapse).to_have_count(0)
+            home.press("Enter")
+            expect(page).to_have_url(base + "dashboard")
+            expect(collapse).to_be_visible()
             before = page.get_by_role("main").bounding_box()["width"]
 
             collapse.press("Enter")
@@ -31,7 +41,7 @@ def exercise(browser, base):
             expect(expand).to_have_attribute("aria-expanded", "false")
             expect(expand).to_have_attribute("aria-controls", "desktop-workspace-panel")
             expect(panel).to_be_hidden()
-            expect(page).to_have_url(base + "channels")
+            expect(page).to_have_url(base + "dashboard")
             page.wait_for_function(
                 '(before) => document.querySelector("main").getBoundingClientRect().width - before > 200',
                 arg=before,
@@ -48,6 +58,12 @@ def exercise(browser, base):
             page.reload()
             expect(expand).to_be_visible()
             expect(panel).to_be_hidden()
+            chat.click()
+            expect(page).to_have_url(base + "channels")
+            expect(expand).to_have_count(0)
+            home.click()
+            expect(page).to_have_url(base + "dashboard")
+            expect(expand).to_be_visible()
             areas.get_by_role("link", name="Organize", exact=True).click()
             expect(page).to_have_url(base + "calendar")
             expect(panel).to_be_hidden()

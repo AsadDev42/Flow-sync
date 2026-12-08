@@ -42,7 +42,7 @@ def exercise(browser, base, widths=(320, 768, 1024, 1440)):
                 switcher_bar = page.locator(".workspace-shell-toolbar")
                 assert abs(bottom(bounds(switcher_bar)) - bottom(bounds(toolbar))) < 1
             for route, area in (("time-tracker", "Time"), ("dashboard", "Home"),
-                                ("calendar", "Organize"), ("integrations", "More"), ("settings", "Settings")):
+                                ("calendar", "Organize"), ("integrations", "Settings"), ("settings", "Settings")):
                 page.goto(base + route)
                 if width < 1024:
                     nav_trigger.click()

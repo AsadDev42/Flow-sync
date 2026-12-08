@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer, Wallet, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, House, ListTodo, MessageSquare, Timer, Wallet, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -279,7 +279,8 @@ export default function Layout() {
 
   const sections = getWorkspaceSections(userRole, backendMode === "local", location.pathname === "/settings");
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
-  const sectionIcons = { home: House, organize: CalendarDays, time: Timer, finance: Wallet, more: Grid3X3, settings: Settings };
+  const isChatArea = activeSection.id === "chat";
+  const sectionIcons = { home: House, organize: CalendarDays, time: Timer, finance: Wallet, chat: MessageSquare, settings: Settings };
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
@@ -374,7 +375,7 @@ export default function Layout() {
     const setOpen = desktop ? setDesktopWorkspaceSwitcherOpen : setMobileWorkspaceSwitcherOpen;
     const trigger = desktop ? desktopWorkspaceTrigger : mobileWorkspaceTrigger;
     const optionId = desktop ? "desktop-workspace-options" : "mobile-workspace-options";
-    const compact = desktop && desktopPanelCollapsed;
+    const compact = desktop && (desktopPanelCollapsed || isChatArea);
     return (
       <div className={`relative z-50 shrink-0 border-b border-border bg-card ${desktop ? "workspace-shell-toolbar" : ""}`}
         onBlur={(event) => {
@@ -427,9 +428,16 @@ export default function Layout() {
     const Icon = sectionIcons[id];
     const link = (
       <Link key={id} to={href} aria-label={title}
-        onClick={desktop && (id === "finance" || id === "settings") && desktopPanelCollapsed ? (event) => {
-          if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) updatePanelPreference(false);
-        } : undefined}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (!desktop && id === "chat") {
+            setMobileWorkspaceSwitcherOpen(false);
+            setMobileNavOpen(false);
+          }
+          if (desktop && (id === "finance" || id === "settings") && desktopPanelCollapsed) {
+            updatePanelPreference(false);
+          }
+        }}
         aria-current={id === activeSection.id ? "location" : undefined}
         className="workspace-shell-shortcut">
         <span className="workspace-shell-icon"><Icon aria-hidden /></span>
@@ -472,7 +480,7 @@ export default function Layout() {
         <div className="workspace-shell-rail-main">
           {sections.filter(({ id }) => id !== "settings").map((section) => renderRailShortcut(section, desktop))}
         </div>
-        {desktop && desktopPanelCollapsed && renderPanelToggle(false)}
+        {desktop && desktopPanelCollapsed && !isChatArea && renderPanelToggle(false)}
         {settings && renderRailShortcut(settings, desktop)}
       </nav>
     );
@@ -503,7 +511,7 @@ export default function Layout() {
       : !(path === "/tasks" && params.get("scope") === "mine")
         && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
     const exactPath = location.pathname === path;
-    const isActive = queryMatches && (exactPath || item.activeOn?.includes(location.pathname) || (path === "/projects" && location.pathname.startsWith("/projects/")));
+    const isActive = queryMatches && (exactPath || item.activeOn?.some(route => location.pathname === route || location.pathname.startsWith(route + "/")) || (path === "/projects" && location.pathname.startsWith("/projects/")));
     return (
       <Link key={item.href} to={item.href} aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
         onClick={() => {
@@ -618,12 +626,12 @@ export default function Layout() {
         id="desktop-workspace-sidebar"
         className="workspace-shell-desktop hidden h-full shrink-0 flex-col lg:flex"
         data-layout={(activeWorkspace.appearance?.sidebarLayout || "default").toLowerCase()}
-        data-panel-collapsed={desktopPanelCollapsed ? "true" : undefined}
+        data-panel-collapsed={desktopPanelCollapsed || isChatArea ? "true" : undefined}
       >
         {renderWorkspaceSwitcher(true)}
         <div className="workspace-shell-body">
           {renderSectionRail(true)}
-          {renderNavigationSidebar(true)}
+          {!isChatArea && renderNavigationSidebar(true)}
         </div>
       </div>
 
