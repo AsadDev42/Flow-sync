@@ -7,7 +7,7 @@ export function canAddDemoEmployee(role?: string, previewRole?: string | null) {
 
 export function normalizeDemoEmployeeName(value: string) {
   const name = value.trim().replace(/\s+/g, " ").normalize("NFKC");
-  if (name.length < 2 || name.length > 80 || !/^[\p{L}][\p{L}\p{M}\p{N} .'’\-]*$/u.test(name)) {
+  if (name.length < 2 || name.length > 80 || !/^[\p{L}][\p{L}\p{M}\p{N} .'’-]*$/u.test(name)) {
     throw new Error("Enter a fictional employee name of 2–80 characters.");
   }
   return name;

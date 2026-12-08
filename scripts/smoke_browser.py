@@ -45,6 +45,8 @@ from smoke_channel_threads import exercise as channel_thread
 from smoke_dashboard_guide import exercise as dashboard_guide
 from smoke_task_templates import verify as task_template
 from smoke_timesheet_ui import exercise as weekly_timesheet
+from smoke_finance_employee_journey import exercise as finance_employee_journey
+from smoke_company_finance import verify as company_expenses
 from smoke_workflows import Handler, exercise as project_review
 
 
@@ -136,6 +138,8 @@ def main():
                     task_template(browser, base, width)
                     channel_thread(browser, base, width)
                     weekly_timesheet(browser, base, width)
+                    finance_employee_journey(browser, base, width)
+                    company_expenses(browser, base, width)
                     with browser.new_context(
                         viewport={"width": width, "height": 850},
                         reduced_motion="reduce",
