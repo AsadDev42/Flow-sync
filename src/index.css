@@ -21,7 +21,8 @@
   }
 
   .chat-layout-dm .chat-list {
-    flex-basis: clamp(14rem, calc(32cqw - 0.4rem), 18rem);
+    /* Let the message pane keep the space freed by the narrower workspace rail. */
+    flex-basis: clamp(14rem, calc(22cqw + 0.25rem), 18rem);
   }
 
   .chat-layout .chat-pane,

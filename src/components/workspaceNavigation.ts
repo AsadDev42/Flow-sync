@@ -1,6 +1,6 @@
 import {
   BellDot, BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Globe2, Palette, Shield, ShieldCheck, Users, Compass, FileText, Layers3, ChartPie, ReceiptText,
-  ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
+  Hash, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "@/contexts/WorkspaceContext";
@@ -65,7 +65,7 @@ export function getWorkspaceNavigation(role: UserRole, demoFinance = false): Gro
 }
 
 
-type SectionId = "home" | "organize" | "time" | "finance" | "more" | "settings";
+type SectionId = "home" | "organize" | "time" | "finance" | "chat" | "settings";
 export type WorkspaceSection = { id: SectionId; title: string; href: string; items: Item[] };
 
 export const settingsSections = {
@@ -75,7 +75,7 @@ export const settingsSections = {
   profile: { title: "My Profile", href: "/settings?tab=profile", icon: CircleUserRound },
   appearance: { title: "Appearance", href: "/settings?tab=appearance", icon: Palette },
   permissions: { title: "Roles & Permissions", href: "/settings?tab=permissions", icon: ShieldCheck },
-  integrations: { title: "Integrations", href: "/settings?tab=integrations", icon: Zap },
+  integrations: { ...items.integrations, activeOn: ["/sops"] },
   region: { title: "Language & Region", href: "/settings?tab=region", icon: Globe2 },
   security: { title: "Security", href: "/settings?tab=security", icon: Shield },
 } satisfies Record<string, Item>;
@@ -92,7 +92,6 @@ export function getWorkspaceSections(role: UserRole, demoFinance = false, showCl
       ...(client ? [] : [{ title: "Alerts", href: "/notifications", icon: BellDot }, items.home]),
       ...group("work"),
       ...(!client && role !== "Member" ? [items.myTasks] : []),
-      ...group("chat"),
       ...(client ? [] : [items.assistant]),
     ] },
     { id: "organize", title: "Organize", href: "/calendar", items: [
@@ -100,7 +99,10 @@ export function getWorkspaceSections(role: UserRole, demoFinance = false, showCl
     ] },
     { id: "time", title: "Time", href: "/time-tracker", items: group("operations") },
     { id: "finance", title: "Finance", href: admin && demoFinance ? "/finance" : "/payroll", items: group("finance") },
-    { id: "more", title: "More", href: "/integrations", items: group("settings").filter((item) => item.href === "/integrations") },
+    { id: "chat", title: "Chat", href: client ? "/messages" : "/channels", items: [
+      ...(client ? [] : [{ title: "Channels", href: "/channels", icon: Hash }]),
+      { title: "Direct messages", href: "/messages", icon: MessageSquare },
+    ] },
     { id: "settings", title: "Settings", href: admin ? "/settings" : "/settings?tab=profile", items: client && !showClientSettings ? [] : Object.entries(settingsSections)
       .filter(([tab]) => permittedSettingsTab(tab, settingsAccess(role)))
       .map(([, item]) => item) },
@@ -109,9 +111,8 @@ export function getWorkspaceSections(role: UserRole, demoFinance = false, showCl
 }
 
 export function getActiveWorkspaceSection(sections: WorkspaceSection[], pathname: string): WorkspaceSection {
-  if (pathname === "/sops") return sections.find(({ id }) => id === "more") ?? sections[0];
   return sections.find((section) => section.items.some(({ href, activeOn }) => {
     const path = href.split("?")[0];
-    return pathname === path || pathname.startsWith(path + "/") || activeOn?.includes(pathname);
+    return pathname === path || pathname.startsWith(path + "/") || activeOn?.some(route => pathname === route || pathname.startsWith(route + "/"));
   })) ?? sections[0];
 }

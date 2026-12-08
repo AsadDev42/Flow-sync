@@ -1,3 +1,5 @@
+import { ComposerGif } from "@/components/chat/ComposerGif";
+import { normalizeComposerGif } from "@/components/chat/composerGifFile";
 import { ComposerMention } from "@/components/chat/ComposerMention";
 import { composerMentionTargets } from "@/components/chat/composerMentionTargets";
 import { ConversationPins } from "@/components/chat/ConversationPins";
@@ -412,6 +414,7 @@ export default function Channels() {
     editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
   } = useConversationComposer(composerScope);
   const composerInputRef = useRef<HTMLInputElement>(null);
+  const [invalidGif, setInvalidGif] = useState<{ workspaceId: string; channelId: string } | null>(null);
   const mentionWorkspace = composerScope?.workspaceId;
   const mentionActor = composerScope?.userId;
   const mentionTargets = useMemo(() => {
@@ -734,21 +737,27 @@ export default function Channels() {
     });
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image' = 'file') => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image' = 'file', gifOnly = false) => {
     const files = Array.from(e.target.files || []);
     const channelId = activeChat?.id;
     const workspaceId = activeWorkspace?.id;
     e.target.value = "";
     if (!files.length || !channelId || !workspaceId) return;
+    if (gifOnly) setInvalidGif(null);
     if (files.length > 1 || attachments.length > 0) {
       toast.info("One attachment per message. Send or remove your current attachment first.");
       return;
     }
 
     try {
+      const gif = gifOnly ? await normalizeComposerGif(files[0]) : null;
+      if (gifOnly && !gif) {
+        setInvalidGif({ workspaceId, channelId });
+        return;
+      }
       toast.info(`Uploading ${files.length} file(s)...`);
       const newAttachments = [];
-      for (const file of files) {
+      for (const file of gif ? [gif] : files) {
         const filePath = messageAttachmentPath(workspaceId, channelId, uniqueFileName(file.name));
         const { path, url } = await uploadFile(filePath, file, { upsert: false });
         newAttachments.push({ name: file.name, type: type, url, path });
@@ -1183,6 +1192,8 @@ export default function Channels() {
                     </div>
                   )}
                   {sendError && <p role="alert" className="mb-2 text-sm text-destructive dark:text-destructive-foreground">{sendError}</p>}
+                  {invalidGif && invalidGif.workspaceId === composerScope?.workspaceId && invalidGif.channelId === composerScope?.conversationId &&
+                    <p role="alert" className="mb-2 text-sm text-destructive dark:text-destructive-foreground">Choose a valid .gif image.</p>}
                   <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                     {recordingState === 'idle' ? (
                       <Input 
@@ -1268,6 +1279,7 @@ export default function Channels() {
                                 ))}
                               </PopoverContent>
                             </Popover>
+                            <ComposerGif onSelect={event => void handleFileUpload(event, "image", true)} />
                             <ComposerMention key={composerScope?.conversationId} inputRef={composerInputRef} targets={mentionTargets} onChange={setNewMessage} />
                             
                             <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
