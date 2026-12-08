@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import PayrollTemplateLibrary from "@/components/payroll/PayrollTemplateLibrary";
 import type { PayrollTemplate } from "@/lib/payrollTemplates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -187,6 +187,26 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [profileSearch, setProfileSearch] = useState("");
   const [profilePage, setProfilePage] = useState(1);
   const [payrollTab, setPayrollTab] = useState(linkedSlipId ? "mine" : "profiles");
+  const profileHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusProfileHandoff = useRef(false);
+  const focusAfterRunDialog = useRef(false);
+  useEffect(() => {
+    if (payrollTab !== "profiles" || !focusProfileHandoff.current) return;
+    focusProfileHandoff.current = false;
+    // Wait for the previous tab panel and any dialog focus restoration to finish.
+    const focusFrame = requestAnimationFrame(() => profileHeadingRef.current?.focus());
+    return () => cancelAnimationFrame(focusFrame);
+  }, [payrollTab]);
+
+  const openEmployeePaySetup = () => {
+    focusAfterRunDialog.current = newRunOpen;
+    focusProfileHandoff.current = !newRunOpen;
+    setNewRunOpen(false);
+    setProfileSearch("");
+    setProfilePage(1);
+    setPayrollTab("profiles");
+  };
+
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const runHeadingRef = useRef<HTMLHeadingElement>(null);
   const runHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -680,6 +700,14 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
           {/* ── Pay Profiles ─────────────────────────────────────────── */}
           <TabsContent value="templates"><PayrollTemplateLibrary workspaceId={workspaceId} workspaceName={activeWorkspace?.name || "FlowSync"} members={teamMembers.filter(m => !m.inviteId && !profiles.some(p => p.user_id === m.id))} onAssign={(template, member) => { setSalaryTemplate(template); setProfileTarget({ member, profile: null }); }} /></TabsContent>
           <TabsContent value="profiles" className="space-y-4">
+            <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
+              <div className="min-w-0">
+                <h2 ref={profileHeadingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Employee pay setup</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Choose Set up next to an active teammate. If they’re not listed yet, invite them from Team Directory first.</p>
+              </div>
+              <Button asChild variant="outline" size="sm"><Link to="/settings?tab=team">Open Team Directory</Link></Button>
+            </Card>
+
             {teamMembers.length === 0 ? (
               <Card className="p-8 text-center text-muted-foreground">No team members in this workspace yet.</Card>
             ) : (
@@ -801,6 +829,11 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       <Banknote className="w-4 h-4 mr-2" /> {needsPaymentSync ? "Finish payment record" : "Mark all paid"}
                     </Button>
                   )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                  <p className="text-xs text-muted-foreground">The employee list was saved when this run was created. New or edited pay profiles apply only to future drafts.</p>
+                  <Button variant="outline" size="sm" onClick={openEmployeePaySetup} disabled={runBusy}>Set up employee pay</Button>
                 </div>
 
                 {draftReviewIssue && <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">{draftReviewIssue}</p>}
@@ -1077,13 +1110,30 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
 
       {/* New run */}
       <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto" onCloseAutoFocus={(event) => {
+          if (!focusAfterRunDialog.current) return;
+          focusAfterRunDialog.current = false;
+          event.preventDefault();
+          profileHeadingRef.current?.focus();
+        }}>
           <DialogHeader>
             <DialogTitle>New payroll run</DialogTitle>
             <DialogDescription>
               A draft is assembled from active pay profiles, approved unpaid leave and — when enabled — overtime.
             </DialogDescription>
           </DialogHeader>
+          <section aria-label="Add an employee" className="space-y-2 rounded-lg border border-border p-3">
+            <h3 className="text-sm font-semibold text-foreground">Need to add an employee?</h3>
+            <p className="text-xs text-muted-foreground">Set up pay for an active teammate, or invite someone new in Team Directory first. This won’t add them to an existing payroll run.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={openEmployeePaySetup} disabled={creatingRun}>Set up employee pay</Button>
+              {creatingRun ? (
+                <Button variant="ghost" size="sm" disabled>Open Team Directory</Button>
+              ) : (
+                <Button asChild variant="ghost" size="sm"><Link to="/settings?tab=team">Open Team Directory</Link></Button>
+              )}
+            </div>
+          </section>
           <div className="grid gap-4 py-2">
             {latestClosedRun && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
@@ -1154,10 +1204,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             {existingDraftPeriod ? <Button variant="outline" size="sm" onClick={() => {
               setNewRunOpen(false);
               openRun(existingDraftPeriod);
-            }}>Open existing run</Button> : draftIssue ? <Button variant="outline" size="sm" onClick={() => {
-              setNewRunOpen(false);
-              setPayrollTab("profiles");
-            }}>Open Pay Profiles</Button> : null}
+            }}>Open existing run</Button> : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewRunOpen(false)} disabled={creatingRun}>
