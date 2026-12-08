@@ -1,3 +1,5 @@
+import { demoEmployeeRole } from "./demoEmployee";
+
 export const workspaceRoles = ["Super Admin", "Owner", "Admin", "Manager", "Team Lead", "Member", "Client"] as const;
 export type WorkspaceRole = (typeof workspaceRoles)[number];
 export const leastPrivilegedWorkspaceRole: WorkspaceRole = "Client";
@@ -31,4 +33,24 @@ export function scopedWorkspaceRole(membership: VerifiedRole | null, workspaceId
 
 export function mayLoadPendingInvites(membership: VerifiedRole | null): boolean {
   return !!membership && ["Super Admin", "Owner", "Admin"].includes(membership.role);
+}
+
+/** Demo payroll retains suspended members' existing pay. Login suspension is not termination. */
+export function payrollRosterIds(rows: readonly Membership[], workspaceId: string, legacyDemo: boolean): Set<string> {
+  const seen = new Set<string>();
+  const eligible = new Set<string>();
+  for (const row of rows) {
+    if (row.workspace_id !== workspaceId || typeof row.user_id !== "string" || !row.user_id) continue;
+    if (seen.has(row.user_id)) {
+      eligible.delete(row.user_id);
+      continue;
+    }
+    seen.add(row.user_id);
+    const status = workspaceMembershipStatus(row.status, legacyDemo);
+    if ((status === "Active" || status === "Suspended")
+      && (workspaceRoles.some(role => role !== "Client" && row.role === role) || (legacyDemo && row.role === demoEmployeeRole))) {
+      eligible.add(row.user_id);
+    }
+  }
+  return eligible;
 }

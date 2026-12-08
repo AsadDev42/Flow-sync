@@ -5,7 +5,7 @@ import { backendMode, db as client, createPayrollDraft, finalisePayroll, saveDem
 import { listLocalProjectsWithMembers } from "./backend/localProjectMembers";
 import { isPagesDemo } from './appRouting';
 import { canPlanSopReview, isSopReviewDate, type SopReviewInput } from './sopReview';
-import { verifyWorkspaceRole } from './backend/workspaceMembership';
+import { payrollRosterIds, verifyWorkspaceRole } from './backend/workspaceMembership';
 import { resolveMentionedMembers } from './messageMentions';
 import { nextDueDate } from './recurrence';
 import { deleteFile as deleteStorageObject } from './storage';
@@ -1958,8 +1958,12 @@ export const db = {
         const workingDays = workingDaysInPeriod(periodStart, periodEnd);
         const periodLabel = period.label;
 
+        const { data: roster, error: rosterError } = await client.from('workspace_members')
+          .select('workspace_id, user_id, role, status').eq('workspace_id', workspaceId);
+        if (rosterError) throw rosterError;
+        const memberIds = payrollRosterIds(roster ?? [], workspaceId, backendMode === 'local');
         const profiles = (await db.payroll.profiles.list(workspaceId)).filter(p =>
-          p.status === 'active' && (!p.joining_date || p.joining_date <= periodEnd)
+          memberIds.has(p.user_id) && p.status === 'active' && (!p.joining_date || p.joining_date <= periodEnd)
             && (!p.effective_from || p.effective_from <= periodEnd)
         );
         checkPayrollRows(profiles);

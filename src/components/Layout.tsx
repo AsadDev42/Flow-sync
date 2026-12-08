@@ -277,7 +277,7 @@ export default function Layout() {
   const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
   const themeAction = `Switch to ${nextTheme} theme`;
 
-  const sections = getWorkspaceSections(userRole, backendMode === "local");
+  const sections = getWorkspaceSections(userRole, backendMode === "local", location.pathname === "/settings");
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
   const sectionIcons = { home: House, organize: CalendarDays, time: Timer, finance: Wallet, more: Grid3X3, settings: Settings };
 
@@ -427,7 +427,7 @@ export default function Layout() {
     const Icon = sectionIcons[id];
     const link = (
       <Link key={id} to={href} aria-label={title}
-        onClick={desktop && id === "finance" && desktopPanelCollapsed ? (event) => {
+        onClick={desktop && (id === "finance" || id === "settings") && desktopPanelCollapsed ? (event) => {
           if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) updatePanelPreference(false);
         } : undefined}
         aria-current={id === activeSection.id ? "location" : undefined}

@@ -1,9 +1,10 @@
 import {
-  BellDot, BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Palette, Shield, Users, Compass, FileText, Layers3, ChartPie, ReceiptText,
+  BellDot, BellRing, Bot, Calendar, CalendarOff, CheckSquare, CircleUserRound, Building2, Globe2, Palette, Shield, ShieldCheck, Users, Compass, FileText, Layers3, ChartPie, ReceiptText,
   Hash, ListTodo, MessageSquare, Settings, Timer, Video, Wallet, Zap, BarChart2,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "@/contexts/WorkspaceContext";
+import { permittedSettingsTab, settingsAccess } from "@/pages/settingsAccess";
 
 type Item = { title: string; href: string; icon: LucideIcon };
 type Group = { id: string; title: string; items: Item[] };
@@ -67,8 +68,20 @@ export function getWorkspaceNavigation(role: UserRole, demoFinance = false): Gro
 type SectionId = "home" | "organize" | "time" | "finance" | "more" | "settings";
 export type WorkspaceSection = { id: SectionId; title: string; href: string; items: Item[] };
 
+export const settingsSections = {
+  general: { title: "General", href: "/settings", icon: Settings },
+  workspace: { title: "Workspace", href: "/settings?tab=workspace", icon: Building2 },
+  team: { title: "Team Directory", href: "/settings?tab=team", icon: Users },
+  profile: { title: "My Profile", href: "/settings?tab=profile", icon: CircleUserRound },
+  appearance: { title: "Appearance", href: "/settings?tab=appearance", icon: Palette },
+  permissions: { title: "Roles & Permissions", href: "/settings?tab=permissions", icon: ShieldCheck },
+  integrations: { title: "Integrations", href: "/settings?tab=integrations", icon: Zap },
+  region: { title: "Language & Region", href: "/settings?tab=region", icon: Globe2 },
+  security: { title: "Security", href: "/settings?tab=security", icon: Shield },
+} satisfies Record<string, Item>;
+
 /** A distinct menu for each rail item, using only routes already available to the role. */
-export function getWorkspaceSections(role: UserRole, demoFinance = false): WorkspaceSection[] {
+export function getWorkspaceSections(role: UserRole, demoFinance = false, showClientSettings = false): WorkspaceSection[] {
   const groups = getWorkspaceNavigation(role, demoFinance);
   const group = (id: string) => groups.find((entry) => entry.id === id)?.items ?? [];
   const client = role === "Client";
@@ -88,13 +101,9 @@ export function getWorkspaceSections(role: UserRole, demoFinance = false): Works
     { id: "time", title: "Time", href: "/time-tracker", items: group("operations") },
     { id: "finance", title: "Finance", href: admin && demoFinance ? "/finance" : "/payroll", items: group("finance") },
     { id: "more", title: "More", href: "/integrations", items: group("settings").filter((item) => item.href === "/integrations") },
-    { id: "settings", title: "Settings", href: admin ? "/settings" : "/settings?tab=profile", items: client ? [] : [
-      ...(admin ? [{ ...items.settings, title: "General" }, { title: "Workspace", href: "/settings?tab=workspace", icon: Building2 }] : []),
-      { title: "Team Directory", href: "/settings?tab=team", icon: Users },
-      { title: "My Profile", href: "/settings?tab=profile", icon: CircleUserRound },
-      ...(admin ? [{ title: "Appearance", href: "/settings?tab=appearance", icon: Palette }] : []),
-      ...(owner ? [{ title: "Roles & Permissions", href: "/settings?tab=permissions", icon: Shield }] : []),
-    ] },
+    { id: "settings", title: "Settings", href: admin ? "/settings" : "/settings?tab=profile", items: client && !showClientSettings ? [] : Object.entries(settingsSections)
+      .filter(([tab]) => permittedSettingsTab(tab, settingsAccess(role)))
+      .map(([, item]) => item) },
   ];
   return sections.filter((section) => section.items.length > 0);
 }

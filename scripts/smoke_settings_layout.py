@@ -7,59 +7,40 @@ from urllib.parse import parse_qs
 
 from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
+from settings_nav_test import assert_settings_current, close_settings_nav_on_mobile, settings_nav, visit_settings_section
 
 
 def verify(browser, base, width):
     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "settings?tab=team")
-        nav = page.get_by_role("tablist", name="Settings sections")
-        tabs = nav.get_by_role("tab")
-        expect(tabs).to_have_count(9)
-        team = nav.get_by_role("tab", name="Team Directory", exact=True)
-        expect(team).to_have_attribute("aria-selected", "true")
+        nav = settings_nav(page)
+        expect(nav.get_by_role("link")).to_have_count(9)
+        expect(nav.get_by_role("link", name="Team Directory", exact=True)).to_have_attribute("aria-current", "page")
+        expect(page.locator("main").get_by_role("tablist", name="Settings sections")).to_have_count(0)
+        expect(page.locator("main").get_by_role("link", name="Roles & Permissions", exact=True)).to_have_count(0)
+        close_settings_nav_on_mobile(page)
         expect(page.get_by_role("heading", name="Team directory", level=1)).to_be_visible()
-        checks = nav.evaluate("""node => {
-            const bounds = node.getBoundingClientRect();
-            const tabs = Array.from(node.querySelectorAll('[role="tab"]'));
-            const heading = document.querySelector('h1').getBoundingClientRect();
-            return {
-                aligned: Math.abs(bounds.left - heading.left) < 2,
-                fits: bounds.left >= 0 && bounds.right <= innerWidth,
-                overflow: document.documentElement.scrollWidth > innerWidth,
-                clipped: tabs.some(t => t.scrollWidth > t.clientWidth || t.getBoundingClientRect().right > bounds.right),
-                rows: new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top))).size,
-            };
-        }""")
-        assert checks["aligned"] and checks["fits"] and not checks["overflow"] and not checks["clipped"], checks
-        if width >= 1280:
-            assert checks["rows"] == 9, checks
-            expect(nav).to_have_attribute("aria-orientation", "vertical")
-            panel = page.get_by_role("tabpanel")
-            assert panel.bounding_box()["x"] > nav.bounding_box()["x"] + nav.bounding_box()["width"], checks
-        else:
-            expect(nav).to_have_attribute("aria-orientation", "horizontal")
-
-        team.focus()
-        page.keyboard.press("ArrowDown" if width >= 1280 else "ArrowRight")
-        permissions = nav.get_by_role("tab", name="Roles & Permissions", exact=True)
-        expect(permissions).to_be_focused()
-        expect(permissions).to_have_attribute("aria-selected", "true")
+        visit_settings_section(page, "Roles & Permissions", keyboard=True)
         assert parse_qs(page.url.rsplit("?", 1)[-1]).get("tab") == ["permissions"]
+        expect(page.locator('[data-settings-panel="permissions"]')).to_be_visible()
         page.reload()
-        expect(permissions).to_have_attribute("aria-selected", "true")
-        general = nav.get_by_role("tab", name="General", exact=True)
-        general.click()
-        expect(general).to_have_attribute("aria-selected", "true")
+        assert_settings_current(page, "Roles & Permissions")
+        if width >= 1024:
+            page.get_by_role("button", name="Collapse workspace menu", exact=True).click()
+            page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Settings", exact=True).click()
+            expect(nav.get_by_role("link", name="General", exact=True)).to_be_visible()
+        visit_settings_section(page, "General")
         expect(page.get_by_text("Workspace Details", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Save Changes", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Delete Workspace", exact=True)).to_be_visible()
-        nav.get_by_role("tab", name="Integrations", exact=True).click()
+        visit_settings_section(page, "Integrations")
         expect(page.get_by_role("heading", name="Integrations Hub", exact=True)).to_be_visible()
         page.get_by_role("button", name="Open Integrations Hub", exact=True).click()
         expect(page).to_have_url(base + "integrations")
         expect(page.get_by_role("heading", name="Integrations", exact=True, level=1)).to_be_visible()
-        print(f"{width}px: {checks['rows']} aligned tab rows, no clipping, exact route/reload, keyboard and existing controls PASS")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        print(f"{width}px: one Settings menu, keyboard, active link/reload and regular controls PASS")
 
 
 if __name__ == "__main__":

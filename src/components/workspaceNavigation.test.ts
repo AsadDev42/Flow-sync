@@ -53,7 +53,7 @@ describe("contextual workspace areas", () => {
       ["time", ["Time Tracker", "Reports", "Leave"]],
       ["finance", ["Finance Overview", "Payroll", "Company Expenses"]],
       ["more", ["Integrations"]],
-      ["settings", ["General", "Workspace", "Team Directory", "My Profile", "Appearance", "Roles & Permissions"]],
+      ["settings", ["General", "Workspace", "Team Directory", "My Profile", "Appearance", "Roles & Permissions", "Integrations", "Language & Region", "Security"]],
     ]);
     for (const section of sections) {
       expect(section.items.some((item) => item.href === section.href)).toBe(true);
@@ -71,7 +71,7 @@ describe("contextual workspace areas", () => {
   it("keeps the bottom Settings shortcut scoped to the role", () => {
     const getSettings = (role: UserRole) => getWorkspaceSections(role).at(-1);
     expect(getSettings("Member")).toMatchObject({ id: "settings", href: "/settings?tab=profile" });
-    expect(getSettings("Member")?.items.map(item => item.href)).toEqual(["/settings?tab=team", "/settings?tab=profile"]);
+    expect(getSettings("Member")?.items.map(item => item.href)).toEqual(["/settings?tab=team", "/settings?tab=profile", "/settings?tab=integrations", "/settings?tab=region", "/settings?tab=security"]);
     expect(getSettings("Admin")?.items.some(item => item.href === "/settings?tab=permissions")).toBe(false);
     expect(getSettings("Owner")?.items.some(item => item.href === "/settings?tab=permissions")).toBe(true);
   });

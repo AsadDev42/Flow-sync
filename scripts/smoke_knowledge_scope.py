@@ -119,7 +119,7 @@ def check(page, base):
     page.goto(base + "settings?tab=team")
     page.reload()
     expect(page.get_by_role("button", name="Invite Member", exact=True)).to_be_disabled()
-    expect(page.get_by_role("tab", name="Roles & Permissions", exact=True)).to_have_count(0)
+    expect(page.get_by_role("navigation", name="Workspace pages").get_by_role("link", name="Roles & Permissions", exact=True)).to_have_count(0)
     expect(page.get_by_role("button", name="Manage Sarah Khan", exact=True)).to_have_count(0)
     page.evaluate("""() => {
       const key = 'flowsync_local_db_v1';

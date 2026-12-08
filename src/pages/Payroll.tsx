@@ -1,3 +1,4 @@
+import { payrollRosterIds } from "@/lib/backend/workspaceMembership";
 import { Link, useSearchParams } from "react-router-dom";
 import PayrollTemplateLibrary from "@/components/payroll/PayrollTemplateLibrary";
 import type { PayrollTemplate } from "@/lib/payrollTemplates";
@@ -161,7 +162,7 @@ export default function Payroll() {
   return <PayrollWorkspace key={viewKey} {...workspace} />;
 }
 
-function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }: ReturnType<typeof useWorkspace>) {
+function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers: directoryMembers }: ReturnType<typeof useWorkspace>) {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedSlipId = searchParams.get("slip");
   const reduceMotion = useReducedMotion();
@@ -262,6 +263,12 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [recoveryAmount, setRecoveryAmount] = useState("");
   const [cancelAdvanceTarget, setCancelAdvanceTarget] = useState<Advance | null>(null);
 
+  const teamMembers = useMemo(() => {
+    const ids = payrollRosterIds(directoryMembers.filter(member => !member.inviteId)
+      .map(member => ({ ...member, user_id: member.id, workspace_id: workspaceId })), workspaceId ?? "", isDemo);
+    return directoryMembers.filter(member => !member.inviteId && ids.has(member.id));
+  }, [directoryMembers, isDemo, workspaceId]);
+  const memberIds = useMemo(() => new Set(teamMembers.map(member => member.id)), [teamMembers]);
   const profileByUser = useMemo(() => new Map(profiles.map((p) => [p.user_id, p])), [profiles]);
   const matchingProfiles = useMemo(() => {
     const query = profileSearch.trim().toLocaleLowerCase();
@@ -358,7 +365,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   }, [workspaceId, selectedRun, fetchRunDetail]);
 
   const draftPeriod = monthPeriod(runYear, runMonth);
-  const eligibleProfiles = profiles.filter(profile => profile.status === "active" &&
+  const eligibleProfiles = profiles.filter(profile => memberIds.has(profile.user_id) && profile.status === "active" &&
     (!profile.joining_date || profile.joining_date <= draftPeriod.end) &&
     (!profile.effective_from || profile.effective_from <= draftPeriod.end));
   const existingDraftPeriod = runs.find(run => run.period_start === draftPeriod.start);
@@ -736,7 +743,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
               <div className="min-w-0">
                 <h2 ref={profileHeadingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Employee pay setup</h2>
-                <p className="mt-1 text-sm text-muted-foreground">Choose Set up next to an active teammate. If they’re not listed yet, invite them from Team Directory first.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Choose Set up next to an active teammate. {isDemo ? "For someone new, use Add employee in Team Directory. No login is needed for payroll." : "For someone new, start in Team Directory."}</p>
               </div>
               <Button asChild variant="outline" size="sm"><Link to="/settings?tab=team">Open Team Directory</Link></Button>
             </Card>

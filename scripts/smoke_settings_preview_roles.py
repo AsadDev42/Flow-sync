@@ -3,6 +3,7 @@ import argparse
 from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
+from settings_nav_test import assert_settings_current, close_settings_nav_on_mobile, settings_nav
 from playwright.sync_api import expect, sync_playwright
 from smoke_account_tools import open_account_tool
 from smoke_workflows import Handler
@@ -57,7 +58,7 @@ def exercise(browser, base, width):
             if role != "Client":
                 team_link.click()
                 expect(page).to_have_url(base + "settings?tab=team")
-                expect(page.get_by_role("tab", name="Team Directory", exact=True)).to_have_attribute("aria-selected", "true")
+                assert_settings_current(page, "Team Directory")
                 expect(page.get_by_role("textbox", name="Find a team member")).to_be_visible()
                 team_link = workspace_navigation("Settings").get_by_role("link", name="Team Directory", exact=True)
                 expect(team_link).to_have_attribute("aria-current", "page")
@@ -68,26 +69,28 @@ def exercise(browser, base, width):
             page.goto(base + "settings?tab=permissions")
             expect(page.get_by_text("Checking workspace permissions…")).to_be_hidden()
             if role in OWNER_ROLES:
-                expect(page.get_by_role("tab", name="Roles & Permissions")).to_have_attribute("aria-selected", "true")
+                assert_settings_current(page, "Roles & Permissions")
                 expect(page.get_by_role("region", name="Role permissions matrix")).to_be_visible()
             else:
                 expect(page).to_have_url(base + "settings?tab=profile")
-                expect(page.get_by_role("tab", name="My Profile")).to_have_attribute("aria-selected", "true")
-                expect(page.get_by_role("tab", name="Roles & Permissions")).to_have_count(0)
+                assert_settings_current(page, "My Profile")
+                expect(settings_nav(page).get_by_role("link", name="Roles & Permissions", exact=True)).to_have_count(0)
+                close_settings_nav_on_mobile(page)
             for route, name in (("general", "General"), ("workspace", "Workspace"), ("appearance", "Appearance")):
                 page.goto(base + "settings?tab=" + route)
                 expect(page.get_by_text("Checking workspace permissions…")).to_be_hidden()
-                tab = page.get_by_role("tab", name=name, exact=True)
+                link = settings_nav(page).get_by_role("link", name=name, exact=True)
                 if role in ADMIN_ROLES:
-                    expect(tab).to_have_attribute("aria-selected", "true")
+                    expect(link).to_have_attribute("aria-current", "page")
                 else:
                     expect(page).to_have_url(base + "settings?tab=profile")
-                    expect(tab).to_have_count(0)
+                    expect(link).to_have_count(0)
+                close_settings_nav_on_mobile(page)
             page.reload()
-            expect(page.get_by_role("tab", name="Appearance" if role in ADMIN_ROLES else "My Profile")).to_have_attribute("aria-selected", "true")
+            assert_settings_current(page, "Appearance" if role in ADMIN_ROLES else "My Profile")
             page.goto(base + "settings?tab=team")
             expect(page.get_by_role("textbox", name="Find a team member")).to_be_visible()
-            expect(page.get_by_role("tabpanel")).to_be_visible()
+            expect(page.locator("[data-settings-panel]")).to_be_visible()
             invite = page.get_by_role("button", name="Invite Member", exact=True)
             if role in ADMIN_ROLES:
                 expect(invite).to_be_enabled()

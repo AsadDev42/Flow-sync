@@ -46,7 +46,17 @@ def exercise(browser, base, width):
         page.reload()
         for name in people:
             expect(page.get_by_text(name, exact=True)).to_be_visible()
+        page.get_by_role("button", name="Invite Member", exact=True).click()
+        invite = page.get_by_role("dialog", name="Invite Team Member", exact=True)
+        invite.get_by_label("Full Name").fill("QA Pending Invite")
+        invite.get_by_label("Email Address").fill("qa-payroll-pending@example.test")
+        invite.get_by_role("button", name="Create Invite Link", exact=True).click()
+        page.get_by_role("dialog", name="Invite link ready", exact=True).get_by_role("button", name="Done").click()
+        expect(page.get_by_text("QA Pending Invite", exact=True)).to_be_visible()
+
         open_demo(page, base, "payroll")
+        expect(page.get_by_role("button", name="Set up", exact=True).first).to_be_visible()
+        expect(page.get_by_text("QA Pending Invite", exact=True)).to_have_count(0)
         for idx, name in enumerate(people):
             page.get_by_role("textbox", name="Find an employee", exact=True).fill(name)
             page.get_by_role("button", name="Set up", exact=True).click()
@@ -90,6 +100,37 @@ def exercise(browser, base, width):
         expect(payroll_summary).to_contain_text("PKR")
         expect(payroll_summary).to_contain_text(re.compile(r"225[,٬]000(?:\.00)?"))
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        open_demo(page, base, "settings?tab=team")
+        # A payroll-only record can't currently be offboarded in the UI. Simulate
+        # an existing offboarding in this private fixture, leaving pay rows intact.
+        page.evaluate("""name => {
+            const key = 'flowsync_local_db_v1';
+            const data = JSON.parse(localStorage.getItem(key));
+            const row = data.workspace_members.find(member => member.profiles?.name === name);
+            if (!row || !data.pay_profiles.some(profile => profile.user_id === row.user_id)) {
+                throw new Error('Expected an existing member with a pay profile');
+            }
+            data.workspace_members = data.workspace_members.filter(member => member !== row);
+            localStorage.setItem(key, JSON.stringify(data));
+        }""", two)
+        page.reload()
+        expect(page.get_by_text(two, exact=True)).to_have_count(0)
+        open_demo(page, base, "payroll")
+        page.get_by_role("tab", name="Payroll Runs", exact=True).click()
+        page.get_by_role("button", name="December 2026", exact=False).first.click()
+        expect(second.get_by_text("Not yet paid", exact=True)).to_be_visible()
+        page.get_by_role("button", name="All runs", exact=False).click()
+        page.get_by_role("button", name="New payroll run", exact=True).click()
+        draft.get_by_label("Year", exact=True).click()
+        page.get_by_role("option", name="2027", exact=True).click()
+        draft.get_by_label("Month", exact=True).click()
+        page.get_by_role("option", name="January", exact=True).click()
+        expect(draft.get_by_text("1 eligible employee · PKR", exact=True)).to_be_visible()
+        draft.get_by_role("button", name="Create draft run", exact=True).click()
+        expect(page.get_by_role("heading", name="January 2027", exact=True)).to_be_visible()
+        expect(page.get_by_text(one, exact=True)).to_be_visible()
+        expect(page.get_by_text(two, exact=True)).to_have_count(0)
+        print(f"{width}px: pending invite and removed employee excluded; historical run unchanged", flush=True)
         print(f"{width}px: workspace → add two employees → pay profiles → finalise → one paid/one unpaid → reload/payslip → Finance PASS", flush=True)
 
 

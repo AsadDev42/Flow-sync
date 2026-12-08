@@ -27,7 +27,7 @@ def verify(browser, base):
             ("Finance", "finance", ["Finance Overview", "Payroll", "Company Expenses"]),
             ("More", "integrations", ["Integrations"]),
             ("Settings", "settings", ["General", "Workspace", "Team Directory", "My Profile",
-                                      "Appearance", "Roles & Permissions"]),
+                                      "Appearance", "Roles & Permissions", "Integrations", "Language & Region", "Security"]),
         )
 
         def verify_menu(areas, pages, title, path, labels):

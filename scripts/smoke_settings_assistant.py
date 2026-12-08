@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 
+from settings_nav_test import visit_settings_section
 from playwright.sync_api import expect, sync_playwright
 
 from smoke_workflows import Handler
@@ -14,9 +15,9 @@ def settings(page, base):
     expect(page.get_by_text("Custom workspace addresses aren’t available.", exact=False)).to_be_visible()
     expect(page.get_by_text("OneHivePro.com/", exact=True)).to_have_count(0)
     expect(page.get_by_role("button", name="Upload Logo", exact=True)).to_be_enabled()
-    page.get_by_role("tab", name="Workspace", exact=True).click()
+    visit_settings_section(page, "Workspace")
     expect(page.get_by_role("switch", name="Custom login page unavailable")).to_be_disabled()
-    page.get_by_role("tab", name="Team Directory", exact=True).click()
+    visit_settings_section(page, "Team Directory")
     invite_btn = page.get_by_role("button", name="Invite Member", exact=True)
     invite_btn.click()
     invite = page.get_by_role("dialog", name="Invite Team Member", exact=True)
@@ -80,9 +81,9 @@ def settings(page, base):
     expect(page.get_by_text("No members match this search.", exact=True)).to_be_visible()
     page.reload()
     expect(page.get_by_role("button", name="Manage QA Team Member Edited", exact=True)).to_have_count(0)
-    page.get_by_role("tab", name="Roles & Permissions", exact=True).click()
+    visit_settings_section(page, "Roles & Permissions")
     expect(page.get_by_text("These preferences do not enforce server access.", exact=False)).to_be_visible()
-    page.get_by_role("tab", name="Security", exact=True).click()
+    visit_settings_section(page, "Security")
     expect(page.get_by_role("button", name="Set up 2FA", exact=True)).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 

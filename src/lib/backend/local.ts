@@ -26,7 +26,7 @@ import { resolveMentionedMembers } from "../messageMentions";
 import { parseProjectStarterTasks } from "../projectStarter";
 import { taskAccess } from "../taskAccess";
 import { parseTaskEstimate, validateTaskDates } from "../taskPlanning";
-import { verifyWorkspaceRole } from "./workspaceMembership";
+import { payrollRosterIds, verifyWorkspaceRole } from "./workspaceMembership";
 import { canAddDemoEmployee, demoEmployeeRole, normalizeDemoEmployeeName } from "./demoEmployee";
 import { canSaveWorkspaceGeneral, workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
 
@@ -149,6 +149,10 @@ function saveDb(tables: Record<string, Row[]>) {
 export function createLocalPayrollDraft(run: PayrollRow, items: PayrollRow[]) {
   checkPayrollRows(items);
   const tables = loadDb();
+  const currentEmployees = payrollRosterIds(tables.workspace_members ?? [], run.workspace_id, true);
+  if (items.some(item => item.workspace_id !== run.workspace_id || !currentEmployees.has(item.user_id))) {
+    throw new Error("The payroll roster changed. Reopen the payroll draft to refresh eligible employees.");
+  }
   const runs = (tables.payroll_runs ??= []);
   if (runs.some(r => r.workspace_id === run.workspace_id && r.period_start === run.period_start)) {
     throw new Error("A payroll run already exists for this period");

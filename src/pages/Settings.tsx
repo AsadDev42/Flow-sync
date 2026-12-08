@@ -1,17 +1,16 @@
 import { appUrl, isPagesDemo } from "@/lib/appRouting";
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { Link as RouterLink, useSearchParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, Settings2, CreditCard, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap, Building2, CircleUserRound, Globe2, Palette, Shield, ShieldCheck, UsersRound } from "lucide-react";
+import { MoreHorizontal, CreditCard, Link, Unlink, RefreshCw, Search, Plus, AlertTriangle, Zap } from "lucide-react";
 import { useWorkspace, type TeamMember, type Workspace } from "@/contexts/WorkspaceContext";
 import { db as repoDb } from "@/lib/db";
 import InviteStatusChip from "@/components/InviteStatusChip";
@@ -25,29 +24,11 @@ import { canAddDemoEmployee, demoEmployeeRole } from "@/lib/backend/demoEmployee
 import { verifyWorkspaceRole } from "@/lib/backend/workspaceMembership";
 import { permittedSettingsTab, settingsAccess } from "./settingsAccess";
 
-const SETTINGS_SECTIONS = [
-  { value: "general", label: "General", icon: Settings2 },
-  { value: "workspace", label: "Workspace", icon: Building2 },
-  { value: "profile", label: "My Profile", icon: CircleUserRound },
-  { value: "team", label: "Team Directory", icon: UsersRound },
-  { value: "permissions", label: "Roles & Permissions", icon: ShieldCheck },
-  { value: "integrations", label: "Integrations", icon: Link },
-  { value: "appearance", label: "Appearance", icon: Palette },
-  { value: "region", label: "Language & Region", icon: Globe2 },
-  { value: "security", label: "Security", icon: Shield },
-] as const;
-const SETTINGS_TABS: readonly string[] = SETTINGS_SECTIONS.map(({ value }) => value);
+import { settingsSections } from "@/components/workspaceNavigation";
 
-function useWideSettingsNav() {
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches);
-  useEffect(() => {
-    const query = window.matchMedia("(min-width: 1280px)");
-    const update = () => setWide(query.matches);
-    query.addEventListener("change", update);
-    update();
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return wide;
+function SettingsPanel({ active, id, children, className }: { active: string; id: keyof typeof settingsSections; children: ReactNode; className?: string }) {
+  if (active !== id) return null;
+  return <section aria-label={settingsSections[id].title} data-settings-panel={id} className={className}>{children}</section>;
 }
 
 export default function Settings() {
@@ -56,11 +37,9 @@ export default function Settings() {
 }
 
 function WorkspaceSettings() {
-  const wideNav = useWideSettingsNav();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") ?? "general";
-  const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
-  const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
+  const requestedTab = Object.prototype.hasOwnProperty.call(settingsSections, tab) ? tab : "general";
   const navigate = useNavigate();
   const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces, isPreviewingRole, userRole, refreshTeamMembers } = useWorkspace();
   const previewRole = isPreviewingRole ? userRole : undefined;
@@ -653,20 +632,8 @@ function WorkspaceSettings() {
         <p role="alert" className="text-sm text-muted-foreground">Couldn’t verify this workspace’s membership.</p>
         <Button variant="outline" size="sm" onClick={() => setDirectoryAttempt(value => value + 1)}>Retry</Button>
       </div>}
-      <Tabs value={activeTab} onValueChange={setActiveTab} orientation={wideNav ? "vertical" : "horizontal"}
-        className="grid w-full min-w-0 gap-4 xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-6">
-        <TabsList aria-label="Settings sections"
-          className="flex h-auto w-full flex-wrap justify-start gap-1 bg-card/70 p-1.5 xl:sticky xl:top-3 xl:flex-col xl:flex-nowrap xl:items-stretch xl:self-start">
-          {SETTINGS_SECTIONS.filter(({ value }) => permittedTab(value)).map(({ value, label, icon: Icon }) => (
-            <TabsTrigger key={value} value={value}
-              className="min-h-10 max-w-full gap-2 whitespace-normal text-left hover:bg-muted/40 xl:justify-start">
-              <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
-        {permittedTab("general") && <TabsContent value="general" className="space-y-5">
+      <div className="min-w-0">
+        {permittedTab("general") && <SettingsPanel active={activeTab} id="general" className="space-y-5">
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
             <Card className="min-w-0 space-y-5 p-4 sm:p-6">
               <div className="space-y-1">
@@ -765,9 +732,9 @@ function WorkspaceSettings() {
               Delete Workspace
             </Button>
           </Card>
-        </TabsContent>}
+        </SettingsPanel>}
 
-        {permittedTab("workspace") && <TabsContent value="workspace" className="space-y-4 sm:space-y-5">
+        {permittedTab("workspace") && <SettingsPanel active={activeTab} id="workspace" className="space-y-4 sm:space-y-5">
           <header className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Workspace Customization</h2>
             <p className="text-sm leading-relaxed text-muted-foreground">Personalize the name, logo, and colors used in this workspace.</p>
@@ -874,9 +841,9 @@ function WorkspaceSettings() {
               <Button type="button" onClick={() => void handleSaveSettings("workspace")} disabled={savingSettings || !localName.trim()} className="w-full sm:ml-auto sm:w-auto">{savingSettings ? "Saving…" : "Save Changes"}</Button>
             </div>
           </div>
-        </TabsContent>}
+        </SettingsPanel>}
 
-        <TabsContent value="team" className="space-y-6">
+        <SettingsPanel active={activeTab} id="team" className="space-y-6">
           {directoryState === "ready" && (
           <Card className="min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-6">
@@ -1105,9 +1072,9 @@ function WorkspaceSettings() {
             </div>
             {filteredDirectory.length > memberLimit && <div className="border-t border-border/60 p-4 sm:px-6"><Button variant="outline" onClick={() => setMemberLimit((limit) => limit + 30)}>Show more members</Button></div>}
           </Card>)}
-        </TabsContent>
+        </SettingsPanel>
 
-        {permittedTab("permissions") && <TabsContent value="permissions" className="space-y-6">
+        {permittedTab("permissions") && <SettingsPanel active={activeTab} id="permissions" className="space-y-6">
           <Card className="min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-6">
               <div>
@@ -1182,9 +1149,9 @@ function WorkspaceSettings() {
               </table>
             </div>
           </Card>
-        </TabsContent>}
+        </SettingsPanel>}
 
-        <TabsContent value="profile" className="space-y-5">
+        <SettingsPanel active={activeTab} id="profile" className="space-y-5">
           <Card className="min-w-0 space-y-5 p-4 sm:p-6">
               <div className="space-y-1">
                 <h2 className="text-base font-semibold text-foreground">Profile Information</h2>
@@ -1346,9 +1313,9 @@ function WorkspaceSettings() {
             <p className="text-sm text-muted-foreground">Changes apply to your profile and notification preferences.</p>
             <Button type="button" onClick={handleSaveProfile} className="w-full sm:ml-auto sm:w-auto">Save Profile</Button>
           </div>
-        </TabsContent>
+        </SettingsPanel>
 
-        <TabsContent value="integrations" className="space-y-5">
+        <SettingsPanel active={activeTab} id="integrations" className="space-y-5">
           <Card className="min-w-0 space-y-5 p-4 sm:p-6">
             <div className="flex flex-wrap items-start gap-3">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -1375,8 +1342,8 @@ function WorkspaceSettings() {
               </Button>
             </div>
           </Card>
-        </TabsContent>
-        {permittedTab("appearance") && <TabsContent value="appearance" className="space-y-4 sm:space-y-5">
+        </SettingsPanel>
+        {permittedTab("appearance") && <SettingsPanel active={activeTab} id="appearance" className="space-y-4 sm:space-y-5">
           <header className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Appearance</h2>
             <p className="text-sm leading-relaxed text-muted-foreground">Customize the look and feel of your workspace. Select Save Appearance to apply your changes.</p>
@@ -1664,9 +1631,9 @@ function WorkspaceSettings() {
                 </DialogContent>
               </Dialog>
           </div>
-        </TabsContent>}
+        </SettingsPanel>}
         
-        <TabsContent value="region" className="space-y-5">
+        <SettingsPanel active={activeTab} id="region" className="space-y-5">
           <Card className="min-w-0 space-y-5 p-4 sm:p-6">
               <div className="space-y-1">
                 <h2 className="text-base font-semibold text-foreground">Language & Region</h2>
@@ -1737,9 +1704,9 @@ function WorkspaceSettings() {
             <p className="text-sm text-muted-foreground">Save your choices before leaving this section.</p>
             <Button type="button" onClick={handleSaveRegion} className="w-full sm:ml-auto sm:w-auto">Save Preferences</Button>
           </div>
-        </TabsContent>
+        </SettingsPanel>
         
-        <TabsContent value="security" className="space-y-5">
+        <SettingsPanel active={activeTab} id="security" className="space-y-5">
           <Card className="min-w-0 space-y-4 p-4 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="space-y-1">
@@ -1776,9 +1743,8 @@ function WorkspaceSettings() {
               <Button type="button" variant="outline" onClick={() => navigate("/")}>Leave demo</Button>
             </Card>
           </div>
-        </TabsContent>
-        </div>
-      </Tabs>
+        </SettingsPanel>
+      </div>
       
       <AlertDialog open={!!transferTarget} onOpenChange={open => { if (!open && !transferring) setTransferTarget(null); }}>
         <AlertDialogContent>
