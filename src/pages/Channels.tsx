@@ -169,13 +169,20 @@ export default function Channels() {
       return;
     }
     const linked = channels.find((channel) => channel.id === channelParam && channel.workspace_id === activeWorkspace?.id && !channel.is_archived);
-    if (!linked) return;
+    if (!linked) {
+      if (!loading && !dbError) {
+        setActiveChat(null);
+        setMessages([]);
+        setShowChannel(false);
+      }
+      return;
+    }
     if (linked.id !== activeChannelId.current) {
       setMessages([]);
       setActiveChat(linked);
     }
     setShowChannel(true);
-  }, [channels, channelParam, activeWorkspace?.id]);
+  }, [channels, channelParam, activeWorkspace?.id, loading, dbError]);
 
   useEffect(() => {
     if (!channelParam || !messageParam) return;
@@ -307,14 +314,20 @@ export default function Channels() {
     }
   };
 
+  const clearSelectedChannel = () => {
+    activeChannelId.current = undefined;
+    setActiveChat(null);
+    setMessages([]);
+    setShowChannel(false);
+    setParams({}, { replace: true });
+  };
+
   const handleDeleteChannel = async (channelId: string) => {
     try {
       const { error } = await client.from('channels').delete().eq('id', channelId);
       if (error) throw error;
       setChannels(prev => prev.filter(c => c.id !== channelId));
-      if (activeChat?.id === channelId) {
-        setActiveChat(channels.find(c => c.id !== channelId && !c.is_archived) || null);
-      }
+      if (activeChannelId.current === channelId) clearSelectedChannel();
       setChannelToDelete(null);
       toast.success("Channel deleted");
     } catch (error: any) {
@@ -331,13 +344,8 @@ export default function Channels() {
         .single();
       if (error) throw error;
       setChannels(prev => prev.map(c => c.id === channelId ? { ...c, ...data } : c));
-      if (!isArchived && activeChat?.id === channelId) {
-        const next = channels.find(c => c.id !== channelId && !c.is_archived);
-        setActiveChat(next || null);
-      } else if (activeChat?.id === channelId) {
-        setActiveChat({ ...activeChat, ...data });
-      }
-      toast.success(isArchived ? "Channel unarchived" : "Channel archived");
+      if (!isArchived && activeChannelId.current === channelId) clearSelectedChannel();
+      toast.success(isArchived ? "Channel restored" : "Channel archived. You can restore it from Archived.");
     } catch (error: any) {
       toast.error("Failed to archive channel: " + error.message);
     }
@@ -706,7 +714,7 @@ export default function Channels() {
         return <span key={i} className="text-primary font-semibold bg-primary/10 px-1 rounded">{part}</span>;
       }
       if (part.match(/^https?:\/\/[^\s]+/)) {
-        return <a key={i} href={part} target="_blank" rel="noreferrer" className="text-primary hover:underline">{part}</a>;
+        return <a key={i} href={part} target="_blank" rel="noreferrer" className="fs-link hover:underline">{part}</a>;
       }
       return part;
     });
@@ -858,6 +866,9 @@ export default function Channels() {
     </DropdownMenu>
   );
 
+  const missingChannel = Boolean(channelParam && !loading && !dbError &&
+    !channels.some(channel => channel.id === channelParam && channel.workspace_id === activeWorkspace?.id && !channel.is_archived));
+
   return (
     <div className="chat-layout flex h-full min-h-[430px] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/50 bg-card" data-chat-view={showChannel && activeChat ? "conversation" : "list"}>
       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(event) => handleFileUpload(event, "file")} />
@@ -869,6 +880,10 @@ export default function Channels() {
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input placeholder="Search channels..." aria-label="Find a channel" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9 bg-background border-input dark:border-border/50 h-9 text-sm text-foreground rounded-xl" />
             </div>
+            {missingChannel && <div className="space-y-1 rounded-lg border border-border bg-card p-2 text-sm">
+              <p role="status">This channel isn’t available in this workspace.</p>
+              <Button type="button" variant="ghost" size="sm" onClick={clearSelectedChannel}>Back to channel list</Button>
+            </div>}
             <ChatFocus unreadOnly={unreadOnly} onFilter={(value) => { setUnreadOnly(value); setChannelLimit(40); }} unread={channels.filter(isUnreadChannel).length} later={later} openMessage={openSaved} />
           </div>
 
@@ -998,7 +1013,7 @@ export default function Channels() {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <DropdownMenu>
+                  <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" aria-label="Channel options" className="text-muted-foreground hover:text-primary rounded-xl"><MoreHorizontal className="h-4 w-4" /></Button>
                     </DropdownMenuTrigger>
@@ -1382,7 +1397,7 @@ export default function Channels() {
         <AlertDialogContent className="rounded-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Channel</AlertDialogTitle>
-            <AlertDialogDescription>Are you sure you want to delete #{channelToDelete?.name}? All messages will be lost. This action cannot be undone.</AlertDialogDescription>
+            <AlertDialogDescription>Delete #{channelToDelete?.name} from this workspace? This can’t be undone here.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -1413,7 +1428,7 @@ export default function Channels() {
             <div className="min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere]">
               {message.content && <p className="whitespace-pre-wrap">{renderMessageContent(message.content)}</p>}
               {message.attachments.map((file: any, index: number) => (
-                <ResolvedAnchor key={index} value={file.path ?? file.url} className="block text-primary underline">{file.name}</ResolvedAnchor>
+                <ResolvedAnchor key={index} value={file.path ?? file.url} className="block fs-link underline">{file.name}</ResolvedAnchor>
               ))}
             </div>
           )}

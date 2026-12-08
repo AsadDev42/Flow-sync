@@ -74,12 +74,10 @@ describe("Phase 4k — billing pure helpers", () => {
     expect(periodEndFor("2026-12-15T00:00:00.000Z", "monthly")).toBe("2027-01-15T00:00:00.000Z");
   });
 
-  it("periodEndFor month-end edge follows native Date overflow (no clamping)", () => {
-    // Jan 31 + 1 month: Feb 2026 has 28 days, so Date semantics overflow
-    // to Mar 3 — the implementation honestly does NOT clamp to Feb 28.
-    expect(periodEndFor("2026-01-31T00:00:00.000Z", "monthly").slice(0, 10)).toBe("2026-03-03");
-    // Leap year: Feb 2024 has 29 days → overflow lands on Mar 2.
-    expect(periodEndFor("2024-01-31T00:00:00.000Z", "monthly").slice(0, 10)).toBe("2024-03-02");
+  it("periodEndFor clamps shorter months and leap days without changing the time", () => {
+    expect(periodEndFor("2026-01-31T23:59:00.000Z", "monthly")).toBe("2026-02-28T23:59:00.000Z");
+    expect(periodEndFor("2024-01-31T11:35:00.000Z", "monthly")).toBe("2024-02-29T11:35:00.000Z");
+    expect(periodEndFor("2024-02-29T09:30:00.000Z", "annual")).toBe("2025-02-28T09:30:00.000Z");
   });
 
   it("usageAgainstLimit: limited, unlimited (percent null) and exceeded cases", () => {

@@ -63,7 +63,6 @@ export const Verified: Story = {
       name: "GitHub",
       status: "verified",
       config: {
-        access_token: "ghp_1234567890abcdef",
         verification: {
           status: "verified",
           checked_at: "2026-12-05T14:30:00.000Z",

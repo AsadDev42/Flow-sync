@@ -1112,7 +1112,7 @@ export default function Projects() {
                       <span className="text-muted-foreground">Progress</span>
                       <span className="font-medium text-foreground">{detailProgress.percent}%</span>
                     </div>
-                    <Progress value={detailProgress.percent} className="h-2" />
+                    <Progress aria-label={`${detailProject.name} progress`} value={detailProgress.percent} className="h-2" />
                     <p className="mt-2 text-xs text-muted-foreground">
                       {detailProgress.done} of {detailProgress.total} tasks done
                       {!detailLoading && !taskLoadError && taskCounts.overdue > 0 && <span className="ml-2 font-medium text-destructive">· {taskCounts.overdue} overdue</span>}

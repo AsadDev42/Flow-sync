@@ -29,7 +29,7 @@ def exercise(browser, base, widths=(320, 768, 1024, 1440)):
             page = context.new_page()
             page.goto(base + "time-tracker")
             nav_trigger = page.get_by_role("button", name="Open workspace navigation", exact=True)
-            search = page.get_by_role("button", name="Quick find", exact=True)
+            search = page.get_by_role("button", name="Search workspace", exact=True)
             toolbar = page.locator(".workspace-content-toolbar")
             account = page.get_by_role("button", name="Account menu", exact=True)
             assert right(bounds(account)) <= right(bounds(toolbar))

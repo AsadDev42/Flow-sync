@@ -10,9 +10,10 @@ type ProjectTask = {
   workspace_id: string; project_id: string; is_archived?: boolean;
 };
 
-export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked }: {
+export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked, editable }: {
   taskId: string; workspaceId: string; projectId: string;
   reportBlocked: (taskId: string, blocked: boolean) => void;
+  editable: boolean;
 }) {
   const storageKey = dependencyStorageKey(workspaceId, projectId);
   const selectId = useId();
@@ -66,7 +67,7 @@ export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked
     setEdges(next);
   };
   const add = () => {
-    if (!selection) return;
+    if (!editable || !selection) return;
     setError("");
     try {
       const current = parseTaskDependencies(localStorage.getItem(storageKey));
@@ -80,6 +81,7 @@ export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked
     }
   };
   const remove = (target: TaskDependency) => {
+    if (!editable) return;
     setError("");
     try {
       const current = parseTaskDependencies(localStorage.getItem(storageKey));
@@ -98,7 +100,7 @@ export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked
           <Link className="min-w-0 flex-1 break-words text-sm text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             to={`/tasks?${params}`}>{other.title}</Link>
           {mode === "waiting" && <span className="shrink-0 text-xs text-muted-foreground">{taskStage(other.status) === "Done" ? "Done" : "Open"}</span>}
-          <Button size="sm" variant="ghost" type="button" onClick={() => remove(edge)} aria-label={`Remove ${mode} link to ${other.title}`}>Remove</Button>
+          {editable && <Button size="sm" variant="ghost" type="button" onClick={() => remove(edge)} aria-label={`Remove ${mode} link to ${other.title}`}>Remove</Button>}
         </li>;
       })}
     </ul>
@@ -114,7 +116,7 @@ export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked
       <div className="space-y-1"><h4 className="text-xs font-medium">Waiting on</h4>{renderList(waiting, "waiting")}</div>
       <div className="space-y-1"><h4 className="text-xs font-medium">Blocking</h4>{renderList(blocking, "blocking")}</div>
       {blocked && <p role="status" className="text-sm font-medium text-destructive">Finish the open dependencies before moving this task forward.</p>}
-      <div className="space-y-2">
+      {editable && <><div className="space-y-2">
         <label className="block text-xs font-medium" htmlFor={`${selectId}-direction`}>Dependency direction</label>
         <select id={`${selectId}-direction`} value={direction}
           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
@@ -130,7 +132,7 @@ export function TaskDependencies({ taskId, workspaceId, projectId, reportBlocked
         </select>
       </div>
       <Button variant="outline" size="sm" type="button" onClick={add} disabled={!selection}>Add dependency</Button>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}</>}
     </>}
   </section>;
 }

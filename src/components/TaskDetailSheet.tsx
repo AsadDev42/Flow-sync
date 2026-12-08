@@ -7,7 +7,7 @@ import { TaskRelated } from "@/components/TaskRelated";
 import { TaskCustomFields } from "@/components/TaskCustomFields";
 import { TaskSteps } from "@/components/TaskSteps";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-import { taskAccess } from "@/lib/taskAccess";
+import { canDeleteTaskComment, taskAccess } from "@/lib/taskAccess";
 import { TaskDependencies } from "@/components/TaskDependencies";
 import { backendMode } from "@/lib/backend";
 import { TaskMessageSource } from "@/components/TaskMessageSource";
@@ -30,6 +30,7 @@ const DEBOUNCE_MS = 500;
 interface TaskDetailSheetProps {
   task: any | null;
   onClose: () => void;
+  restoreFocus?: (taskId: string) => void;
   onUpdate: (updatedTask: any) => void;
   onDelete: (task: any) => void;
   onDuplicate?: (task: any) => void;
@@ -50,6 +51,7 @@ function memberName(m: any): string {
 export function TaskDetailSheet({
   task,
   onClose,
+  restoreFocus,
   onUpdate,
   onDelete,
   onDuplicate,
@@ -59,6 +61,7 @@ export function TaskDetailSheet({
   userProfile,
 }: TaskDetailSheetProps) {
   const { userRole, rolePermissions } = useWorkspace();
+  const access = taskAccess(userRole, rolePermissions[userRole]);
   const [comments, setComments] = useState<any[]>([]);
   const [activities, setActivities] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
@@ -66,6 +69,8 @@ export function TaskDetailSheet({
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [mobilePane, setMobilePane] = useState<"details" | "activity">("details");
   const [changingStage, setChangingStage] = useState(false);
+  const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
+  const [taskMenuOpen, setTaskMenuOpen] = useState(false);
   const stageBusy = useRef(false);
   const [dependencyBlock, setDependencyBlock] = useState<{ id: string; blocked: boolean } | null>(null);
   const reportBlocked = useCallback((id: string, blocked: boolean) => {
@@ -78,11 +83,18 @@ export function TaskDetailSheet({
   // last committed value and the real error is toasted.
   const [localTask, setLocalTask] = useState<any>(null);
   const committedRef = useRef<any>(null);
-  const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const pendingTextSaves = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; run: () => Promise<boolean> }>>({});
+  const inFlightTextSaves = useRef(new Set<Promise<boolean>>());
+  const closingSheet = useRef(false);
+  const [savingBeforeClose, setSavingBeforeClose] = useState(false);
   const taskIdRef = useRef<string | null>(null);
 
   const workspaceId: string | undefined =
     task?.workspace_id || localTask?.workspace_id || activeWorkspace?.id;
+  const editScope = task?.id && userProfile?.id && workspaceId && workspaceId === activeWorkspace?.id && access.edit && !task.is_archived
+    ? JSON.stringify([workspaceId, task.id, userProfile.id, userRole]) : null;
+  const currentEditScope = useRef(editScope);
+  currentEditScope.current = editScope;
 
   useEffect(() => {
     if (task?.id && task.id !== taskIdRef.current) {
@@ -111,10 +123,10 @@ export function TaskDetailSheet({
 
   useEffect(() => {
     return () => {
-      Object.values(debounceTimers.current).forEach(clearTimeout);
-      debounceTimers.current = {};
+      Object.values(pendingTextSaves.current).forEach(({ timer }) => clearTimeout(timer));
+      pendingTextSaves.current = {};
     };
-  }, []);
+  }, [editScope]);
 
   const loadDetails = useCallback(async (taskId: string) => {
     const results = await Promise.allSettled([
@@ -136,6 +148,7 @@ export function TaskDetailSheet({
   useEffect(() => {
     if (task?.id) {
       setMobilePane("details");
+      setTaskMenuOpen(false);
       setNewComment("");
       setComments([]);
       setAttachments([]);
@@ -145,6 +158,12 @@ export function TaskDetailSheet({
   }, [task?.id, loadDetails]);
 
   if (!task || !localTask || task.id !== localTask.id) return null;
+  const inWorkspace = Boolean(userProfile?.id && workspaceId && workspaceId === activeWorkspace?.id);
+  const canEditTask = inWorkspace && access.edit && !localTask.is_archived;
+  const canDuplicateTask = inWorkspace && access.create && !!onDuplicate;
+  const canArchiveTask = canEditTask && !!onArchive;
+  const canDeleteTask = inWorkspace && access.remove;
+  const canUseTaskAI = canEditTask && (userRole === "Owner" || userRole === "Super Admin" || !!rolePermissions[userRole]?.["Access AI Assistant"]);
   let assigneeOptions = workspaceMembers;
   if (backendMode === "local" && task.parent_task_id) {
     assigneeOptions = [];
@@ -173,6 +192,7 @@ export function TaskDetailSheet({
 
   /** Immediate save for picker/select fields, with revert + real error toast. */
   const saveFieldNow = async (field: string, value: any, activityAction?: string) => {
+    if (!canEditTask) return false;
     const taskId = task.id.toString();
     const previous = committedRef.current ? { ...committedRef.current } : { ...localTask };
     const next = { ...localTask, [field]: value };
@@ -200,33 +220,62 @@ export function TaskDetailSheet({
     }
   };
 
-  /** Debounced (~500ms) save for text fields, with revert + real error toast. */
+  /** Flush queued text edits when the user explicitly closes the sheet. */
   const saveFieldDebounced = (field: string, value: any, activityAction?: string) => {
+    if (!canEditTask || !editScope || closingSheet.current) return;
     const next = { ...localTask, [field]: value };
     setLocalTask(next);
     onUpdate(next);
-    if (debounceTimers.current[field]) clearTimeout(debounceTimers.current[field]);
-    debounceTimers.current[field] = setTimeout(async () => {
+    const previousPending = pendingTextSaves.current[field];
+    if (previousPending) clearTimeout(previousPending.timer);
+    const stillCurrent = () => currentEditScope.current === editScope && taskIdRef.current === task.id;
+    const persist = async () => {
+      if (!stillCurrent()) return false;
       const previous = committedRef.current ? { ...committedRef.current } : { ...task };
       try {
         const saved: any = await db.tasks.update(task.id.toString(), { [field]: value });
-        const committed = {
-          ...(committedRef.current || {}),
-          ...(saved && typeof saved === "object" ? saved : {}),
-          [field]: value,
-        };
-        committedRef.current = committed;
+        if (!stillCurrent()) return false;
+        committedRef.current = { ...(committedRef.current || {}), ...(saved && typeof saved === "object" ? saved : {}), [field]: value };
         if (activityAction) {
           logActivity(activityAction, { [field]: value });
           refreshActivity();
         }
+        return true;
       } catch (err: any) {
+        if (!stillCurrent()) return false;
         committedRef.current = previous;
-        setLocalTask((prev: any) => (prev ? { ...prev, [field]: previous[field] } : previous));
+        setLocalTask((current: any) => current ? { ...current, [field]: previous[field] } : previous);
         onUpdate({ ...next, [field]: previous[field] });
         toast.error(err?.message || `Failed to update ${field}`);
+        return false;
       }
-    }, DEBOUNCE_MS);
+    };
+    const run = () => {
+      const queued = pendingTextSaves.current[field];
+      if (queued?.run !== run) return Promise.resolve(true);
+      clearTimeout(queued.timer);
+      delete pendingTextSaves.current[field];
+      const write = persist().finally(() => inFlightTextSaves.current.delete(write));
+      inFlightTextSaves.current.add(write);
+      return write;
+    };
+    pendingTextSaves.current[field] = { timer: setTimeout(() => void run(), DEBOUNCE_MS), run };
+  };
+
+  const closeSheet = async () => {
+    if (stageBusy.current || closingSheet.current) return;
+    const pending = Object.values(pendingTextSaves.current);
+    if (pending.length || inFlightTextSaves.current.size) {
+      closingSheet.current = true;
+      setSavingBeforeClose(true);
+      const writes = new Set([...inFlightTextSaves.current, ...pending.map(({ run }) => run())]);
+      const saved = await Promise.all(writes);
+      closingSheet.current = false;
+      setSavingBeforeClose(false);
+      if (saved.some((ok) => !ok) || taskIdRef.current !== task.id) return;
+    }
+    taskIdRef.current = null;
+    onClose();
   };
 
   const stage = taskStage(localTask.status);
@@ -239,6 +288,7 @@ export function TaskDetailSheet({
   };
 
   const moveStage = async (next: string) => {
+    if (!canEditTask) return;
     if (hasDependencyBlock && movesForward(next)) {
       toast.error("Finish open dependencies before moving this task forward.");
       return;
@@ -289,6 +339,8 @@ export function TaskDetailSheet({
   };
 
   const handleDeleteComment = async (id: string) => {
+    const comment = comments.find((entry) => entry.id === id);
+    if (!inWorkspace || !comment || !canDeleteTaskComment(comment, userProfile.id, access.moderateComments)) return;
     const previous = comments;
     setComments((prev) => prev.filter((c) => c.id !== id));
     try {
@@ -304,7 +356,7 @@ export function TaskDetailSheet({
   const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (e.target) e.target.value = "";
-    if (!file || !task) return;
+    if (!file || !task || !canEditTask) return;
 
     setUploadingAttachment(true);
     try {
@@ -353,6 +405,7 @@ export function TaskDetailSheet({
   };
 
   const handleDeleteAttachment = async (att: any) => {
+    if (!canEditTask) return;
     const previous = attachments;
     setAttachments((prev) => prev.filter((a) => a.id !== att.id));
     try {
@@ -376,15 +429,18 @@ export function TaskDetailSheet({
     "w-full bg-background border border-border rounded-md h-8 px-2 text-foreground focus:outline-none focus:border-primary";
 
   return (
-    <Sheet open={!!task} onOpenChange={(open) => {
-      if (!open && !stageBusy.current) {
-        taskIdRef.current = null;
-        onClose();
-      }
-    }}>
-      <SheetContent className="w-full max-w-none sm:w-[95vw] sm:max-w-4xl border-l border-border bg-background p-0 h-dvh overflow-y-auto md:overflow-clip">
+    <Sheet open={!!task} onOpenChange={(open) => { if (!open) void closeSheet(); }}>
+      <SheetContent ref={setSheetHost} onEscapeKeyDown={(event) => {
+        if (taskMenuOpen) {
+          event.preventDefault();
+          setTaskMenuOpen(false);
+        }
+      }} onCloseAutoFocus={restoreFocus ? (event) => {
+        event.preventDefault();
+        restoreFocus(task.id);
+      } : undefined} className="w-full max-w-none sm:w-[95vw] sm:max-w-4xl border-l border-border bg-background p-0 h-dvh overflow-y-auto md:overflow-clip">
         <SheetTitle className="sr-only">{localTask.title || "Task details"}</SheetTitle>
-        <SheetDescription className="sr-only">Edit the task, move it through review, or view its activity.</SheetDescription>
+        <SheetDescription className="sr-only">{canEditTask ? "Edit the task, move it through review, or view its activity." : "View task details and activity."}</SheetDescription>
         {/* On desktop, scroll each column rather than the sheet or a nested subsection.
             This keeps the composer pinned and the entire task reachable on short screens. */}
         <div className="flex min-h-full flex-col md:h-full md:min-h-0 md:flex-row">
@@ -402,29 +458,29 @@ export function TaskDetailSheet({
                       </Link>
                     </Button>
                   )}
-                  <DropdownMenu modal={false}>
+                  {(canDuplicateTask || canArchiveTask || canDeleteTask) && <DropdownMenu modal={false} open={taskMenuOpen} onOpenChange={setTaskMenuOpen}>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Task options">
                         <MoreHorizontal className="w-4 h-4 text-muted-foreground" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {onDuplicate && (
+                    <DropdownMenuContent align="end" portalContainer={sheetHost}>
+                      {canDuplicateTask && onDuplicate && (
                         <DropdownMenuItem onClick={() => onDuplicate(localTask)}>
                           <Copy className="w-4 h-4 mr-2" /> Duplicate
                         </DropdownMenuItem>
                       )}
-                      {onArchive && (
+                      {canArchiveTask && onArchive && (
                         <DropdownMenuItem onClick={() => onArchive(localTask)}>
                           <Archive className="w-4 h-4 mr-2" /> Archive
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => onDelete(localTask)}>
+                      {canDeleteTask && (canDuplicateTask || canArchiveTask) && <DropdownMenuSeparator />}
+                      {canDeleteTask && <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => onDelete(localTask)}>
                         <Trash className="w-4 h-4 mr-2" /> Delete
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>}
                     </DropdownMenuContent>
-                  </DropdownMenu>
+                  </DropdownMenu>}
                 </div>
               </div>
 
@@ -433,27 +489,29 @@ export function TaskDetailSheet({
                 value={localTask.title || ""}
                 onChange={(e) => saveFieldDebounced("title", e.target.value, "Updated title")}
                 className="w-full bg-transparent text-2xl font-bold text-foreground border-none outline-none focus:ring-0 p-0 mb-4"
-                aria-label="Task title"
+                aria-label="Task title" readOnly={!canEditTask || savingBeforeClose}
               />
+              {savingBeforeClose && <p role="status" className="pb-3 text-xs text-muted-foreground">Saving task changes…</p>}
 
               <section className="mb-4 rounded-xl border border-border bg-muted/35 p-3" aria-label="Task workflow">
                 <ol className="grid grid-cols-4 gap-1.5" aria-label="Workflow stages">
                   {TASK_STAGES.map((item) => <li key={item} aria-current={stage === item ? "step" : undefined}
                     className={`rounded-md px-1 py-2 text-center text-xs ${stage === item ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground"}`}>{item}</li>)}
                 </ol>
-                {guide && <p className="mt-2 text-xs text-muted-foreground">{guide.hint}</p>}
-                <div className="mt-3 flex flex-wrap gap-2">
+                {canEditTask && guide && <p className="mt-2 text-xs text-muted-foreground">{guide.hint}</p>}
+                {!canEditTask && <p className="mt-2 text-xs text-muted-foreground">{localTask.is_archived ? "This task is archived." : "You can view this task, but your role cannot edit it."}</p>}
+                {canEditTask && <div className="mt-3 flex flex-wrap gap-2">
                   {guide && <Button size="sm" className="min-h-10 rounded-full" disabled={changingStage || (hasDependencyBlock && movesForward(guide.next))} onClick={() => void moveStage(guide.next)}>
                     {changingStage ? "Saving…" : guide.action}<ArrowRight aria-hidden className="ml-1 h-4 w-4" />
                   </Button>}
                   {stage === "In Review" && <Button variant="outline" size="sm" className="min-h-10 rounded-full" disabled={changingStage} onClick={() => void moveStage("In Progress")}>Send back</Button>}
-                </div>
+                </div>}
               </section>
 
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div className="space-y-1">
                   <label htmlFor="task-detail-status" className="text-muted-foreground text-xs font-medium">Status</label>
-                  <select id="task-detail-status" className={selectClass} disabled={changingStage}
+                  <select id="task-detail-status" className={selectClass} disabled={!canEditTask || changingStage}
                     value={stage || localTask.status} onChange={(e) => void moveStage(e.target.value)}>
                     {!stage && <option value={localTask.status}>{localTask.status}</option>}
                     {TASK_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -461,7 +519,7 @@ export function TaskDetailSheet({
                 </div>
                 <div className="space-y-1">
                   <label htmlFor="task-detail-priority" className="text-muted-foreground text-xs font-medium">Priority</label>
-                  <select id="task-detail-priority"
+                  <select id="task-detail-priority" disabled={!canEditTask}
                     className={selectClass}
                     value={localTask.priority || "Medium"}
                     onChange={(e) => saveFieldNow("priority", e.target.value, "Updated priority")}
@@ -473,7 +531,7 @@ export function TaskDetailSheet({
                 </div>
                 <div className="space-y-1">
                   <label htmlFor="task-detail-assignee" className="text-muted-foreground text-xs font-medium">Assignee</label>
-                  <select id="task-detail-assignee"
+                  <select id="task-detail-assignee" disabled={!canEditTask}
                     className={`${selectClass} text-xs`}
                     value={localTask.assignee_id || ""}
                     onChange={(e) => saveFieldNow("assignee_id", e.target.value || null, "Updated assignee")}
@@ -489,7 +547,7 @@ export function TaskDetailSheet({
                 <div className="space-y-1">
                   <label htmlFor="task-detail-due" className="text-muted-foreground text-xs font-medium">Due Date</label>
                   <input id="task-detail-due"
-                    type="date"
+                    type="date" readOnly={!canEditTask}
                     value={localTask.due_date ? new Date(localTask.due_date).toISOString().split("T")[0] : ""}
                     onChange={(e) => saveFieldNow("due_date", e.target.value || null, "Updated due date")}
                     className="flex h-8 w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
@@ -503,7 +561,7 @@ export function TaskDetailSheet({
                   target={{ workspaceId, projectId: task.project_id, taskId: task.id }}
                   startDate={localTask.planned_start_date}
                   estimateMinutes={localTask.estimate_minutes}
-                  editable={!!userProfile?.id && !localTask.is_archived && taskAccess(userRole, rolePermissions[userRole]).edit}
+                  editable={canEditTask}
                   onSaved={(patch) => {
                     committedRef.current = { ...committedRef.current, ...patch };
                     const next = { ...localTask, ...patch };
@@ -536,22 +594,22 @@ export function TaskDetailSheet({
               {backendMode === "local" && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
                 <TaskDependencies key={JSON.stringify([workspaceId, task.project_id, task.id])}
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
-                  reportBlocked={reportBlocked} />
+                  reportBlocked={reportBlocked} editable={canEditTask} />
               )}
               {backendMode === "local" && userRole !== "Client" && !!userProfile?.id && workspaceId === activeWorkspace?.id && workspaceId && task.project_id && (
                 <TaskRelated key={JSON.stringify([workspaceId, task.project_id, task.id, userProfile.id, userRole])}
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id} userId={userProfile.id}
-                  viewAll={taskAccess(userRole, rolePermissions[userRole]).viewAll}
-                  editable={taskAccess(userRole, rolePermissions[userRole]).edit} />
+                  viewAll={access.viewAll}
+                  editable={canEditTask} />
               )}
               <div className="space-y-3">
                 <h3 className="text-sm font-medium text-foreground flex items-center justify-between">
                   <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 text-muted-foreground" /> Description</span>
-                  <DropdownMenu>
+                  {canUseTaskAI && <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="sm" className="h-6 text-xs text-primary hover:text-primary hover:bg-primary/10 px-2"><Sparkles className="w-3 h-3 mr-1" /> AI</Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent align="end" portalContainer={sheetHost}>
                       <DropdownMenuItem onClick={async () => {
                         try {
                           toast.info("Generating description...");
@@ -571,9 +629,10 @@ export function TaskDetailSheet({
                         } catch (e: any) { toast.error(e?.message || "AI generation failed"); }
                       }}><Pencil className="w-4 h-4 mr-2" /> Improve</DropdownMenuItem>
                     </DropdownMenuContent>
-                  </DropdownMenu>
+                  </DropdownMenu>}
                 </h3>
                 <Textarea
+                  aria-label="Task description" readOnly={!canEditTask || savingBeforeClose}
                   value={localTask.description || ""}
                   onChange={(e) => saveFieldDebounced("description", e.target.value, "Updated description")}
                   placeholder="Add a more detailed description..."
@@ -586,8 +645,8 @@ export function TaskDetailSheet({
                 taskId={task.id}
                 taskTitle={localTask.title || task.title}
                 workspaceId={workspaceId}
-                editable={!!userProfile?.id && workspaceId === activeWorkspace?.id && taskAccess(userRole, rolePermissions[userRole]).edit}
-                allowAI={userRole === "Owner" || userRole === "Super Admin" || !!rolePermissions[userRole]?.["Access AI Assistant"]}
+                editable={canEditTask}
+                allowAI={canUseTaskAI}
                 onActivity={(action) => { logActivity(action); void refreshActivity(); }}
               />
 
@@ -595,13 +654,13 @@ export function TaskDetailSheet({
                 <TaskChildTasks key={JSON.stringify([workspaceId, task.project_id, task.id, userRole])}
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
                   isChild={!!task.parent_task_id}
-                  editable={!!userProfile?.id && taskAccess(userRole, rolePermissions[userRole]).create} />
+                  editable={inWorkspace && access.create && !localTask.is_archived} />
               )}
 
               {workspaceId && workspaceId === activeWorkspace?.id && task.project_id && (
                 <TaskCustomFields
                   workspaceId={workspaceId} projectId={task.project_id} taskId={task.id}
-                  role={userRole} canEditTask={taskAccess(userRole, rolePermissions[userRole]).edit}
+                  role={userRole} canEditTask={canEditTask}
                 />
               )}
 
@@ -616,14 +675,14 @@ export function TaskDetailSheet({
                         <button type="button" aria-label={`Download ${att.file_name}`} onClick={() => void handleDownloadAttachment(att)} className="text-sm text-primary hover:underline truncate mr-2">
                           {att.file_name}
                         </button>
-                        <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive shrink-0" onClick={() => handleDeleteAttachment(att)}>
+                        {canEditTask && <Button variant="ghost" size="icon" aria-label={`Delete attachment ${att.file_name}`} className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-destructive shrink-0" onClick={() => handleDeleteAttachment(att)}>
                           <Trash className="w-3 h-3" />
-                        </Button>
+                        </Button>}
                       </div>
                     ))}
                   </div>
                 )}
-                <label className="border-2 border-dashed border-border rounded-xl p-4 flex flex-col items-center justify-center text-center hover:bg-muted/50 transition-colors cursor-pointer group">
+                {canEditTask && <label className="border-2 border-dashed border-border rounded-xl p-4 flex flex-col items-center justify-center text-center hover:bg-muted/50 transition-colors cursor-pointer group">
                   <input type="file" className="hidden" onChange={handleUploadAttachment} disabled={uploadingAttachment} />
                   {uploadingAttachment ? (
                     <p className="text-sm text-muted-foreground">Uploading...</p>
@@ -633,7 +692,8 @@ export function TaskDetailSheet({
                       <p className="text-sm text-muted-foreground group-hover:text-foreground">Choose a file to attach</p>
                     </>
                   )}
-                </label>
+                </label>}
+                {!canEditTask && attachments.length === 0 && <p className="text-sm text-muted-foreground">No attachments.</p>}
               </div>
             </div>
           </section>
@@ -662,8 +722,8 @@ export function TaskDetailSheet({
                           <span className="text-sm font-medium text-foreground">{item.profiles?.name || "User"}</span>
                           <span className="text-xs text-muted-foreground">{item.created_at ? new Date(item.created_at).toLocaleDateString() : ""}</span>
                         </div>
-                        {!isActivity && (
-                          <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive" onClick={() => handleDeleteComment(item.id)}>
+                        {!isActivity && inWorkspace && canDeleteTaskComment(item, userProfile.id, access.moderateComments) && (
+                          <Button variant="ghost" size="icon" aria-label="Delete comment" className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-destructive" onClick={() => handleDeleteComment(item.id)}>
                             <Trash className="w-3 h-3" />
                           </Button>
                         )}

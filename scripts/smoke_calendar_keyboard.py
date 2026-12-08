@@ -15,16 +15,20 @@ class Handler(SimpleHTTPRequestHandler):
 
 def run(page, base, width):
     expect.set_options(timeout=15000)
-    today = datetime.now()
+    today = datetime.fromisoformat(page.evaluate("new Date().toISOString()"))
     name = "Keyboard-only meeting"
     page.goto(base + "calendar")
     expect(page.get_by_role("heading", name="Calendar", exact=True)).to_be_visible()
     page.get_by_role("button", name="Create", exact=True).press("Enter")
     new = page.get_by_role("dialog", name="Create New Event")
-    new.get_by_placeholder("e.g. Weekly Sync").fill(name)
+    for label in ("Type", "Status", "Project (Optional)", "Channel (Optional)", "Duration", "Participants", "Reminder", "Repeat"):
+        expect(new.get_by_role("combobox", name=label, exact=True)).to_have_count(1)
+    for label in ("Title", "Description", "Meeting Link"):
+        expect(new.get_by_role("textbox", name=label, exact=True)).to_be_visible()
+    new.get_by_role("textbox", name="Title", exact=True).fill(name)
     new.get_by_label("Date", exact=True).fill(today.strftime("%Y-%m-%d"))
     new.get_by_label("Time", exact=True).fill("14:35")
-    participant_select = new.get_by_role("combobox").filter(has_text="Add participant...")
+    participant_select = new.get_by_role("combobox", name="Participants", exact=True)
     expect(participant_select).to_be_visible()
     participant_select.press("Enter")
     option = page.get_by_role("option").first
@@ -60,6 +64,7 @@ def run(page, base, width):
         expect(dialog).to_contain_text("14:35")
         dialog.press("Escape")
         expect(dialog).to_have_count(0)
+        expect(target).to_be_focused()
     views.press("Enter")
     page.get_by_role("option", name="Month View").click()
     date_name = f"Open {today:%A, %B} {today.day}, {today.year}"
@@ -70,7 +75,14 @@ def run(page, base, width):
     # Verify pointer navigation remains available through an event card too.
     page.get_by_role("button", name=name, exact=True).click()
     expect(page.get_by_role("dialog", name=name)).to_be_visible()
-    print(f"{width}px: Calendar Month, Week, Day, Agenda, date, participant removal and event-card controls PASS", flush=True)
+    event_id = page.evaluate("""name => JSON.parse(localStorage.getItem('flowsync_local_db_v1')).calendar_events
+        .find(event => event.title === name).id""", name)
+    page.goto(base + "calendar?event=" + event_id)
+    detail = page.get_by_role("dialog", name=name, exact=True)
+    expect(detail).to_be_visible()
+    detail.press("Escape")
+    expect(page.get_by_role("combobox", name="Calendar view", exact=True)).to_be_focused()
+    print(f"{width}px: Calendar named dialog fields, Month/Week/Day/Agenda focus return and deep-link fallback PASS", flush=True)
 
 
 a = argparse.ArgumentParser(description=__doc__)

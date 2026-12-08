@@ -184,19 +184,17 @@ export function computeInvoiceAmount(
 }
 
 /**
- * End of the period that starts at startISO: +1 calendar month for the
- * monthly cycle, +1 calendar year for annual. Uses native Date semantics —
- * e.g. Jan 31 + 1 month overflows to Mar 3 in a non-leap year (Feb has no
- * 31st); callers should not expect clamping.
+ * Advance the demo period by one calendar month/year in UTC, retaining the
+ * time of day and clamping to the last date when the target month is shorter.
  */
 export function periodEndFor(startISO: string, cycle: BillingCycle): string {
-  const start = new Date(startISO);
-  if (cycle === 'annual') {
-    start.setFullYear(start.getFullYear() + 1);
-  } else {
-    start.setMonth(start.getMonth() + 1);
-  }
-  return start.toISOString();
+  const end = new Date(startISO);
+  const startDay = end.getUTCDate();
+  end.setUTCMonth(end.getUTCMonth() + (cycle === "annual" ? 12 : 1), 1);
+  const monthEnd = new Date(end);
+  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
+  end.setUTCDate(Math.min(startDay, monthEnd.getUTCDate()));
+  return end.toISOString();
 }
 
 // ── Usage ───────────────────────────────────────────────────────────────────

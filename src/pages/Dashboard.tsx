@@ -3,6 +3,7 @@ import { isProjectVisible } from "@/lib/projectVisibility";
 import RoleHome from "@/components/dashboard/RoleHome";
 import StartHereGuide from "@/components/dashboard/StartHereGuide";
 import WorkspaceTaskSummary from "@/components/dashboard/WorkspaceTaskSummary";
+import { taskAccess } from "@/lib/taskAccess";
 import { isDoneTask, isOverdueTask } from "@/lib/taskStatus";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
@@ -178,7 +179,8 @@ export default function Dashboard() {
 function WorkspaceDashboard() {
   const navigate = useNavigate();
   const reducedMotion = useReducedMotion();
-  const { activeWorkspace, userProfile, userRole } = useWorkspace();
+  const { activeWorkspace, userProfile, userRole, rolePermissions } = useWorkspace();
+  const taskPermissions = taskAccess(userRole, rolePermissions[userRole]);
   const [layout, setLayout] = useState<WidgetConfig[]>([]);
   const [isEditMode, setIsEditMode] = useState(false);
   const [data, setData] = useState({
@@ -239,7 +241,7 @@ function WorkspaceDashboard() {
       setLoading(true);
       try {
         const [projects, activity, files, messages, team, tasks, reminders, workspaceTasks, leaveAll, meetingsData, timeEntries] = await Promise.all([
-          readDashboardRows(client.from('projects').select('*, project_members(user_id)').eq('workspace_id', workspaceId)),
+          db.projects.list(workspaceId).catch(() => null),
           readDashboardRows(client.from('activity_logs').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(10)),
           readDashboardRows(client.from('files').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(5)),
           userRole === 'Client' ? [] : loadMyRecentMessages(workspaceId),
@@ -403,7 +405,7 @@ function WorkspaceDashboard() {
       case 'kpis': return <KPIWidget data={data.kpis} />;
       case 'ai': return activeWorkspace?.id && userProfile?.id ? <WorkspaceTaskSummary workspaceId={activeWorkspace.id} userId={userProfile.id} /> : null;
       case 'action_center': return <ActionCenterWidget projects={data.projects} available={data.known.projects} />;
-      case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
+      case 'my_work': return <MyWorkWidget tasks={data.tasks} navigate={navigate} canComplete={taskPermissions.edit} setTasks={(t: any) => setData(p => ({...p, tasks: typeof t === 'function' ? t(p.tasks) : t}))} />;
       case 'schedule': return <ScheduleWidget meetings={data.meetings} navigate={navigate} />;
       case 'project_health': return <ProjectHealthWidget projects={data.projects} tasks={data.known.workspaceTasks ? data.capacityTasks : null} projectsAvailable={data.known.projects} />;
       case 'team_capacity': return <TeamCapacityWidget team={data.team} tasks={data.capacityTasks} available={data.known.workspaceTasks && data.known.team} />;
@@ -629,10 +631,11 @@ function ActionCenterWidget({ projects, available }: { projects: any[], availabl
   );
 }
 
-function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any[], navigate: any, setTasks: any }) {
+function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks, canComplete }: { tasks: any[], navigate: any, setTasks: any, canComplete: boolean }) {
   const tasks = assignedTasks.filter((task) => !task.is_archived && !isDoneTask(task));
   const handleComplete = async (e: React.MouseEvent, task: any) => {
     e.stopPropagation();
+    if (!canComplete) return;
     try {
       await db.tasks.update(task.id, { status: 'Done' });
       setTasks((prev: any[]) => prev.filter(t => t.id !== task.id));
@@ -653,7 +656,7 @@ function MyWorkWidget({ tasks: assignedTasks, navigate, setTasks }: { tasks: any
           {tasks.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">No open tasks assigned to you.</div> : tasks.slice(0, 10).map((task) => (
             <div key={task.id} className="p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors flex items-center justify-between group">
               <div className="flex min-w-0 w-full items-start gap-3">
-                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0 rounded-md border-border text-muted-foreground hover:text-primary hover:border-primary" aria-label={`Complete ${task.title}`} onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>
+                {canComplete && <Button variant="outline" size="icon" className="h-9 w-9 shrink-0 rounded-md border-border text-muted-foreground hover:text-primary hover:border-primary" aria-label={`Complete ${task.title}`} onClick={(e) => handleComplete(e, task)}><Check className="w-4 h-4" /></Button>}
                 <Link to={widgetRecord("/tasks", { scope: "mine", task: task.id })} className={`min-w-0 flex-1 rounded-md py-1.5 ${widgetLinkFocus}`}>
                   <h4 className="font-medium text-sm text-foreground hover:text-primary break-words transition-colors">{task.title}</h4>
                   <div className="flex items-center gap-2 mt-1">

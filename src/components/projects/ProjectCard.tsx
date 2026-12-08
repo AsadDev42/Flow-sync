@@ -193,7 +193,7 @@ export default function ProjectCard({
               <span className="text-muted-foreground">Progress</span>
               <span className="font-medium text-foreground">{progress.percent}%</span>
             </div>
-            <Progress value={progress.percent} className="h-2" />
+            <Progress aria-label={`${project.name} progress`} value={progress.percent} className="h-2" />
             <p className="mt-2 text-xs text-muted-foreground">
               {progress.done} of {progress.total} tasks done
             </p>
