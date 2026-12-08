@@ -73,7 +73,7 @@ def verify(page, base, width):
         expect(page.get_by_role("heading", name="Notifications", exact=True)).to_be_visible()
         if mobile:
             expect(page.get_by_role("dialog", name="Workspace navigation")).not_to_be_visible()
-        pay = open_area("More").get_by_role("link", name="Payroll" if role == "Admin" else "My payslips", exact=True)
+        pay = open_area("Finance").get_by_role("link", name="Payroll" if role == "Admin" else "My payslips", exact=True)
         pay.click()
         expect(page.get_by_role("heading", name="Payroll", exact=True)).to_be_visible()
         if role != "Admin":
@@ -83,7 +83,7 @@ def verify(page, base, width):
 
     if not mobile:
         page.reload()
-        expect(page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="More", exact=True)).to_have_attribute("aria-current", "location")
+        expect(page.get_by_role("navigation", name="Workspace areas").get_by_role("link", name="Finance", exact=True)).to_have_attribute("aria-current", "location")
     assert not issues, issues
 
 

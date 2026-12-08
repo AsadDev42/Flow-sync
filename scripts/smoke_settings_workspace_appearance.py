@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 
+from settings_nav_test import visit_settings_section
 from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
 
@@ -12,8 +13,7 @@ def verify(browser, base, width):
     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "settings?tab=workspace")
-        nav = page.get_by_role("tablist", name="Settings sections")
-        panel = page.get_by_role("tabpanel")
+        panel = page.locator("[data-settings-panel]")
         expect(panel.get_by_role("heading", name="Workspace Customization", exact=True)).to_be_visible()
         expect(panel.get_by_role("textbox", name="Workspace Name", exact=True)).to_be_visible()
         chooser_button = panel.get_by_role("button", name="Choose File", exact=True)
@@ -31,7 +31,7 @@ def verify(browser, base, width):
         expect(panel.get_by_role("button", name="Save Changes", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-        nav.get_by_role("tab", name="Appearance", exact=True).click()
+        visit_settings_section(page, "Appearance")
         expect(page).to_have_url(base + "settings?tab=appearance")
         for heading in ("Interface", "Theme Colors & Gradients", "Theme Presets", "Gradient Themes"):
             expect(panel.get_by_role("heading", name=heading, exact=True)).to_be_visible()

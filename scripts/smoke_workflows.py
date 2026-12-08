@@ -9,9 +9,9 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -30,15 +30,23 @@ def exercise(page, base, width, iteration, screenshots):
     page.goto(base + "dashboard")
     project_health = page.get_by_role("heading", name="Project Health", exact=True).locator("xpath=../..")
     exact_link = project_health.get_by_role("link").filter(has_text="Sample workflow project")
-    exact_link.click()
-    assert "?project=" in page.url
-    page.get_by_role("tab", name="Tasks", exact=True).click()
-    page.get_by_role("link", name="Open in Tasks", exact=True).click()
-    project_id = page.get_by_role("combobox", name="Filter by project").input_value()
+    href = urlparse(exact_link.get_attribute("href") or "")
+    target = urlparse(href.fragment) if href.fragment else href
+    project_id = parse_qs(target.query).get("project", [""])[0]
     assert project_id and project_id != "All"
+    exact_link.click()
+    expect(page).to_have_url(base + "projects?" + urlencode({"project": project_id}))
+    page.get_by_role("tab", name="Tasks", exact=True).click()
+    scoped_link = page.get_by_role("link", name="Open in Tasks", exact=True)
+    href = urlparse(scoped_link.get_attribute("href") or "")
+    target = urlparse(href.fragment) if href.fragment else href
+    assert target.path.endswith("/tasks") and parse_qs(target.query).get("project") == [project_id]
+    scoped_link.click()
+    # The options initially show All while the workspace's projects are loading.
+    expect(page.get_by_role("combobox", name="Filter by project")).to_have_value(project_id)
     page.get_by_role("button", name="New Task", exact=True).click()
     create = page.get_by_role("dialog", name="Create New Task")
-    assert create.locator("#task-project").input_value() == project_id
+    expect(create.locator("#task-project")).to_have_value(project_id)
     create.get_by_label("Task Title").fill("Prepare sample hand-off")
     create.get_by_role("button", name="Create Task", exact=True).click()
     page.get_by_role("button", name="Prepare sample hand-off", exact=True).click()

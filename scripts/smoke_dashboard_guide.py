@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 
+from settings_nav_test import assert_settings_current
 from playwright.sync_api import expect, sync_playwright
 from smoke_account_tools import open_account_tool
 
@@ -77,9 +78,9 @@ def exercise(browser, base, width, role):
         expect(page.get_by_role("heading", name="My Tasks", exact=True)).to_be_visible()
     elif role == "Admin":
         expect(page.get_by_role("heading", name="Team directory", exact=True)).to_be_visible()
-        expect(page.get_by_role("tab", name="Team Directory", exact=True)).to_have_attribute("aria-selected", "true")
+        assert_settings_current(page, "Team Directory")
     else:
-        expect(page.get_by_role("tab", name="Roles & Permissions", exact=True)).to_have_attribute("aria-selected", "true")
+        assert_settings_current(page, "Roles & Permissions")
 
     page.go_back()
     expect(region.get_by_role("link", name=label, exact=False)).to_be_visible()

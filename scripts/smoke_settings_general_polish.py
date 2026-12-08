@@ -12,7 +12,7 @@ def verify(browser, base, width, theme):
     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "settings")
-        general = page.get_by_role("tabpanel")
+        general = page.locator("[data-settings-panel]")
         workspace = general.get_by_role("heading", name="Workspace Details", exact=True)
         branding = general.get_by_role("heading", name="Branding", exact=True)
         danger = general.get_by_role("heading", name="Danger Zone", exact=True)

@@ -197,7 +197,14 @@ describe("Phase 4g — payroll pure logic (mirrors functions/src/payroll.ts)", (
 describe("Phase 4g — payroll repos (local backend)", () => {
   beforeEach(() => { localStorage.clear(); });
 
+  async function seedRoster(ws: string, users = [ME, OTHER]) {
+    await new LocalQueryBuilder("workspace_members").insert(users.map((user_id) => ({
+      workspace_id: ws, user_id, role: "Member", status: "Active",
+    })));
+  }
+
   async function seedProfileWithLeave(ws: string) {
+    await seedRoster(ws);
     const profile = await db.payroll.profiles.create({
       workspace_id: ws, user_id: ME, basic_salary: 88000, currency: "PKR",
       pay_schedule: "monthly", employment_type: "full-time", status: "active",
@@ -467,6 +474,7 @@ describe("Phase 4g — payroll repos (local backend)", () => {
 
   it("createDraft counts overtime from time entries only when enabled", async () => {
     const ws = uniq("ws_overtime");
+    await seedRoster(ws);
     const profile = await db.payroll.profiles.create({
       workspace_id: ws, user_id: ME, basic_salary: 88000, currency: "PKR", status: "active",
     });
@@ -497,6 +505,7 @@ describe("Phase 4g — payroll repos (local backend)", () => {
 
   it("markAllPaid pays every pending item and completes the run once; removeDraft deletes draft runs", async () => {
     const ws = uniq("ws_bulk");
+    await seedRoster(ws, [ME, OTHER, "usr_ali_03"]);
     await db.payroll.profiles.create({ workspace_id: ws, user_id: ME, basic_salary: 50000, currency: "PKR", status: "active" });
     await db.payroll.profiles.create({ workspace_id: ws, user_id: OTHER, basic_salary: 60000, currency: "PKR", status: "active" });
     await db.payroll.profiles.create({ workspace_id: ws, user_id: "usr_ali_03", basic_salary: 70000, currency: "PKR", status: "inactive" });

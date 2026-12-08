@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 
+from settings_nav_test import assert_settings_current, visit_settings_section
 from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
 
@@ -12,9 +13,8 @@ def verify(browser, base, width):
     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "settings?tab=profile")
-        tabs = page.get_by_role("tablist", name="Settings sections")
-        expect(tabs.get_by_role("tab", name="My Profile", exact=True)).to_have_attribute("aria-selected", "true")
-        panel = page.get_by_role("tabpanel")
+        assert_settings_current(page, "My Profile")
+        panel = page.locator("[data-settings-panel]")
         editor = panel.get_by_role("textbox", name="Job Title", exact=True)
         title = f"Fictional layout role at {width}"
         editor.fill(title)
@@ -42,13 +42,7 @@ def verify(browser, base, width):
         page.reload()
         expect(language).to_have_text("English UK")
 
-        region = tabs.get_by_role("tab", name="Language & Region", exact=True)
-        region.focus()
-        if tabs.get_attribute("aria-orientation") == "vertical":
-            page.keyboard.press("ArrowDown")
-        else:
-            page.keyboard.press("ArrowRight")
-        expect(tabs.get_by_role("tab", name="Security", exact=True)).to_have_attribute("aria-selected", "true")
+        visit_settings_section(page, "Security", keyboard=True)
         assert page.url.endswith("?tab=security"), page.url
         expect(panel.get_by_label("Current Password", exact=True)).to_be_disabled()
         expect(panel.get_by_label("New Password", exact=True)).to_be_disabled()

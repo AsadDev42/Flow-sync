@@ -12,7 +12,7 @@ def verify(browser, base, width):
     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as context:
         page = context.new_page()
         page.goto(base + "settings?tab=team")
-        panel = page.get_by_role("tabpanel")
+        panel = page.locator("[data-settings-panel]")
         expect(panel.get_by_role("heading", name="Members", exact=True)).to_be_visible()
         search = panel.get_by_role("textbox", name="Find a team member")
         role = panel.get_by_role("combobox", name="Filter team by role")

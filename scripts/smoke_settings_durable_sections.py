@@ -4,6 +4,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 
+from settings_nav_test import visit_settings_section
 from playwright.sync_api import expect, sync_playwright
 from smoke_workflows import Handler
 
@@ -14,8 +15,7 @@ def verify(browser, base, width):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(base + "settings?tab=workspace")
-        settings = page.get_by_role("tablist", name="Settings sections")
-        panel = page.get_by_role("tabpanel")
+        panel = page.locator("[data-settings-panel]")
         name = panel.get_by_role("textbox", name="Workspace Name")
         save = panel.get_by_role("button", name="Save Changes", exact=True)
         expect(name).to_be_visible()
@@ -32,7 +32,7 @@ def verify(browser, base, width):
         expect(green).to_have_attribute("aria-pressed", "true")
 
         name.fill("Do not save this draft via Appearance")
-        settings.get_by_role("tab", name="Appearance", exact=True).click()
+        visit_settings_section(page, "Appearance")
         appearance_save = panel.get_by_role("button", name="Save Appearance", exact=True)
         density = panel.get_by_role("combobox", name="Density Options")
         density.click()
@@ -76,7 +76,7 @@ def verify(browser, base, width):
         page.reload()
         expect(density).to_have_text("Compact")
         expect(start).to_have_value("#4f8cff")
-        settings.get_by_role("tab", name="Workspace", exact=True).click()
+        visit_settings_section(page, "Workspace")
         expect(name).to_have_value(accepted_name)
         assert not errors, errors
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

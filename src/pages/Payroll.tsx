@@ -1,9 +1,11 @@
-import { useSearchParams } from "react-router-dom";
+import { payrollRosterIds } from "@/lib/backend/workspaceMembership";
+import { Link, useSearchParams } from "react-router-dom";
 import PayrollTemplateLibrary from "@/components/payroll/PayrollTemplateLibrary";
 import type { PayrollTemplate } from "@/lib/payrollTemplates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -160,7 +162,7 @@ export default function Payroll() {
   return <PayrollWorkspace key={viewKey} {...workspace} />;
 }
 
-function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers }: ReturnType<typeof useWorkspace>) {
+function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers: directoryMembers }: ReturnType<typeof useWorkspace>) {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedSlipId = searchParams.get("slip");
   const reduceMotion = useReducedMotion();
@@ -187,6 +189,26 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [profileSearch, setProfileSearch] = useState("");
   const [profilePage, setProfilePage] = useState(1);
   const [payrollTab, setPayrollTab] = useState(linkedSlipId ? "mine" : "profiles");
+  const profileHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusProfileHandoff = useRef(false);
+  const focusAfterRunDialog = useRef(false);
+  useEffect(() => {
+    if (payrollTab !== "profiles" || !focusProfileHandoff.current) return;
+    focusProfileHandoff.current = false;
+    // Wait for the previous tab panel and any dialog focus restoration to finish.
+    const focusFrame = requestAnimationFrame(() => profileHeadingRef.current?.focus());
+    return () => cancelAnimationFrame(focusFrame);
+  }, [payrollTab]);
+
+  const openEmployeePaySetup = () => {
+    focusAfterRunDialog.current = newRunOpen;
+    focusProfileHandoff.current = !newRunOpen;
+    setNewRunOpen(false);
+    setProfileSearch("");
+    setProfilePage(1);
+    setPayrollTab("profiles");
+  };
+
   const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
   const runHeadingRef = useRef<HTMLHeadingElement>(null);
   const runHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -228,6 +250,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [finaliseOpen, setFinaliseOpen] = useState(false);
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
+  const paymentActionLock = useRef(false);
 
   // Advances
   const [advanceOpen, setAdvanceOpen] = useState(false);
@@ -240,6 +263,12 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   const [recoveryAmount, setRecoveryAmount] = useState("");
   const [cancelAdvanceTarget, setCancelAdvanceTarget] = useState<Advance | null>(null);
 
+  const teamMembers = useMemo(() => {
+    const ids = payrollRosterIds(directoryMembers.filter(member => !member.inviteId)
+      .map(member => ({ ...member, user_id: member.id, workspace_id: workspaceId })), workspaceId ?? "", isDemo);
+    return directoryMembers.filter(member => !member.inviteId && ids.has(member.id));
+  }, [directoryMembers, isDemo, workspaceId]);
+  const memberIds = useMemo(() => new Set(teamMembers.map(member => member.id)), [teamMembers]);
   const profileByUser = useMemo(() => new Map(profiles.map((p) => [p.user_id, p])), [profiles]);
   const matchingProfiles = useMemo(() => {
     const query = profileSearch.trim().toLocaleLowerCase();
@@ -336,7 +365,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   }, [workspaceId, selectedRun, fetchRunDetail]);
 
   const draftPeriod = monthPeriod(runYear, runMonth);
-  const eligibleProfiles = profiles.filter(profile => profile.status === "active" &&
+  const eligibleProfiles = profiles.filter(profile => memberIds.has(profile.user_id) && profile.status === "active" &&
     (!profile.joining_date || profile.joining_date <= draftPeriod.end) &&
     (!profile.effective_from || profile.effective_from <= draftPeriod.end));
   const existingDraftPeriod = runs.find(run => run.period_start === draftPeriod.start);
@@ -423,16 +452,19 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
   };
 
   const submitMarkPaid = async () => {
-    if (!markPaidItem || !myId) return;
+    if (!markPaidItem || !myId || paymentActionLock.current) return;
+    const state = employeePayments.get(markPaidItem.id);
+    if (state?.status !== "unpaid" && !state?.canFinish) return;
+    paymentActionLock.current = true;
     setRunBusy(true);
     try {
       await db.payroll.runs.markItemPaid(markPaidItem.id, {
-        method: payMethod,
-        reference: payReference.trim() || undefined,
+        method: state.canFinish ? undefined : payMethod,
+        reference: state.canFinish ? undefined : payReference.trim() || undefined,
         by: myId,
         byName: userProfile?.name,
       });
-      toast.success(`Marked paid — ${markPaidItem.user_name ?? "employee"}`);
+      toast.success(`Payment record saved for ${markPaidItem.user_name ?? "employee"}`);
       setMarkPaidItem(null);
       setPayReference("");
       await Promise.all([refreshRun(), fetchAll()]);
@@ -441,12 +473,14 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       setMarkPaidItem(null);
       await Promise.allSettled([refreshRun(), fetchAll()]);
     } finally {
+      paymentActionLock.current = false;
       setRunBusy(false);
     }
   };
 
   const submitMarkAllPaid = async () => {
-    if (!selectedRun || !myId) return;
+    if (!selectedRun || !myId || !canRecordBatch || paymentActionLock.current) return;
+    paymentActionLock.current = true;
     setRunBusy(true);
     try {
       await db.payroll.runs.markAllPaid(selectedRun.id, {
@@ -462,6 +496,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       setMarkAllPaidOpen(false);
       await Promise.allSettled([refreshRun(), fetchAll()]);
     } finally {
+      paymentActionLock.current = false;
       setRunBusy(false);
     }
   };
@@ -568,20 +603,45 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
     };
   }, [selectedRun, runItems]);
 
-  const paidCount = runItems.filter((item) => item.status === "paid").length;
-  const pendingCount = runItems.length - paidCount;
+  const employeePayments = useMemo(() => {
+    const byItem = new Map<string, Payslip[]>();
+    for (const slip of runPayslips) {
+      const matches = byItem.get(slip.payroll_item_id) ?? [];
+      matches.push(slip);
+      byItem.set(slip.payroll_item_id, matches);
+    }
+    return new Map(runItems.map(item => {
+      const matches = byItem.get(item.id) ?? [];
+      const slip = matches.length === 1 && matches[0].user_id === item.user_id &&
+        matches[0].workspace_id === item.workspace_id && matches[0].payroll_run_id === item.payroll_run_id
+        ? matches[0] : undefined;
+      const status = item.status === "paid" && slip?.status === "paid" ? "paid"
+        : item.status === "pending" && slip?.status === "issued" ? "unpaid" : "review";
+      const canFinish = item.status === "paid" && slip?.status === "issued" && selectedRun?.status !== "draft";
+      return [item.id, { slip, status, canFinish }] as const;
+    }));
+  }, [runItems, runPayslips, selectedRun?.status]);
+  const payments = [...employeePayments.values()];
+  const paidCount = payments.filter(payment => payment.status === "paid").length;
+  const pendingCount = payments.filter(payment => payment.status === "unpaid").length;
+  const reviewCount = payments.length - paidCount - pendingCount;
   const visibleEmployees = runItems.filter((item) =>
-    (paymentFilter === "all" || item.status === paymentFilter) &&
+    (paymentFilter === "all" || employeePayments.get(item.id)?.status === paymentFilter) &&
     (item.user_name ?? "Employee").toLocaleLowerCase().includes(employeeSearch.trim().toLocaleLowerCase())
   );
   const pageCount = Math.max(1, Math.ceil(visibleEmployees.length / PAYROLL_PAGE_SIZE));
   const currentPage = Math.min(employeePage, pageCount);
   const pageStart = (currentPage - 1) * PAYROLL_PAGE_SIZE;
   const pageEmployees = visibleEmployees.slice(pageStart, pageStart + PAYROLL_PAGE_SIZE);
-  const payslipByItem = useMemo(() => new Map(runPayslips.map((s) => [s.payroll_item_id, s])), [runPayslips]);
-
-  const hasMissingSlips = runItems.some(item => !payslipByItem.has(item.id));
-  const needsPaymentSync = selectedRun?.status === "finalised" && !pendingCount && runItems.length > 0 && !hasMissingSlips;
+  const canRecordBatch = selectedRun?.status === "finalised" && !runLoading && !runError && !!payments.length &&
+    payments.every(payment => payment.status !== "review" || payment.canFinish);
+  const needsPaymentSync = canRecordBatch && pendingCount === 0;
+  const openEmployeePayment = (item: PayrollItem) => {
+    setPayMethod(PAYMENT_METHODS[0]);
+    setPayReference("");
+    setMarkPaidItem(item);
+  };
+  const finishingEmployeePayment = !!markPaidItem && employeePayments.get(markPaidItem.id)?.canFinish;
   const draftReviewIssue = selectedRun?.status === "draft" && !runLoading && !runError
     ? !runItems.length || runItems.length !== selectedRun.headcount
       ? "This draft is missing employee records. Check Pay Profiles and recreate the draft."
@@ -680,6 +740,14 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
           {/* ── Pay Profiles ─────────────────────────────────────────── */}
           <TabsContent value="templates"><PayrollTemplateLibrary workspaceId={workspaceId} workspaceName={activeWorkspace?.name || "FlowSync"} members={teamMembers.filter(m => !m.inviteId && !profiles.some(p => p.user_id === m.id))} onAssign={(template, member) => { setSalaryTemplate(template); setProfileTarget({ member, profile: null }); }} /></TabsContent>
           <TabsContent value="profiles" className="space-y-4">
+            <Card className="flex flex-wrap items-start justify-between gap-3 p-4">
+              <div className="min-w-0">
+                <h2 ref={profileHeadingRef} tabIndex={-1} className="text-sm font-semibold text-foreground">Employee pay setup</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Choose Set up next to an active teammate. {isDemo ? "For someone new, use Add employee in Team Directory. No login is needed for payroll." : "For someone new, start in Team Directory."}</p>
+              </div>
+              <Button asChild variant="outline" size="sm"><Link to="/settings?tab=team">Open Team Directory</Link></Button>
+            </Card>
+
             {teamMembers.length === 0 ? (
               <Card className="p-8 text-center text-muted-foreground">No team members in this workspace yet.</Card>
             ) : (
@@ -796,17 +864,22 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       </Button>
                     </>
                   )}
-                  {selectedRun.status === "finalised" && !runLoading && !runError && !hasMissingSlips && (pendingCount > 0 || needsPaymentSync) && (
-                    <Button size="sm" onClick={() => setMarkAllPaidOpen(true)}>
+                  {canRecordBatch && (
+                    <Button size="sm" onClick={() => setMarkAllPaidOpen(true)} disabled={runBusy}>
                       <Banknote className="w-4 h-4 mr-2" /> {needsPaymentSync ? "Finish payment record" : "Mark all paid"}
                     </Button>
                   )}
                 </div>
 
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                  <p className="text-xs text-muted-foreground">The employee list was saved when this run was created. New or edited pay profiles apply only to future drafts.</p>
+                  <Button variant="outline" size="sm" onClick={openEmployeePaySetup} disabled={runBusy}>Set up employee pay</Button>
+                </div>
+
                 {draftReviewIssue && <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">{draftReviewIssue}</p>}
-                {selectedRun.status !== "draft" && !runLoading && !runError && hasMissingSlips && (
+                {selectedRun.status !== "draft" && !runLoading && !runError && reviewCount > 0 && (
                   <p role="status" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">
-                    Some employee rows are missing payslips. Payment recording is blocked for those rows until reviewed.
+                    Some payment records need review. If a saved payment has an issued payslip, finish its record without recording a second payment.
                   </p>
                 )}
                 {runTotals && (
@@ -828,9 +901,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                 {selectedRun.status !== "draft" && !runLoading && !runError && (
                   <Card className="space-y-4 p-4">
                     <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-                      <h3 className="text-sm font-semibold">Payment progress</h3>
-                      <p className="text-sm"><strong>{paidCount}</strong> paid · <strong>{pendingCount}</strong> awaiting payment</p>
-                      <p className="text-xs text-muted-foreground">Finalising issues payslips; payments are recorded separately.</p>
+                      <h3 className="text-sm font-semibold">Employee payments</h3>
+                      <p className="text-sm" role="status"><strong>{paidCount}</strong> paid · <strong>{pendingCount}</strong> not yet paid{reviewCount > 0 && <> · <strong>{reviewCount}</strong> needs review</>}</p>
+                      <p className="text-xs text-muted-foreground">{isDemo ? "Demo records only. No money is transferred." : "Record salary payments made outside FlowSync. No money is transferred here."}</p>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
                       <Input aria-label="Find employee in this run" placeholder="Find employee in this run" value={employeeSearch}
@@ -839,8 +912,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                         <SelectTrigger aria-label="Filter payment status"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="all">All payment statuses</SelectItem>
-                          <SelectItem value="pending">Awaiting payment</SelectItem>
+                          <SelectItem value="unpaid">Not yet paid</SelectItem>
                           <SelectItem value="paid">Paid</SelectItem>
+                          <SelectItem value="review">Needs review</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -866,6 +940,66 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                   <Card className="p-6 text-center text-sm text-muted-foreground">
                     No employees match the current filters.
                   </Card>
+                ) : selectedRun.status !== "draft" ? (
+                  <Card className="overflow-hidden">
+                    <table aria-label="Employee payment records" className="w-full table-fixed text-sm">
+                      <thead className="border-b border-border text-left text-xs text-muted-foreground">
+                        <tr>
+                          <th scope="col" className="w-[64%] px-3 py-3 sm:w-[42%] sm:px-4">Employee / payment status</th>
+                          <th scope="col" className="px-3 py-3 text-right sm:px-4">Net salary</th>
+                          <th scope="col" className="hidden w-[32%] px-4 py-3 text-right sm:table-cell">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pageEmployees.map(item => {
+                          const payment = employeePayments.get(item.id)!;
+                          const name = item.user_name ?? "Employee";
+                          const action = payment.canFinish ? "Finish payment record"
+                            : payment.status === "unpaid" && selectedRun.status === "finalised" ? "Record payment" : null;
+                          const actions = (
+                            <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                              {action && <Button variant={payment.canFinish ? "outline" : "default"} size="sm"
+                                className="h-auto min-h-8 whitespace-normal py-1"
+                                aria-label={`${action} for ${name}`} disabled={runBusy}
+                                onClick={() => openEmployeePayment(item)}>{action}</Button>}
+                              {payment.slip && <Button size="icon" variant="ghost"
+                                className="h-8 w-8" aria-label={`View payslip for ${name}`}
+                                onClick={() => setViewPayslip(payment.slip!)}><Eye className="h-4 w-4" /></Button>}
+                            </div>
+                          );
+                          return (
+                            <tr key={item.id} className="border-b border-border/50 align-top last:border-0">
+                              <th scope="row" className="space-y-1 px-3 py-3 text-left font-normal sm:px-4">
+                                <p className="break-words font-semibold text-foreground">{name}</p>
+                                {payment.status === "paid" ? <PayrollStatusChip status="paid" />
+                                  : <Badge variant="outline" className={payment.status === "review" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}>
+                                      {payment.status === "review" ? "Needs review" : "Not yet paid"}
+                                    </Badge>}
+                                {payment.status === "paid" && payment.slip && <>
+                                  <p className="text-xs text-muted-foreground">{[item.payment_method, item.paid_at ? formatPayrollDate(item.paid_at) : null].filter(Boolean).join(" · ")}</p>
+                                  <p className="text-xs text-muted-foreground">{payslipEmailStatus(payment.slip)}</p>
+                                </>}
+                                {payment.status === "review" && <p className="text-xs text-muted-foreground">
+                                  {payment.canFinish ? "Payment is recorded. The payslip still needs updating." : "Confirm the matching item and payslip before recording payment."}
+                                </p>}
+                                <details className="text-xs text-muted-foreground">
+                                  <summary className="cursor-pointer">Pay breakdown</summary>
+                                  <dl className="mt-1 space-y-0.5">
+                                    {[["Basic", item.basic_salary], ["Earnings", item.earnings_total], [`Unpaid leave deduction (${formatHours(item.unpaid_leave_days)}d)`, item.unpaid_leave_deduction], [`Overtime (${formatHours(item.overtime_hours)}h)`, item.overtime_pay], ["Gross", item.gross], ["Deductions", item.total_deductions]].map(([label, amount]) => (
+                                      <div key={label} className="flex flex-wrap justify-between gap-x-2"><dt>{label}</dt><dd>{formatMoney(Number(amount), item.currency)}</dd></div>
+                                    ))}
+                                  </dl>
+                                </details>
+                                <div className="pt-1 sm:hidden">{actions}</div>
+                              </th>
+                              <td className="break-words px-3 py-3 text-right font-semibold tabular-nums sm:px-4">{formatMoney(item.net, item.currency)}</td>
+                              <td className="hidden px-4 py-3 sm:table-cell">{actions}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </Card>
                 ) : (
                   <Card className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -885,7 +1019,6 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                       </thead>
                       <tbody>
                         {pageEmployees.map((item) => {
-                          const slip = payslipByItem.get(item.id);
                           return (
                             <tr key={item.id} className="border-b border-border/50 last:border-0">
                               <td className="px-4 py-3 font-medium text-foreground whitespace-nowrap">
@@ -906,46 +1039,9 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                               <td className="px-4 py-3 text-right tabular-nums">{formatMoney(item.gross, item.currency)}</td>
                               <td className="px-4 py-3 text-right tabular-nums">{formatMoney(item.total_deductions, item.currency)}</td>
                               <td className="px-4 py-3 text-right tabular-nums font-semibold text-foreground">{formatMoney(item.net, item.currency)}</td>
-                              <td className="px-4 py-3">
-                                {item.status === "paid" ? (
-                                  <div className="min-w-28 space-y-1">
-                                    <PayrollStatusChip status={item.status} />
-                                    {slip?.status === "paid" && <p className="text-xs text-muted-foreground">
-                                      {payslipEmailStatus(slip)}
-                                    </p>}
-                                    <p className="text-xs text-muted-foreground">
-                                      {[item.payment_method, item.paid_at ? formatPayrollDate(item.paid_at) : null].filter(Boolean).join(" · ")}
-                                    </p>
-                                  </div>
-                                ) : (
-                                  <span className="whitespace-nowrap text-xs text-muted-foreground">
-                                    {selectedRun.status === "draft" ? "Draft" : "Awaiting payment"}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <div className="flex items-center justify-end gap-1">
-                                  {slip && (
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      onClick={() => setViewPayslip(slip)}
-                                      aria-label={`View payslip for ${item.user_name ?? "employee"}`}
-                                    >
-                                      <Eye className="w-4 h-4" />
-                                    </Button>
-                                  )}
-                                  {selectedRun.status === "draft" && (
-                                    <Button size="sm" variant="outline" onClick={() => setAdjustItem(item)}>
-                                      Adjust
-                                    </Button>
-                                  )}
-                                  {selectedRun.status === "finalised" && slip && item.status === "pending" && (
-                                    <Button size="sm" onClick={() => { setPayMethod(PAYMENT_METHODS[0]); setPayReference(""); setMarkPaidItem(item); }}>
-                                      Mark paid
-                                    </Button>
-                                  )}
-                                </div>
+                              <td className="px-4 py-3"><PayrollStatusChip status="draft" /></td>
+                              <td className="px-4 py-3 text-right">
+                                <Button size="sm" variant="outline" onClick={() => setAdjustItem(item)}>Adjust</Button>
                               </td>
                             </tr>
                           );
@@ -1077,13 +1173,30 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
 
       {/* New run */}
       <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto" onCloseAutoFocus={(event) => {
+          if (!focusAfterRunDialog.current) return;
+          focusAfterRunDialog.current = false;
+          event.preventDefault();
+          profileHeadingRef.current?.focus();
+        }}>
           <DialogHeader>
             <DialogTitle>New payroll run</DialogTitle>
             <DialogDescription>
               A draft is assembled from active pay profiles, approved unpaid leave and — when enabled — overtime.
             </DialogDescription>
           </DialogHeader>
+          <section aria-label="Add an employee" className="space-y-2 rounded-lg border border-border p-3">
+            <h3 className="text-sm font-semibold text-foreground">Need to add an employee?</h3>
+            <p className="text-xs text-muted-foreground">Set up pay for an active teammate, or invite someone new in Team Directory first. This won’t add them to an existing payroll run.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={openEmployeePaySetup} disabled={creatingRun}>Set up employee pay</Button>
+              {creatingRun ? (
+                <Button variant="ghost" size="sm" disabled>Open Team Directory</Button>
+              ) : (
+                <Button asChild variant="ghost" size="sm"><Link to="/settings?tab=team">Open Team Directory</Link></Button>
+              )}
+            </div>
+          </section>
           <div className="grid gap-4 py-2">
             {latestClosedRun && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
@@ -1154,10 +1267,7 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
             {existingDraftPeriod ? <Button variant="outline" size="sm" onClick={() => {
               setNewRunOpen(false);
               openRun(existingDraftPeriod);
-            }}>Open existing run</Button> : draftIssue ? <Button variant="outline" size="sm" onClick={() => {
-              setNewRunOpen(false);
-              setPayrollTab("profiles");
-            }}>Open Pay Profiles</Button> : null}
+            }}>Open existing run</Button> : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewRunOpen(false)} disabled={creatingRun}>
@@ -1183,20 +1293,21 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
       )}
 
       {/* Mark item paid */}
-      <Dialog open={!!markPaidItem} onOpenChange={(o) => !o && setMarkPaidItem(null)}>
+      <Dialog open={!!markPaidItem} onOpenChange={(o) => { if (!o && !runBusy) setMarkPaidItem(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Mark paid</DialogTitle>
+            <DialogTitle>{finishingEmployeePayment ? "Finish payment record" : "Record employee payment"}</DialogTitle>
             <DialogDescription>
               {markPaidItem?.user_name ?? "Employee"} · Net{" "}
-              {markPaidItem ? formatMoney(markPaidItem.net, markPaidItem.currency) : ""}. This records a payment; it does not transfer money.
+              {markPaidItem ? formatMoney(markPaidItem.net, markPaidItem.currency) : ""}. {finishingEmployeePayment ? "This updates the payslip using the existing payment details." : "Record the payment only after it has been made."} This does not transfer money.
+              {isDemo && " Demo data only."}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-2">
+          {!finishingEmployeePayment && <div className="grid gap-4 py-2">
             <div className="grid gap-2">
-              <Label>Payment method</Label>
+              <Label htmlFor="employee-pay-method">Payment method</Label>
               <Select value={payMethod} onValueChange={setPayMethod}>
-                <SelectTrigger>
+                <SelectTrigger id="employee-pay-method">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1218,13 +1329,13 @@ function PayrollWorkspace({ activeWorkspace, userProfile, userRole, teamMembers 
                 maxLength={100}
               />
             </div>
-          </div>
+          </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setMarkPaidItem(null)} disabled={runBusy}>
               Cancel
             </Button>
             <Button onClick={submitMarkPaid} disabled={runBusy}>
-              {runBusy ? "Saving…" : "Mark paid"}
+              {runBusy ? "Saving…" : finishingEmployeePayment ? "Finish payment record" : "Save payment record"}
             </Button>
           </DialogFooter>
         </DialogContent>

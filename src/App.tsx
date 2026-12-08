@@ -38,6 +38,8 @@ const TimeTracker = lazy(() => import("./pages/TimeTracker"));
 const WeeklyTimesheets = lazy(() => import("./pages/WeeklyTimesheets"));
 const Leave = lazy(() => import("./pages/Leave"));
 const Payroll = lazy(() => import("./pages/Payroll"));
+const FinanceOverview = lazy(() => import("./pages/Finance"));
+const CompanyExpenses = lazy(() => import("./pages/Finance").then(({ CompanyExpenses }) => ({ default: CompanyExpenses })));
 const Index = lazy(() => import("./pages/Index"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
@@ -85,6 +87,8 @@ const App = () => (
               <Route path="/timesheets" element={<WeeklyTimesheets />} />
               <Route path="/leave" element={<Leave />} />
               <Route path="/payroll" element={<Payroll />} />
+              <Route path="/finance" element={<FinanceOverview />} />
+              <Route path="/finance/expenses" element={<CompanyExpenses />} />
             </Route>
             <Route path="*" element={<NotFound />} />
             </Routes>
