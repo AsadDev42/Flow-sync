@@ -171,7 +171,7 @@ def demo_payroll(page, base):
     draft = page.get_by_role("dialog", name="New payroll run", exact=True)
     expect(draft.get_by_role("button", name="Create draft run", exact=True)).to_be_disabled()
     expect(draft.get_by_text("No eligible pay profiles", exact=False)).to_be_visible()
-    draft.get_by_role("button", name="Open Pay Profiles", exact=True).click()
+    draft.get_by_role("button", name="Set up employee pay", exact=True).click()
     expect(draft).to_have_count(0)
     page.get_by_role("button", name="Set up", exact=True).first.click()
     profile = page.get_by_role("dialog", name="Set up pay profile", exact=True)
