@@ -2,9 +2,10 @@ import { ChatCatchUp } from "./ChatCatchUp";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { chatRailAction } from "./chatSidebarStyles";
-import { Bookmark, ChevronRight, Trash2 } from "lucide-react";
+import { Bookmark, ChevronRight, Hash, MessageSquare, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   readAllLater, sameMessage, savedMessageKey, updateLater,
@@ -142,13 +143,31 @@ function SavedList({ later, openMessage }: {
   );
 }
 
-export function ChatSidebarHeading({ title, to, label }: { title: string; to: "/channels" | "/messages"; label: string }) {
+const chatViews = [
+  { to: "/channels", label: "Channels", icon: Hash },
+  { to: "/messages", label: "Direct messages", icon: MessageSquare },
+] as const;
+
+export function ChatSidebarHeading({ title, to }: { title: string; to: "/channels" | "/messages"; label: string }) {
+  const { userRole } = useWorkspace();
+  const views = userRole === "Client" ? chatViews.filter(view => view.to === "/messages") : chatViews;
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <div className="min-w-0 space-y-2">
       <h1 className="min-w-0 max-w-full text-xl font-bold tracking-tight [overflow-wrap:anywhere]">{title}</h1>
-      <Button variant="ghost" size="sm" className="ml-auto h-auto min-h-9 min-w-0 max-w-full gap-1 whitespace-normal rounded-lg px-1 py-1 text-right text-xs leading-tight text-muted-foreground hover:text-foreground" asChild>
-        <Link to={to}><span className="min-w-0 [overflow-wrap:anywhere]">{label}</span><ChevronRight className="size-3.5 shrink-0" aria-hidden="true" /></Link>
-      </Button>
+      {views.length > 1 && <nav aria-label="Chat views" className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-border bg-background/70 p-1">
+        {views.map(({ to: route, label, icon: Icon }) => {
+          const active = route !== to;
+          return (
+            <Button key={route} variant={active ? "secondary" : "ghost"} size="sm" asChild
+              className="h-auto min-h-9 min-w-0 justify-center gap-1 whitespace-normal rounded-lg px-1 py-1.5 text-center text-xs leading-tight">
+              <Link to={route} aria-current={active ? "page" : undefined}>
+                <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+              </Link>
+            </Button>
+          );
+        })}
+      </nav>}
     </div>
   );
 }

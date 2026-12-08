@@ -1,3 +1,5 @@
+import { ComposerMention } from "@/components/chat/ComposerMention";
+import { composerMentionTargets } from "@/components/chat/composerMentionTargets";
 import { ConversationPins } from "@/components/chat/ConversationPins";
 import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
@@ -19,7 +21,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ArrowLeft, Hash, Search, Info, Send, Smile, Plus, MessageSquare, Bell, BellDot, BellOff, BellRing, X, Play, Square, Pause, Mic, FileText, Image as ImageIcon, Video as VideoIcon, MoreHorizontal, Reply, Sparkles } from "lucide-react";
+import { ArrowLeft, Hash, Paperclip, Search, Info, Send, Smile, Plus, MessageSquare, Bell, BellDot, BellOff, BellRing, X, Play, Square, Pause, Mic, FileText, Image as ImageIcon, Video as VideoIcon, MoreHorizontal, Reply, Sparkles } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -60,7 +62,7 @@ function ResolvedAnchor({ value, className, children }: { value?: string | null;
 }
 
 export default function Channels() {
-  const { activeWorkspace, userProfile } = useWorkspace();
+  const { activeWorkspace, userProfile, teamMembers } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const channelParam = params.get("channel");
   const messageParam = params.get("msg");
@@ -409,6 +411,18 @@ export default function Channels() {
     newMessage, setNewMessage, attachments, setAttachments, replyingTo, setReplyingTo,
     editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
   } = useConversationComposer(composerScope);
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const mentionWorkspace = composerScope?.workspaceId;
+  const mentionActor = composerScope?.userId;
+  const mentionTargets = useMemo(() => {
+    if (!mentionWorkspace || !mentionActor) return [];
+    const members = new Set<string>((activeChat.channel_members ?? [])
+      .filter((row: { workspace_id?: string }) => row.workspace_id == null || row.workspace_id === mentionWorkspace)
+      .map((row: { user_id: string }) => row.user_id));
+    const isPublic = activeChat.is_private === false && (activeChat.is_direct === false || activeChat.is_direct == null);
+    if (!isPublic && !members.has(mentionActor)) return [];
+    return composerMentionTargets(teamMembers, mentionActor, isPublic ? undefined : members);
+  }, [activeChat, mentionWorkspace, mentionActor, teamMembers]);
   const [activeTab, setActiveTab] = useState<'chat' | 'following' | 'tasks' | 'files' | 'pins' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
@@ -1172,6 +1186,7 @@ export default function Channels() {
                   <div className="flex flex-col bg-background border border-input dark:border-border/50 rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-ring dark:focus-within:ring-primary/20 focus-within:border-primary dark:focus-within:border-primary transition-all overflow-hidden">
                     {recordingState === 'idle' ? (
                       <Input 
+                        ref={composerInputRef}
                         value={newMessage}
                         onChange={(e) => setNewMessage(e.target.value)}
                         onKeyDown={(e) => {
@@ -1233,6 +1248,11 @@ export default function Channels() {
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
+                            <Button type="button" variant="ghost" size="icon" aria-label="Choose attachment" title="Choose attachment"
+                              className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                              onClick={() => fileInputRef.current?.click()}>
+                              <Paperclip className="size-4" aria-hidden="true" />
+                            </Button>
 
                             <Popover>
                               <PopoverTrigger asChild>
@@ -1248,6 +1268,7 @@ export default function Channels() {
                                 ))}
                               </PopoverContent>
                             </Popover>
+                            <ComposerMention key={composerScope?.conversationId} inputRef={composerInputRef} targets={mentionTargets} onChange={setNewMessage} />
                             
                             <Button variant="ghost" size="icon" aria-label="Record voice note" onClick={startRecording} className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10">
                               <Mic className="h-4 w-4" />

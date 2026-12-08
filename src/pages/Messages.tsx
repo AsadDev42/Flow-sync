@@ -1,3 +1,5 @@
+import { ComposerMention } from "@/components/chat/ComposerMention";
+import { composerMentionTargets } from "@/components/chat/composerMentionTargets";
 import { ConversationPins } from "@/components/chat/ConversationPins";
 import { MessageActionBar } from "@/components/chat/MessageActionBar";
 import { useConversationComposer, type MediaSend } from "@/components/chat/useConversationComposer";
@@ -11,7 +13,7 @@ import { MessageTaskDialog } from "@/components/MessageTaskDialog";
 import type { MessageTaskSource } from "@/components/messageTaskSource";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { appUrl } from "@/lib/appRouting";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -301,6 +303,17 @@ export default function Messages() {
     newMessage, setNewMessage, attachments, setAttachments, replyingTo, setReplyingTo,
     editingMessage, setEditingMessage, send, sending, sendError, isCurrentScope,
   } = useConversationComposer(composerScope);
+  const composerInputRef = useRef<HTMLInputElement>(null);
+  const mentionWorkspace = composerScope?.workspaceId;
+  const mentionActor = composerScope?.userId;
+  const mentionTargets = useMemo(() => {
+    if (!mentionWorkspace || !mentionActor) return [];
+    const members = new Set<string>((activeChat.channel_members ?? [])
+      .filter((row: { workspace_id?: string }) => row.workspace_id == null || row.workspace_id === mentionWorkspace)
+      .map((row: { user_id: string }) => row.user_id));
+    if (!members.has(mentionActor)) return [];
+    return composerMentionTargets(teamMembers, mentionActor, members);
+  }, [activeChat, mentionWorkspace, mentionActor, teamMembers]);
   const [activeTab, setActiveTab] = useState<'chat' | 'tasks' | 'files' | 'pins' | 'reports'>('chat');
   useEffect(() => {
     if (activeTab === 'tasks' && activeWorkspace) {
@@ -965,6 +978,7 @@ export default function Messages() {
                 {recordingState === 'idle' ? (
                   <Input
                     aria-label="Message"
+                    ref={composerInputRef}
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
                     onKeyDown={(e) => {
@@ -1033,11 +1047,13 @@ export default function Messages() {
                             <DropdownMenuItem onClick={() => imageInputRef.current?.click()}>
                               <ImageIcon className="w-4 h-4 mr-2" /> Upload Image
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => startVideoRecording()}>
-                              <VideoIcon className="w-4 h-4 mr-2" /> Record Video
-                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        <Button type="button" variant="ghost" size="icon" aria-label="Choose attachment" title="Choose attachment"
+                          className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                          onClick={() => fileInputRef.current?.click()}>
+                          <Paperclip className="size-4" aria-hidden="true" />
+                        </Button>
 
                         <Popover>
                           <PopoverTrigger asChild>
@@ -1053,6 +1069,12 @@ export default function Messages() {
                             ))}
                           </PopoverContent>
                         </Popover>
+                        <ComposerMention key={composerScope?.conversationId} inputRef={composerInputRef} targets={mentionTargets} onChange={setNewMessage} />
+                        <Button type="button" variant="ghost" size="icon" aria-label="Record video" title="Record video"
+                          className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                          onClick={() => void startVideoRecording()}>
+                          <VideoIcon className="size-4" aria-hidden="true" />
+                        </Button>
 
                       </>
                     )}
