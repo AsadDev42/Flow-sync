@@ -19,7 +19,7 @@ def verify(browser, base):
         sidebar = page.locator("#desktop-workspace-sidebar")
         rail = page.locator("#desktop-section-shortcuts")
         nav = sidebar.get_by_role("navigation", name="Workspace pages")
-        home_labels = ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Channels", "Direct Messages", "AI Assistant"]
+        home_labels = ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "Chat", "AI Assistant"]
         expected = (
             ("Home", "dashboard", home_labels),
             ("Organize", "calendar", ["Calendar", "Reminders", "Files", "Video Recording"]),
@@ -163,14 +163,19 @@ def verify(browser, base):
         home = rail.get_by_role("link", name="Home", exact=True)
         home.click()
         for path, label in (("projects", "Project hub"), ("tasks?scope=mine", "My tasks"),
-                            ("kanban", "Project board"), ("channels", "Channels"), ("messages", "Direct Messages")):
+                            ("kanban", "Project board"), ("channels", "Chat")):
             link = nav.get_by_role("link", name=label, exact=True)
             link.click()
             expect(page).to_have_url(base + path)
             expect(home).to_have_attribute("aria-current", "location")
             expect(link).to_have_attribute("aria-current", "page")
+        view = page.get_by_role("navigation", name="Chat views", exact=True)
+        expect(view.get_by_role("link", name="Channels")).to_have_attribute("aria-current", "page")
+        view.get_by_role("link", name="Direct messages", exact=True).click()
+        expect(page).to_have_url(base + "messages")
+        expect(view.get_by_role("link", name="Direct messages")).to_have_attribute("aria-current", "page")
         page.reload()
-        expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_have_attribute("aria-current", "page")
+        expect(nav.get_by_role("link", name="Chat", exact=True)).to_have_attribute("aria-current", "location")
         organize = rail.get_by_role("link", name="Organize", exact=True)
         organize.click()
         for path, label in (("reminders", "Reminders"), ("files", "Files"), ("video-recording", "Video Recording")):
@@ -215,8 +220,10 @@ def verify(browser, base):
             expect(page).to_have_url(base + "projects")
             trigger.click()
             expect(drawer_rail.get_by_role("link", name="Home", exact=True)).to_have_attribute("aria-current", "location")
-            drawer_nav.get_by_role("link", name="Direct Messages", exact=True).click()
+            drawer_nav.get_by_role("link", name="Chat", exact=True).click()
             expect(drawer).to_be_hidden()
+            expect(page).to_have_url(base + "channels")
+            page.get_by_role("navigation", name="Chat views").get_by_role("link", name="Direct messages", exact=True).click()
             expect(page).to_have_url(base + "messages")
             verify_scale_opener()
 
@@ -260,12 +267,18 @@ def verify(browser, base):
                 expect(sidebar.get_by_text(f"Sample role: {role}", exact=True)).to_be_visible()
             rail.get_by_role("link", name="Home", exact=True).click()
             expect(nav.get_by_role("link", name="Project hub", exact=True)).to_be_visible()
-            expect(nav.get_by_role("link", name="Direct Messages", exact=True)).to_be_visible()
+            chat = nav.get_by_role("link", name="Chat", exact=True)
+            expect(chat).to_have_count(1)
+            expect(chat).to_have_attribute("href", re.compile(r"/messages$" if role == "Client" else r"/channels$"))
             if role == "Client":
                 expect(page).to_have_url(base + "projects")
                 expect(nav.get_by_role("link", name="Channels", exact=True)).to_have_count(0)
                 expect(nav.get_by_role("link", name="Alerts", exact=True)).to_have_count(0)
                 expect(nav.get_by_role("link", name="AI Assistant", exact=True)).to_have_count(0)
+                chat.click()
+                expect(page).to_have_url(base + "messages")
+                expect(page.get_by_role("complementary", name="Conversations")).to_be_visible()
+                expect(page.get_by_role("navigation", name="Chat views")).to_have_count(0)
                 rail.get_by_role("link", name="Organize", exact=True).click()
                 expect(nav.locator("a > span:first-of-type")).to_have_text(["Calendar", "Files"])
             else:

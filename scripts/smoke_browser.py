@@ -8,6 +8,7 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 from smoke_chat_sidebar import exercise as chat_rail
+from smoke_chat_composer_shortcuts import exercise as composer_shortcuts
 from smoke_chat_compact_layout import exercise as compact_chat_layout
 from smoke_message_action_position import check as chat_action_position
 from smoke_reactions import exercise as chat_reactions
@@ -129,6 +130,7 @@ def main():
                     with browser.new_context(viewport={"width": width, "height": 850}, reduced_motion="reduce") as search_context:
                         quick_find_header(search_context.new_page(), base, width)
                     chat_rail(browser, base, width, None)
+                    composer_shortcuts(browser, base, width)
                     if width == 390:
                         chat_action_position(browser, base, width, True)
                         chat_reactions(browser, base, width)

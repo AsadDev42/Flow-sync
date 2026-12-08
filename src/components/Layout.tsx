@@ -503,7 +503,7 @@ export default function Layout() {
       : !(path === "/tasks" && params.get("scope") === "mine")
         && !(path === "/settings" && params.has("tab") && params.get("tab") !== "general");
     const exactPath = location.pathname === path;
-    const isActive = queryMatches && (exactPath || (path === "/projects" && location.pathname.startsWith("/projects/")));
+    const isActive = queryMatches && (exactPath || item.activeOn?.includes(location.pathname) || (path === "/projects" && location.pathname.startsWith("/projects/")));
     return (
       <Link key={item.href} to={item.href} aria-current={isActive ? (exactPath ? "page" : "location") : undefined}
         onClick={() => {

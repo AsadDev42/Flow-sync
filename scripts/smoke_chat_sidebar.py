@@ -50,12 +50,11 @@ def check_rail(page, role, title, link):
     switch = rail.get_by_role("link", name=link, exact=True)
     expect(heading).to_be_visible()
     expect(switch).to_be_visible()
-    heading_text_right = heading.evaluate("""(el) => {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      return range.getBoundingClientRect().right;
-    }""")
-    assert switch.bounding_box()["x"] - heading_text_right >= 4, "Conversation title overlaps the route link"
+    views = rail.get_by_role("navigation", name="Chat views", exact=True)
+    expect(views.get_by_role("link")).to_have_count(2)
+    expect(views.locator('[aria-current="page"]')).to_have_text("Channels" if title == "Channels" else "Direct messages")
+    assert views.bounding_box()["y"] >= heading.bounding_box()["y"] + heading.bounding_box()["height"]
+    assert views.evaluate("el => el.scrollWidth <= el.clientWidth")
     filters = rail.get_by_role("group", name="Conversation filters")
     actions = rail.get_by_role("group", name="Chat tools")
     all_filter = filters.get_by_role("button", name="All", exact=True)
