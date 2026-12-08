@@ -860,9 +860,6 @@ function WorkspaceFiles() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {!loading && linkedFileId && !previewItem && (
-        <p role="status" className="text-sm text-muted-foreground">This file isn’t available in the current workspace.</p>
-      )}
       {!loading && !loadError && linkedFileId && !previewItem && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <p role="status">This file isn’t available in the current workspace.</p>
