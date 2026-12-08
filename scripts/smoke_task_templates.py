@@ -22,9 +22,15 @@ def verify(browser, base, width):
     project_form.get_by_role("button", name="Create Project", exact=True).click()
     page.get_by_role("heading", name="Template QA project", exact=True).click()
     page.get_by_role("tab", name="Tasks", exact=True).click()
-    page.get_by_role("link", name="Open in Tasks", exact=True).click()
-    project = page.get_by_role("combobox", name="Filter by project").input_value()
-    assert project and project != "All"
+    scoped_link = page.get_by_role("link", name="Open in Tasks", exact=True)
+    href = urlparse(scoped_link.get_attribute("href") or "")
+    destination = urlparse(href.fragment) if href.fragment else href
+    project = parse_qs(destination.query).get("project", [""])[0]
+    assert destination.path.endswith("/tasks") and project and project != "All"
+    scoped_link.click()
+    # The select can initially contain only All while the project list loads.
+    # Keep the exact project assertion, but wait for the options to settle.
+    expect(page.get_by_role("combobox", name="Filter by project")).to_have_value(project)
     page.get_by_role("button", name="New Task", exact=True).click()
     form = page.get_by_role("dialog", name="Create New Task")
     form.get_by_role("button", name="More details", exact=True).click()
