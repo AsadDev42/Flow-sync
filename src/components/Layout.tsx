@@ -8,7 +8,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { isPagesDemo } from "@/lib/appRouting";
 import { lazy, Suspense, useState, useEffect, useRef, type FormEvent } from "react";
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
-import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, Database, Settings, FileText, CreditCard, Menu, Sun, Moon, Bell, LogOut, User, Plus, ChevronDown, Check, CalendarDays, Grid3X3, House, ListTodo, Timer, Wallet, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -80,15 +80,18 @@ export default function Layout() {
     (desktopPanelCollapsed ? panelExpandButton : panelCollapseButton).current?.focus();
   }, [desktopPanelCollapsed]);
 
-  const toggleDesktopPanel = () => {
-    const collapsed = !desktopPanelCollapsed;
-    restorePanelToggleFocus.current = true;
+  const updatePanelPreference = (collapsed: boolean) => {
     setDesktopPanelCollapsed(collapsed);
     try {
       localStorage.setItem(WORKSPACE_PANEL_PREFERENCE, String(collapsed));
     } catch {
       // The current tab can still toggle the panel without local storage.
     }
+  };
+
+  const toggleDesktopPanel = () => {
+    restorePanelToggleFocus.current = true;
+    updatePanelPreference(!desktopPanelCollapsed);
   };
   const [mobileWorkspaceSwitcherOpen, setMobileWorkspaceSwitcherOpen] = useState(false);
   const [desktopWorkspaceSwitcherOpen, setDesktopWorkspaceSwitcherOpen] = useState(false);
@@ -274,9 +277,9 @@ export default function Layout() {
   const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
   const themeAction = `Switch to ${nextTheme} theme`;
 
-  const sections = getWorkspaceSections(userRole);
+  const sections = getWorkspaceSections(userRole, backendMode === "local");
   const activeSection = getActiveWorkspaceSection(sections, location.pathname);
-  const sectionIcons = { home: House, organize: CalendarDays, time: Timer, more: Grid3X3, settings: Settings };
+  const sectionIcons = { home: House, organize: CalendarDays, time: Timer, finance: Wallet, more: Grid3X3, settings: Settings };
 
   const handleWorkspaceSwitch = (ws: any) => {
     setActiveWorkspace(ws);
@@ -424,6 +427,9 @@ export default function Layout() {
     const Icon = sectionIcons[id];
     const link = (
       <Link key={id} to={href} aria-label={title}
+        onClick={desktop && id === "finance" && desktopPanelCollapsed ? (event) => {
+          if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) updatePanelPreference(false);
+        } : undefined}
         aria-current={id === activeSection.id ? "location" : undefined}
         className="workspace-shell-shortcut">
         <span className="workspace-shell-icon"><Icon aria-hidden /></span>
@@ -520,7 +526,7 @@ export default function Layout() {
       <div id={desktop ? "desktop-workspace-panel" : undefined} className="workspace-shell-panel">
         <div className="workspace-shell-panel-heading">
           <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight">{activeSection.title}</h2>
-          {renderCreateMenu()}
+          {activeSection.id !== "finance" && renderCreateMenu()}
         </div>
         <nav aria-label="Workspace pages" className="flex min-h-0 flex-1 flex-col">
           <ScrollArea className="min-h-0 flex-1">

@@ -27,6 +27,7 @@ import { parseProjectStarterTasks } from "../projectStarter";
 import { taskAccess } from "../taskAccess";
 import { parseTaskEstimate, validateTaskDates } from "../taskPlanning";
 import { verifyWorkspaceRole } from "./workspaceMembership";
+import { canAddDemoEmployee, demoEmployeeRole, normalizeDemoEmployeeName } from "./demoEmployee";
 import { canSaveWorkspaceGeneral, workspaceSettingsRecord, type WorkspaceGeneralValues } from "./workspaceGeneral";
 
 import { scopeTaskCommentReplies, stageTaskCommentReply, type ReplyTarget } from "./taskCommentReplies";
@@ -300,6 +301,47 @@ export const localChildTasks = {
     return child;
   },
 };
+
+/** Save a demo roster identity and its payroll-visible roster row together. */
+export function createLocalDemoEmployee(workspaceId: string, actorId: string, value: string) {
+  const previous = localStorage.getItem(DB_KEY);
+  if (!previous || actorId !== DEMO_USER.id) throw new Error("Open the demo workspace again.");
+  const tables = JSON.parse(previous) as LocalTables;
+  const roster = tables.workspace_members ?? [];
+  // The same canonical local resolver recognizes older presence-seeded member
+  // rows. Preview roles can narrow access but never replace verified membership.
+  const member = verifyWorkspaceRole(roster, workspaceId, actorId, true);
+  const preview = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(`flowsync.demo.role.${workspaceId}`);
+  if ((tables.workspaces ?? []).filter(row => row.id === workspaceId).length !== 1 ||
+      !canAddDemoEmployee(member?.role, preview)) {
+    throw new Error("You don’t have permission to add employees to this workspace.");
+  }
+  const name = normalizeDemoEmployeeName(value);
+  const comparable = (actual: unknown) => typeof actual === "string"
+    ? actual.trim().replace(/\s+/g, " ").normalize("NFKC").toLowerCase() : "";
+  const profiles = tables.profiles ?? [];
+  const people = new Map(profiles.map(row => [row.id, row]));
+  if (roster.some(row => row.workspace_id === workspaceId &&
+      comparable(people.get(row.user_id)?.name ?? row.profiles?.name) === comparable(name))) {
+    throw new Error("A team entry already uses this name. Choose a different fictional name.");
+  }
+
+  // Not a sign-in identity: no email, credentials, org membership, permission
+  // role, invitation, or pay profile is created. Employee is not a workspace role.
+  const id = `employee_${genId()}`;
+  if (people.has(id) || roster.some(row => row.user_id === id || row.id === id)) {
+    throw new Error("Couldn’t create this employee. Try again.");
+  }
+  const profile = { id, name, employee_record: true };
+  const entry = { id, user_id: id, workspace_id: workspaceId, role: demoEmployeeRole, status: "Active", profiles: profile };
+  tables.profiles = [...profiles, profile];
+  tables.workspace_members = [...roster, entry];
+  // Do not silently swallow storage quota errors or partially write the pair.
+  localStorage.setItem(DB_KEY, JSON.stringify(tables));
+  emitLocalEvent({ table: "profiles", eventType: "INSERT", new: profile, old: null });
+  emitLocalEvent({ table: "workspace_members", eventType: "INSERT", new: entry, old: null });
+  return { id, name, role: demoEmployeeRole, status: "Active" };
+}
 
 /** Replace only the selected demo workspace's General fields in one strict write. */
 export function saveLocalWorkspaceGeneral(workspaceId: string, actorId: string, values: WorkspaceGeneralValues) {

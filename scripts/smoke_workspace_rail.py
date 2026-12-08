@@ -24,7 +24,8 @@ def verify(browser, base):
             ("Home", "dashboard", home_labels),
             ("Organize", "calendar", ["Calendar", "Reminders", "Files", "Video Recording"]),
             ("Time", "time-tracker", ["Time Tracker", "Reports", "Leave"]),
-            ("More", "integrations", ["Integrations", "Payroll"]),
+            ("Finance", "finance", ["Finance Overview", "Payroll", "Company Expenses"]),
+            ("More", "integrations", ["Integrations"]),
             ("Settings", "settings", ["General", "Workspace", "Team Directory", "My Profile",
                                       "Appearance", "Roles & Permissions"]),
         )
@@ -103,6 +104,31 @@ def verify(browser, base):
         verify_pinned_ai(sidebar, nav)
         for title, path, labels in expected:
             verify_menu(rail, nav, title, path, labels)
+
+        # Finance reveals its contextual sidebar even after the user collapsed it.
+        page.set_viewport_size({"width": 1024, "height": 725})
+        finance = rail.get_by_role("link", name="Finance", exact=True)
+        sidebar.get_by_role("button", name="Collapse workspace menu", exact=True).press("Enter")
+        expect(nav).to_be_hidden()
+        finance.press("Enter")
+        expect(finance).to_be_focused()
+        expect(page).to_have_url(base + "finance")
+        expect(nav).to_be_visible()
+        expect(sidebar.get_by_role("heading", name="Finance", exact=True)).to_be_visible()
+        expect(sidebar.get_by_role("button", name="Create in workspace")).to_have_count(0)
+        assert rail.bounding_box()["width"] == 58
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expense_link = nav.get_by_role("link", name="Company Expenses", exact=True)
+        expense_link.press("Enter")
+        expect(page).to_have_url(base + "finance/expenses")
+        expect(expense_link).to_have_attribute("aria-current", "page")
+        expect(finance).to_have_attribute("aria-current", "location")
+        expect(nav.get_by_role("link", name="Finance Overview", exact=True)).not_to_have_attribute("aria-current", "page")
+        page.reload()
+        expect(expense_link).to_have_attribute("aria-current", "page")
+        page.go_back()
+        expect(nav.get_by_role("link", name="Finance Overview", exact=True)).to_have_attribute("aria-current", "page")
+        page.set_viewport_size({"width": 1440, "height": 850})
         expect(sidebar.get_by_role("button", name=re.compile("sidebar|section shortcuts", re.I))).to_have_count(0)
         home = rail.get_by_role("link", name="Home", exact=True)
         home.click()
@@ -246,11 +272,19 @@ def verify(browser, base):
                 expect(nav.get_by_role("link", name="My tasks", exact=True)).to_have_attribute("href", re.compile(r"/tasks\?scope=mine$"))
             if role == "Client":
                 expect(rail.get_by_role("link", name="More", exact=True)).to_have_count(0)
+                expect(rail.get_by_role("link", name="Finance", exact=True)).to_have_count(0)
                 expect(rail.get_by_role("link", name="Settings", exact=True)).to_have_count(0)
             else:
                 rail.get_by_role("link", name="More", exact=True).click()
-                pay_link = "Payroll" if role in ("Admin", "Super Admin", "Owner") else "My payslips"
-                expect(nav.get_by_role("link", name=pay_link, exact=True)).to_have_attribute("href", re.compile(r"/payroll$"))
+                expect(nav.locator("a > span:first-of-type")).to_have_text(["Integrations"])
+                admin = role in ("Admin", "Super Admin", "Owner")
+                verify_menu(
+                    rail, nav, "Finance", "finance" if admin else "payroll",
+                    ["Finance Overview", "Payroll", "Company Expenses"] if admin else ["My payslips", "My expenses"],
+                )
+                expect(sidebar.get_by_role("heading", name="Finance", exact=True)).to_be_visible()
+                expect(sidebar.get_by_role("button", name="Create in workspace")).to_have_count(0)
+                expect(nav.get_by_role("link", name="Payroll" if admin else "My payslips", exact=True)).to_have_attribute("href", re.compile(r"/payroll$"))
                 rail.get_by_role("link", name="Settings", exact=True).click()
                 entered = "settings" if role in ("Admin", "Super Admin", "Owner") else "settings?tab=profile"
                 expect(page).to_have_url(base + entered)

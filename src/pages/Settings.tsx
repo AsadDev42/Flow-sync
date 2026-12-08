@@ -20,7 +20,9 @@ import { copyToClipboard } from "@/lib/utils";
 import { extractColorsFromImage } from "@/lib/colorExtraction";
 import { uploadFile } from "@/lib/storage";
 import { profileAssetPath, workspaceAssetPath, uniqueFileName } from "@/lib/storagePaths";
-import { backendMode } from "@/lib/backend";
+import { addDemoEmployee, backendMode } from "@/lib/backend";
+import { canAddDemoEmployee, demoEmployeeRole } from "@/lib/backend/demoEmployee";
+import { verifyWorkspaceRole } from "@/lib/backend/workspaceMembership";
 import { permittedSettingsTab, settingsAccess } from "./settingsAccess";
 
 const SETTINGS_SECTIONS = [
@@ -60,17 +62,23 @@ function WorkspaceSettings() {
   const requestedTab = SETTINGS_TABS.includes(tab) ? tab : "general";
   const setActiveTab = (value: string) => setSearchParams(value === "general" ? {} : { tab: value });
   const navigate = useNavigate();
-  const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces, isPreviewingRole, userRole } = useWorkspace();
+  const { activeWorkspace, updateWorkspace, saveGeneralSettings, userProfile, updateUserProfile, deleteWorkspace, rolePermissions, setRolePermissions, workspaces, isPreviewingRole, userRole, refreshTeamMembers } = useWorkspace();
   const previewRole = isPreviewingRole ? userRole : undefined;
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [directoryState, setDirectoryState] = useState<"loading" | "ready" | "error">("loading");
   const [directoryAttempt, setDirectoryAttempt] = useState(0);
   const [verifiedRole, setVerifiedRole] = useState("");
+  const [canCreateEmployee, setCanCreateEmployee] = useState(false);
+  const [employeeOpen, setEmployeeOpen] = useState(false);
+  const [employeeName, setEmployeeName] = useState("");
+  const [employeeError, setEmployeeError] = useState("");
+  const [addedEmployee, setAddedEmployee] = useState("");
   useEffect(() => {
     const id = activeWorkspace?.id;
     if (!id) return;
     let active = true;
     setDirectoryState("loading");
+    setCanCreateEmployee(false);
     const load = async () => {
       try {
         const { db: backendDb } = await import("@/lib/backend");
@@ -101,7 +109,11 @@ function WorkspaceSettings() {
             });
           }
         }
-        if (active) { setTeamMembers(members); setVerifiedRole(own.role); setDirectoryState("ready"); }
+        if (active) {
+          const canonicalRole = verifyWorkspaceRole(rows ?? [], id, user.id, true);
+          setCanCreateEmployee(backendMode === "local" && canAddDemoEmployee(canonicalRole?.role, previewRole));
+          setTeamMembers(members); setVerifiedRole(own.role); setDirectoryState("ready");
+        }
       } catch {
         if (active) { setTeamMembers([]); setVerifiedRole(""); setDirectoryState("error"); }
       }
@@ -120,7 +132,7 @@ function WorkspaceSettings() {
   }, [directoryState, requestedTab, activeTab, setSearchParams]);
   const assignableRoles = [...new Set(["Member", ...Object.keys(rolePermissions)])].filter(canAssign);
   const manageable = (member?: { id: string; role: string }) =>
-    !!member && member.id !== userProfile?.id && canAssign(member.role);
+    !!member && member.id !== userProfile?.id && member.role !== demoEmployeeRole && canAssign(member.role);
   const { toast } = useToast();
   const [memberSearch, setMemberSearch] = useState("");
   const memberSearchRef = useRef<HTMLInputElement>(null);
@@ -278,6 +290,24 @@ function WorkspaceSettings() {
   const handleSaveProfile = async () => {
     await updateUserProfile(localProfile);
     toast({ title: "Profile Saved", description: "Your profile has been updated successfully." });
+  };
+
+  const handleAddEmployee = () => {
+    if (!canCreateEmployee || !activeWorkspace?.id || !userProfile?.id) return;
+    try {
+      const employee = addDemoEmployee(activeWorkspace.id, userProfile.id, employeeName);
+      setTeamMembers(current => [...current, { ...employee, email: "" }]);
+      setMemberSearch(employee.name);
+      setMemberRole("");
+      setAddedEmployee(employee.name);
+      setEmployeeOpen(false);
+      setEmployeeName("");
+      setEmployeeError("");
+      void refreshTeamMembers();
+    } catch (error) {
+      setEmployeeError(error instanceof Error && error.name !== "QuotaExceededError"
+        ? error.message : "Couldn’t save the employee in this browser. Try freeing up some storage.");
+    }
   };
 
   const handleInvite = async () => {
@@ -854,6 +884,38 @@ function WorkspaceSettings() {
                 <h2 className="text-lg font-semibold text-foreground">Members</h2>
                 <p className="text-sm text-muted-foreground">Find people and manage access to this workspace.</p>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+              {canCreateEmployee && (
+                <Dialog open={employeeOpen} onOpenChange={(open) => {
+                  setEmployeeOpen(open);
+                  setEmployeeName("");
+                  setEmployeeError("");
+                }}>
+                  <DialogTrigger asChild><Button type="button" variant="outline">Add employee</Button></DialogTrigger>
+                  <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto sm:w-full">
+                    <DialogHeader>
+                      <DialogTitle>Add employee</DialogTitle>
+                      <DialogDescription>
+                        Add a fictional payroll-only employee to this browser’s demo. This does not give them a login or send an invitation.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <form className="space-y-4" onSubmit={event => { event.preventDefault(); handleAddEmployee(); }}>
+                      <div className="space-y-2">
+                        <Label htmlFor="demo-employee-name">Employee name</Label>
+                        <Input id="demo-employee-name" required minLength={2} maxLength={80} value={employeeName}
+                          placeholder="e.g. Alice Sample" aria-invalid={!!employeeError}
+                          aria-describedby={employeeError ? "demo-employee-error" : undefined}
+                          onChange={event => { setEmployeeName(event.target.value); setEmployeeError(""); }} />
+                      </div>
+                      {employeeError && <p id="demo-employee-error" role="alert" className="text-sm text-destructive">{employeeError}</p>}
+                      <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setEmployeeOpen(false)}>Cancel</Button>
+                        <Button type="submit" disabled={employeeName.trim().length < 2}>Save employee</Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
+              )}
               <Dialog open={isAdmin && inviteOpen} onOpenChange={(open) => {
                 if (inviteCreationLock.current) return;
                 setInviteOpen(open);
@@ -909,8 +971,13 @@ function WorkspaceSettings() {
                   )}
                 </DialogContent>
               </Dialog>
+              </div>
             </div>
-            
+
+            {addedEmployee && <div className="flex flex-wrap items-center gap-2 px-4 pb-4 sm:px-6">
+              <p role="status" className="text-sm text-muted-foreground">{addedEmployee} was added without a login.</p>
+              <Button asChild variant="ghost" size="sm"><RouterLink to="/payroll">Set up pay in Payroll</RouterLink></Button>
+            </div>}
             <div className="grid min-w-0 gap-3 border-y border-border bg-muted/20 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)] sm:px-6">
               <div className="relative min-w-0"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" /><Input ref={memberSearchRef} aria-label="Find a team member" placeholder="Search name, email or department" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} className="w-full pl-9" /></div>
               <select aria-label="Filter team by role" value={memberRole} onChange={(event) => setMemberRole(event.target.value)} className="h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm">
@@ -965,6 +1032,7 @@ function WorkspaceSettings() {
                     <span className="text-xs px-2 py-1 rounded-full bg-background border border-border/50 text-muted-foreground">
                       {member.role}
                     </span>
+                    {member.role === demoEmployeeRole && <span className="text-xs text-muted-foreground">No login</span>}
                     {manageable(member) && (
                       <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>

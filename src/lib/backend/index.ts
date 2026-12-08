@@ -19,7 +19,7 @@
  */
 import { hostedDb, isFirebaseConfigured, saveHostedWorkspaceGeneral, readHostedPayrollAccountId, createHostedPayrollDraft, finaliseHostedPayroll } from '@/lib/backend/hostedAdapter';
 import { isPagesDemo } from '../appRouting';
-import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, saveLocalTaskPlanning, saveLocalWorkspaceGeneral, createLocalPayrollDraft, finaliseLocalPayroll, saveLocalBillingPlanChange } from './local';
+import { LocalQueryBuilder, localAuth, localChannel, localRemoveChannel, localStorageSurface, createLocalDemoEmployee, saveLocalTaskPlanning, saveLocalWorkspaceGeneral, createLocalPayrollDraft, finaliseLocalPayroll, saveLocalBillingPlanChange } from './local';
 
 export type BackendMode = 'firebase' | 'local';
 
@@ -87,4 +87,10 @@ export function finalisePayroll(runId: string, itemIds: string[], build: import(
 export function saveDemoBillingPlanChange(...args: Parameters<typeof saveLocalBillingPlanChange>) {
   if (backendMode !== "local") throw new Error("Billing is read-only in hosted workspaces.");
   return saveLocalBillingPlanChange(...args);
+}
+
+/** This rollout never calls hosted identity, HR or invitation services. */
+export function addDemoEmployee(workspaceId: string, actorId: string, name: string) {
+  if (backendMode !== "local") throw new Error("Adding a payroll-only employee is available in the local demo.");
+  return createLocalDemoEmployee(workspaceId, actorId, name);
 }
