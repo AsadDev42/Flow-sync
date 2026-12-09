@@ -94,15 +94,15 @@ export function getWorkspaceSections(role: UserRole, demoFinance = false, showCl
       ...(!client && role !== "Member" ? [items.myTasks] : []),
       ...(client ? [] : [items.assistant]),
     ] },
+    { id: "chat", title: "Chat", href: client ? "/messages" : "/channels", items: [
+      ...(client ? [] : [{ title: "Channels", href: "/channels", icon: Hash }]),
+      { title: "Direct messages", href: "/messages", icon: MessageSquare },
+    ] },
     { id: "organize", title: "Organize", href: "/calendar", items: [
       ...group("plan"), ...group("resources").filter((item) => item.href !== "/ai"),
     ] },
     { id: "time", title: "Time", href: "/time-tracker", items: group("operations") },
     { id: "finance", title: "Finance", href: admin && demoFinance ? "/finance" : "/payroll", items: group("finance") },
-    { id: "chat", title: "Chat", href: client ? "/messages" : "/channels", items: [
-      ...(client ? [] : [{ title: "Channels", href: "/channels", icon: Hash }]),
-      { title: "Direct messages", href: "/messages", icon: MessageSquare },
-    ] },
     { id: "settings", title: "Settings", href: admin ? "/settings" : "/settings?tab=profile", items: client && !showClientSettings ? [] : Object.entries(settingsSections)
       .filter(([tab]) => permittedSettingsTab(tab, settingsAccess(role)))
       .map(([, item]) => item) },
