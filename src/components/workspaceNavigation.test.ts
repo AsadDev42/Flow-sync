@@ -49,10 +49,10 @@ describe("contextual workspace areas", () => {
     const sections = getWorkspaceSections("Owner", true);
     expect(sections.map((section) => [section.id, section.items.map((item) => item.title)])).toEqual([
       ["home", ["Alerts", "Overview", "Project hub", "Tasks", "Project board", "My tasks", "AI Assistant"]],
+      ["chat", ["Channels", "Direct messages"]],
       ["organize", ["Calendar", "Reminders", "Files", "Video Recording"]],
       ["time", ["Time Tracker", "Reports", "Leave"]],
       ["finance", ["Finance Overview", "Payroll", "Company Expenses"]],
-      ["chat", ["Channels", "Direct messages"]],
       ["settings", ["General", "Workspace", "Team Directory", "My Profile", "Appearance", "Roles & Permissions", "Integrations", "Language & Region", "Security"]],
     ]);
     for (const section of sections) {
@@ -77,8 +77,8 @@ describe("contextual workspace areas", () => {
   });
   it.each(roles)("opens role-scoped Chat from the main rail for %s", (role) => {
     const sections = getWorkspaceSections(role);
-    const home = sections.find(section => section.id === "home")!;
-    const chat = sections.find(section => section.id === "chat")!;
+    const [home, chat] = sections;
+    expect([home.id, chat.id]).toEqual(["home", "chat"]);
     expect(home.items.some(item => ["/channels", "/messages"].includes(item.href))).toBe(false);
     expect(chat.href).toBe(role === "Client" ? "/messages" : "/channels");
     expect(chat.items.map(item => item.href)).toEqual(role === "Client" ? ["/messages"] : ["/channels", "/messages"]);
@@ -126,10 +126,10 @@ describe("contextual workspace areas", () => {
   });
   it("leaves clients in shared work without Alerts, internal channels, AI, or admin setup", () => {
     const sections = getWorkspaceSections("Client", true);
-    expect(sections.map(section => section.id)).toEqual(["home", "organize", "chat"]);
+    expect(sections.map(section => section.id)).toEqual(["home", "chat", "organize"]);
     expect(sections[0]).toMatchObject({ href: "/projects" });
     expect(sections[0].items.map(item => item.title)).toEqual(["Project hub", "Project board"]);
-    expect(sections[1].items.map(item => item.title)).toEqual(["Calendar", "Files"]);
+    expect(sections[2].items.map(item => item.title)).toEqual(["Calendar", "Files"]);
     expect(new Set(routes("Client"))).toEqual(new Set(flattened("Client").map(item => item.href)));
     expect(getActiveWorkspaceSection(sections, "/messages").id).toBe("chat");
   });

@@ -51,6 +51,9 @@ def verify(browser, base):
             for label in ("Projects", "Channels", "Direct Messages", "Planner", "Files", "AI"):
                 expect(areas.get_by_role("link", name=label, exact=True)).to_have_count(0)
             expect(areas.get_by_role("link", name="Chat", exact=True)).to_have_count(1)
+            links = areas.get_by_role("link")
+            expect(links.nth(0)).to_have_accessible_name("Home")
+            expect(links.nth(1)).to_have_accessible_name("Chat")
 
         def verify_bottom_settings(areas, shell):
             settings = areas.get_by_role("link", name="Settings", exact=True)
